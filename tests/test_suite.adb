@@ -9653,12 +9653,13 @@ procedure Test_Suite is
       procedure Test_Connection_Edges is
          Guid : constant SMB.Bytes (0 .. 15) := (others => 16#5A#);
          Name : constant SMB.Bytes (0 .. 3) := (16#41#, 0, 16#42#, 0);
-         Negotiate, Second_Negotiate, Tree_One, Disconnect :
+         Negotiate, Second_Negotiate, Tree_One, Disconnect, Unprepared :
            SMB.Core_Connection.Connection_Operation;
          Request : SMB.Bytes (0 .. 185);
          Response : SMB.Bytes (0 .. 127);
          Used : Natural;
          Response_Status : SMB.Core_Status;
+         Saved_State : SMB.Engine.Engine_State;
       begin
          SMB.Engine.Initialize (State, Status);
          SMB.Engine.Mark_Connected (State, Status);
@@ -9728,7 +9729,37 @@ procedure Test_Suite is
          SMB.Core_Connection.Prepare_Tree_Disconnect
            (Disconnect, State, Request, Used, Status);
          Assert (Status = SMB.Ok, "TREE_DISCONNECT of tree id 1");
+
+         --  Only a prepared operation can be marked as sent, once, and only
+         --  a prepared or sent one can be aborted.
+         Saved_State := State;
+         SMB.Core_Connection.Send_Succeeded (Unprepared, State, Status);
+         Assert
+           (Status = SMB.Invalid_State_Status
+            and then SMB.Core_Connection.Stage_Of (Unprepared) =
+              SMB.Core_Connection.Idle,
+            "an operation that was not prepared is not sent");
+         SMB.Core_Connection.Abort_Connection (Unprepared, State, Status);
+         Assert
+           (Status = SMB.Invalid_State_Status
+            and then SMB.Core_Connection.Stage_Of (Unprepared) =
+              SMB.Core_Connection.Idle
+            and then SMB.Engine."=" (State, Saved_State),
+            "aborting an operation that was not prepared preserves state");
+         SMB.Core_Connection.Send_Succeeded (Disconnect, State, Status);
+         Assert (Status = SMB.Ok, "acknowledge TREE_DISCONNECT");
+         SMB.Core_Connection.Send_Succeeded (Disconnect, State, Status);
+         Assert
+           (Status = SMB.Invalid_State_Status
+            and then SMB.Core_Connection.Stage_Of (Disconnect) =
+              SMB.Core_Connection.Sent,
+            "an operation is sent only once");
          SMB.Core_Connection.Abort_Connection (Disconnect, State, Status);
+         Assert
+           (Status = SMB.Ok
+            and then SMB.Core_Connection.Stage_Of (Disconnect) =
+              SMB.Core_Connection.Failed,
+            "abort a sent TREE_DISCONNECT");
          SMB.Engine.Invalidate (State, Status);
       end Test_Connection_Edges;
 
