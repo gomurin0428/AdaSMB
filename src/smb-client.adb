@@ -574,7 +574,8 @@ package body SMB.Client is
       Timeout_Seconds : Duration := 10.0;
       Entropy : Entropy_Source := null;
       Dialects : Dialect_Policy := SMB_311_Only;
-      Require_Encryption : Boolean := False) is
+      Require_Encryption : Boolean := False;
+      Signing : Signing_Policy := AES_CMAC_Only) is
       --  The client GUID, then the preauth integrity salt.
       Seed : SMB.Bytes (0 .. 47);
       Packet : SMB.Bytes
@@ -603,7 +604,9 @@ package body SMB.Client is
       end if;
       SMB.Core_Connection.Prepare_Negotiate
         (Operation, Client.Engine_Core, Seed (0 .. 15), Seed (16 .. 47),
-         Dialects = SMB_311_Or_21, Packet, Used, Engine_Status);
+         Allow_21 => Dialects = SMB_311_Or_21,
+         Allow_GMAC => Signing = AES_CMAC_Or_GMAC,
+         Output => Packet, Used => Used, Status => Engine_Status);
       if Engine_Status /= SMB.Ok then
          raise SMB.Protocol_Error with "cannot build SMB negotiate request";
       end if;

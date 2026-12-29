@@ -718,6 +718,7 @@ is
       Guid : SMB.Bytes;
       Salt : SMB.Core_Negotiate.Salt_Bytes;
       Allow_21 : Boolean;
+      Allow_GMAC : Boolean;
       Output : out SMB.Bytes;
       Used : out Natural;
       Status : out SMB.Core_Status) is
@@ -725,13 +726,14 @@ is
       Snapshot_At_Entry : constant Connection_State_Snapshot :=
         Snapshot_Of (Value) with Ghost;
       Body_Buffer : constant SMB.Core_Negotiate.Request_Bytes :=
-        SMB.Core_Negotiate.Request (Guid, Salt, Allow_21);
+        SMB.Core_Negotiate.Request (Guid, Salt, Allow_21, Allow_GMAC);
    begin
       Prepare
         (Value, State, Negotiate, Guid, 0, Body_Buffer, Output, Used, Status);
       if Status = SMB.Ok then
          --  The request is not signed, so these are its final bytes.
          Value.Allow_21 := Allow_21;
+         Value.Allow_GMAC := Allow_GMAC;
          Value.Request_Preauth := SMB.Core_Preauth.Initial;
          SMB.Core_Preauth.Update
            (Value.Request_Preauth,
@@ -775,7 +777,8 @@ is
                  Snapshot_Of (Value).Guid (Index) =
                    Guid (Guid'First + Index))
             and then Snapshot_Of (Value).Path_Length = 0
-            and then Snapshot_Of (Value).Allow_21 = Allow_21);
+            and then Snapshot_Of (Value).Allow_21 = Allow_21
+            and then Snapshot_Of (Value).Allow_GMAC = Allow_GMAC);
          Lemma_Guid_Place (Output, Value.Guid, Guid);
       else
          pragma Assert_And_Cut
@@ -941,7 +944,8 @@ is
           Starting_Tree_Id => Value.Starting_Tree_Id,
           Expected => Value.Expected, Guid => Value.Guid,
           Path_Length => Value.Path_Length,
-          Allow_21 => Value.Allow_21), State)
+          Allow_21 => Value.Allow_21,
+          Allow_GMAC => Value.Allow_GMAC), State)
       then
          Status := SMB.Invalid_State_Status;
          pragma Assert (Snapshot_Of (Value) = Old);
@@ -1029,7 +1033,7 @@ is
          --  accepted only when it was offered.
          if Info.Dialect = SMB.SMB2_Dialect_0311 then
             SMB.Core_Negotiate.Check_Response_Contexts
-              (Packet, Cipher, Signing, Mark_Status);
+              (Packet, Value.Allow_GMAC, Cipher, Signing, Mark_Status);
             if Mark_Status /= SMB.Ok then
                Fail_Connection (Value, State, Mark_Status, Status);
                return;
@@ -1083,6 +1087,10 @@ is
             or else
               (SMB.Engine.Current_Dialect (State) = SMB.SMB2_Dialect_0210
                and then Snapshot_Of (Value).Allow_21));
+         pragma Assert
+           (if SMB.Engine.Current_Signing (State) =
+              SMB.Core_Negotiate.AES_GMAC
+            then Snapshot_Of (Value).Allow_GMAC);
          pragma Assert (not SMB.Engine.Has_Validated_Response (State));
       elsif Value.Kind = Tree_Connect then
          Info := SMB.Engine.Current_Response_Info (State);
@@ -1118,7 +1126,8 @@ is
           Starting_Tree_Id => Value.Starting_Tree_Id,
           Expected => Value.Expected, Guid => Value.Guid,
           Path_Length => Value.Path_Length,
-          Allow_21 => Value.Allow_21), State)
+          Allow_21 => Value.Allow_21,
+          Allow_GMAC => Value.Allow_GMAC), State)
         or else Value.Stage not in Prepared | Sent
       then
          Status := SMB.Invalid_State_Status;
@@ -1150,7 +1159,8 @@ is
        Expected => Value.Expected,
        Guid => Value.Guid,
        Path_Length => Value.Path_Length,
-       Allow_21 => Value.Allow_21));
+       Allow_21 => Value.Allow_21,
+       Allow_GMAC => Value.Allow_GMAC));
 
    function Expected_Of
      (Value : Connection_Operation) return SMB.Engine.Request_Expectation is

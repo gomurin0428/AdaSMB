@@ -16,7 +16,8 @@ procedure Response_Mutation_Client is
    procedure Connect (Port : Positive) is
    begin
       SMB.Client.Connect (Client, Env ("SMB_TEST_HOST"), Port, 5.0,
-         Dialects => Test_Dialects.Policy);
+         Dialects => Test_Dialects.Policy,
+         Signing => Test_Dialects.Signing);
       SMB.Client.Authenticate (Client, Env ("SMB_TEST_USER"), Env ("SMB_TEST_PASSWORD"));
       SMB.Client.Connect_Share (Client, Env ("SMB_TEST_SHARE"));
    end Connect;

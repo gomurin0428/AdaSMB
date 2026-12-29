@@ -63,7 +63,8 @@ begin
       Rejected : Boolean := False;
    begin
       SMB.Client.Connect (Wrong, Host, Port,
-         Dialects => Test_Dialects.Policy);
+         Dialects => Test_Dialects.Policy,
+         Signing => Test_Dialects.Signing);
       begin
          SMB.Client.Authenticate (Wrong, User, "definitely-wrong-password");
       exception
@@ -81,7 +82,8 @@ begin
       SMB.Client.Connect
         (Client, Host, Port,
          Entropy => Authentication_Test_Support.Fail_After_Negotiate'Access,
-         Dialects => Test_Dialects.Policy);
+         Dialects => Test_Dialects.Policy,
+         Signing => Test_Dialects.Signing);
       begin
          SMB.Client.Authenticate (Client, User, Password);
          raise Program_Error with "injected authentication unexpectedly succeeded";
@@ -200,7 +202,8 @@ begin
          begin
             SMB.Client.Connect (Refused, Host, Port,
                Dialects => Test_Dialects.Policy,
-               Require_Encryption => True);
+               Require_Encryption => True,
+               Signing => Test_Dialects.Signing);
             raise Program_Error with
               "Require_Encryption accepted a server without a cipher";
          exception
@@ -211,7 +214,8 @@ begin
       end if;
       SMB.Client.Connect (Client, Host, Port,
          Dialects => Test_Dialects.Policy,
-         Require_Encryption => Test_Dialects.Required);
+         Require_Encryption => Test_Dialects.Required,
+         Signing => Test_Dialects.Signing);
       --  The 3.1.1-only run talks to a 3.1.1-only server; the other run's
       --  server speaks only 2.1.
       Assert
@@ -563,7 +567,8 @@ begin
             Foreign_Rejected : Boolean := False;
          begin
             SMB.Client.Connect (Other, Host, Port,
-         Dialects => Test_Dialects.Policy);
+         Dialects => Test_Dialects.Policy,
+         Signing => Test_Dialects.Signing);
             SMB.Client.Authenticate (Other, User, Password);
             SMB.Client.Connect_Share (Other, Share);
             begin
@@ -783,7 +788,8 @@ begin
       SMB.Client.Disconnect (Client);
 
       SMB.Client.Connect (Client, Host, Port,
-         Dialects => Test_Dialects.Policy);
+         Dialects => Test_Dialects.Policy,
+         Signing => Test_Dialects.Signing);
       SMB.Client.Authenticate (Client, User, Password);
       SMB.Client.Connect_Share (Client, Share);
          declare

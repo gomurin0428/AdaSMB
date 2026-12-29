@@ -36,15 +36,20 @@ SMB パケットを生成するだけのサンプルではなく、NTLMv2 認証
   変換し、非 BMP 文字の surrogate pair も扱います。
 * 最終 Session Setup 応答と認証後の通信に SMB signing を必須とします。
   SMB 3.1.1 は、セッション鍵とセッションの preauth integrity hash から
-  導出（SP 800-108）した鍵で署名します。アルゴリズムは、クライアントが
-  提示する AES-128-GMAC と AES-128-CMAC（この順）からサーバーが選びます
-  （応答に署名コンテキストがなければ AES-128-CMAC）。SMB 2.1 は
-  セッション鍵の HMAC-SHA256 の先頭 16 byte を検証します。
-  `Negotiated_Signing` で署名アルゴリズムが分かります。CI では Samba を
-  それぞれ唯一のアルゴリズムにして試験し、Windows Server 2025 は
-  AES-GMAC を選びます。署名検証に失敗したフレーム
-  や不正な相関番号は接続を破棄します。
+  導出（SP 800-108）した鍵を使い、AES-128-CMAC で署名します。SMB 2.1 は
+  セッション鍵の HMAC-SHA256 の先頭 16 byte を検証します。署名検証に
+  失敗したフレームや不正な相関番号は接続を破棄します。
   署名は改ざん検知であり、ファイル内容を隠すのは暗号化だけです。
+* AES-128-GMAC 署名は、呼び出し側が許可したときだけ提示します。
+  `Connect (..., Signing => AES_CMAC_Or_GMAC)` とすると AES-CMAC、
+  AES-GMAC の順に提示し、サーバーが選びます。どちらになったかは
+  `Negotiated_Signing` で分かります。必要なのは、AES-GMAC しか受け付けない
+  サーバーにつなぐときだけです。AES-GMAC は message id から nonce を作り
+  ますが、サーバーは同じ鍵で同じ番号を 2 度使うことがあり、そのとき通信
+  経路上の攻撃者は署名を偽造できます
+  （[CVE-2026-126983](https://www.samba.org/samba/security/CVE-2026-126983.html)）。
+  Samba は AES-GMAC を廃止しました。0.3.0 と 0.4.0 は常に AES-GMAC を
+  提示し、しかも AES-CMAC より先に提示します。
 * 1 接続につき 1 share、未完了の操作は 1 つだけです。接続・ハンドル
   はスレッドセーフではありません。異なる接続の `Connect` 呼び出しも、
   owner ID の割当てを共有するため外部で直列化してください。
@@ -327,7 +332,10 @@ SMB_USER=alice SMB_PASSWORD='...' SMB_DOMAIN=WORKGROUP \
 （`ADASMB_SMB311_ONLY=1` の実行）では、書き換えた NEGOTIATE 応答（preauth
 integrity ハッシュで露見しなければならない）と、書き換えたうえで 3.1.1 の鍵で
 署名し直した（暗号化するセッションでは、セッションの暗号鍵で開いて暗号化し直した）
-READ・WRITE 応答（Python の `cryptography` が必要）を使います。
+READ・WRITE 応答（Python の `cryptography` が必要）を使います。AES-GMAC が残って
+いる Samba では、`ADASMB_SMB311_ONLY=1 ADASMB_SMB_SIGNING=AES-128-GMAC` とすると、
+サーバーを AES-GMAC に限定し、それを許可したクライアントを試験します。CI の
+Samba には AES-GMAC がもうないので、CI では実行しません。
 
 [`tests/windows_integration.py`](tests/windows_integration.py) は、同じ統合
 試験クライアントを、実行したマシン自身の Windows SMB サーバーに対して動かし
@@ -349,9 +357,9 @@ Alire 2.1.1 で GNAT 16.1.0・gprbuild 26.0.1・gnatprove 16.1.0 を導入しま
     `make transport-test`、使い捨ての VM 上での Samba 統合試験
   * Windows: 警告をエラー扱いにしたビルド、ソース・スタック検査、単体試験、
     ランナー自身の SMB サーバーに対する統合試験（cipher をネゴシエーション
-    した SMB 3.1.1、続いて AES-128-GCM・AES-128-CCM・AES-256-GCM・
-    AES-256-CCM をそれぞれ唯一の cipher にして暗号化を必須にした場合）、
-    各照合試験、TCP 転送試験
+    した SMB 3.1.1、同じ設定で AES-GMAC 署名を許可した場合、続いて
+    AES-128-GCM・AES-128-CCM・AES-256-GCM・AES-256-CCM をそれぞれ唯一の
+    cipher にして暗号化を必須にした場合）、各照合試験、TCP 転送試験
   * macOS（ARM64）: 警告をエラー扱いにしたビルド
   * pull request のみ: 証明キャッシュへの全体証明（通らなければ失敗）の後、
     その pull request が変えた `src/*.adb` の行に対する、試験と証明による

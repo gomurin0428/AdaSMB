@@ -20,6 +20,13 @@ package SMB.Client is
    --  attacker strip 3.1.1 from the request and force 2.1.
    type Dialect_Policy is (SMB_311_Only, SMB_311_Or_21);
 
+   --  The SMB 3.1.1 signing algorithms Connect offers. AES-GMAC is for a
+   --  server that signs with nothing else: its nonce can repeat under one
+   --  key, and an attacker on the path can then forge signatures
+   --  (CVE-2026-126983). AES_CMAC_Or_GMAC offers AES-CMAC first, but the
+   --  server chooses, and one that has both may well choose AES-GMAC.
+   type Signing_Policy is (AES_CMAC_Only, AES_CMAC_Or_GMAC);
+
    --  File times are FILETIMEs, as the server sends them: 100-nanosecond
    --  intervals since 1601-01-01 UTC. To_Time converts one.
    type Directory_Entry is record
@@ -40,7 +47,8 @@ package SMB.Client is
       Timeout_Seconds : Duration := 10.0;
       Entropy : Entropy_Source := null;
       Dialects : Dialect_Policy := SMB_311_Only;
-      Require_Encryption : Boolean := False);
+      Require_Encryption : Boolean := False;
+      Signing : Signing_Policy := AES_CMAC_Only);
    procedure Authenticate
      (Client : in out Connection;
       User, Password : String;
@@ -124,9 +132,9 @@ package SMB.Client is
    --  the server chooses), No_Cipher otherwise and before Connect.
    function Negotiated_Cipher
      (Client : Connection) return SMB.Core_Negotiate.Cipher_Id;
-   --  The algorithm that signs messages on the connection: AES_GMAC or
-   --  AES_CMAC under 3.1.1, as the server chose from those offered (AES-GMAC
-   --  first), and HMAC_SHA256 under 2.1 and before Connect.
+   --  The algorithm that signs messages on the connection: under 3.1.1
+   --  AES_CMAC, or AES_GMAC when Connect allowed it and the server chose
+   --  it, and HMAC_SHA256 under 2.1 and before Connect.
    function Negotiated_Signing
      (Client : Connection) return SMB.Core_Negotiate.Signing_Id;
    overriding procedure Finalize (Client : in out Connection);

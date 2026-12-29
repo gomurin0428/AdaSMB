@@ -5165,8 +5165,10 @@ only a comment in `src/`.
 The client now offers SMB 3.1.1 AES-GMAC signing. The NEGOTIATE request
 gains a SIGNING_CAPABILITIES context that offers AES-GMAC, then AES-CMAC, so
 `Request_Length` is 126 and the NEGOTIATE packet 190 bytes, with three
-contexts (`Request_Context_Count`). `Check_Response_Contexts` returns the
-server's choice as `SMB3_Signing_Id`, and `AES_CMAC` without a signing
+contexts (`Request_Context_Count`). (Since CVE-2026-126983 it offers
+AES-CMAC, and AES-GMAC after it only when the caller allows it, and
+`Request_Length` is 122; see the handover.) `Check_Response_Contexts` returns
+the server's choice as `SMB3_Signing_Id`, and `AES_CMAC` without a signing
 context or on any failure, which its postcondition states.
 `SMB.AES.GCM.MAC` is GMAC, GCM with no data, and `MAC_Context` its
 incremental form. `Update` requires the length so far to be a multiple of

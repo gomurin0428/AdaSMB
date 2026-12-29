@@ -22,7 +22,7 @@ import time
 
 from adversarial_proxy import (
     AdversarialProxy, DIRECTORY_MODES, EntropyFailureProxy, NEGOTIATE_TAMPERS,
-    RESPONSE_MUTATIONS, SECURITY_BUFFER_MUTATIONS,
+    RESPONSE_MUTATIONS, SECURITY_BUFFER_MUTATIONS, SIGNING_NOT_OFFERED,
 )
 from async_proxy import AsyncProxy, NEGATIVE_MODES
 from directory_limit_proxy import DirectoryLimitProxy, MODES as DIRECTORY_LIMIT_MODES
@@ -80,15 +80,24 @@ def run_response_mutation_cases(env: dict[str, str], share: pathlib.Path,
 
 def run_negotiate_tamper_cases(env: dict[str, str], encrypting: bool) -> None:
     """SMB 3.1.1 NEGOTIATE responses altered on the way: the preauth
-    integrity hash must make the client reject the session it sets up."""
+    integrity hash must make the client reject the session it sets up, and a
+    client that did not offer AES-GMAC must refuse the choice of it."""
+    allows_gmac = env.get("SMB_TEST_ALLOW_GMAC") == "1"
     for index, mode in enumerate(NEGOTIATE_TAMPERS, start=60):
         if mode == "negotiate-cipher" and not encrypting:
+            continue
+        # This case needs a client that offers AES-CMAC alone, which a
+        # server limited to AES-GMAC refuses.
+        if mode == SIGNING_NOT_OFFERED and allows_gmac:
             continue
         proxy_port = PORT + index
         proxy = AdversarialProxy(mode, proxy_port, PORT)
         proxy.start()
         tamper_env = env.copy()
         tamper_env.update(SMB_TEST_PORT=str(proxy_port), SMB_TEST_MODE=mode)
+        if mode == "negotiate-signing-algorithm":
+            # The client must have offered the algorithm the proxy puts in.
+            tamper_env["SMB_TEST_ALLOW_GMAC"] = "1"
         try:
             run([str(ROOT / "build/bin/adversarial_client")], env=tamper_env)
         finally:
@@ -253,7 +262,12 @@ def main() -> int:
                       if cipher is not None else "")
         # ADASMB_SMB_SIGNING likewise limits the server to one signing
         # algorithm ("server smb3 signing algorithms", Samba 4.15 or later),
-        # which the client must report as AES_128_GMAC is AES_GMAC and so on.
+        # which the client must report as AES_128_GMAC is AES_GMAC and so
+        # on; without it, the client must report AES_CMAC, the one algorithm
+        # it offers by default. The client allows AES-GMAC only when the
+        # server is limited to it. Samba has dropped AES-GMAC since
+        # CVE-2026-126983 (4.23.14, 4.24.10, 4.25.3 and the distributions'
+        # updates) and then refuses every connection, so CI does not run it.
         signing = os.environ.get("ADASMB_SMB_SIGNING")
         signings = {"AES-128-CMAC": "AES_CMAC", "AES-128-GMAC": "AES_GMAC"}
         if signing is not None and (signing not in signings or not smb311_only):
@@ -348,18 +362,20 @@ def main() -> int:
                     SMB_TEST_PASSWORD=PASSWORD,
                     SMB_TEST_PATH=str(share),
                 )
-                # Only ADASMB_SMB_CIPHER and ADASMB_SMB_SIGNING below set the
-                # cipher and the signing algorithm to check.
+                # Only the settings below set the cipher and the signing
+                # algorithm to check, and allow AES-GMAC.
                 env.pop("SMB_TEST_CIPHER", None)
                 env.pop("SMB_TEST_SIGNING", None)
+                env.pop("SMB_TEST_ALLOW_GMAC", None)
                 if smb311_only:
                     env["SMB_TEST_DIALECTS"] = "311"
                     env["SMB_TEST_ENCRYPTION"] = {
                         "off": "off", "default": "on", "required": "required"}[encrypt]
                     if cipher is not None:
                         env["SMB_TEST_CIPHER"] = cipher.replace("-", "_")
-                    if signing is not None:
-                        env["SMB_TEST_SIGNING"] = signings[signing]
+                    env["SMB_TEST_SIGNING"] = signings[signing or "AES-128-CMAC"]
+                    if signing == "AES-128-GMAC":
+                        env["SMB_TEST_ALLOW_GMAC"] = "1"
                     try:
                         run([str(ROOT / "build/bin/integration_client")], env=env)
                     except subprocess.CalledProcessError:

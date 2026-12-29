@@ -12,6 +12,7 @@ is
    use type SMB.Word;
    use type SMB.DWord;
    use type SMB.QWord;
+   use type SMB.Core_Negotiate.Signing_Id;
    use type SMB.Engine.Phase;
    use type SMB.Engine.Engine_State;
    use type SMB.Engine.Request_Expectation;
@@ -33,6 +34,8 @@ is
       Path_Length : Natural := 0;
       --  Whether a NEGOTIATE offered SMB 2.1 next to 3.1.1.
       Allow_21 : Boolean := False;
+      --  Whether a NEGOTIATE offered AES-GMAC signing next to AES-CMAC.
+      Allow_GMAC : Boolean := False;
    end record;
 
    type Connection_Operation is limited private;
@@ -48,7 +51,8 @@ is
       and then Left.Expected = Right.Expected
       and then Left.Guid = Right.Guid
       and then Left.Path_Length = Right.Path_Length
-      and then Left.Allow_21 = Right.Allow_21)
+      and then Left.Allow_21 = Right.Allow_21
+      and then Left.Allow_GMAC = Right.Allow_GMAC)
    with Ghost;
 
    function Invalidated (State : SMB.Engine.Engine_State) return Boolean is
@@ -90,13 +94,15 @@ is
          SMB.Core_Protocol.Maximum_Name_Bytes;
 
    --  An SMB 3.1.1 NEGOTIATE (SMB.Core_Negotiate.Request), which offers 2.1
-   --  too when Allow_21 is set. Salt is the preauth integrity salt.
+   --  too when Allow_21 is set, and AES-GMAC signing after AES-CMAC when
+   --  Allow_GMAC is set. Salt is the preauth integrity salt.
    procedure Prepare_Negotiate
      (Value : in out Connection_Operation;
       State : in out SMB.Engine.Engine_State;
       Guid : SMB.Bytes;
       Salt : SMB.Core_Negotiate.Salt_Bytes;
       Allow_21 : Boolean;
+      Allow_GMAC : Boolean;
       Output : out SMB.Bytes;
       Used : out Natural;
       Status : out SMB.Core_Status)
@@ -138,7 +144,8 @@ is
                  Snapshot_Of (Value).Guid (Index) =
                    Guid (Guid'First + Index))
             and then Snapshot_Of (Value).Path_Length = 0
-            and then Snapshot_Of (Value).Allow_21 = Allow_21);
+            and then Snapshot_Of (Value).Allow_21 = Allow_21
+            and then Snapshot_Of (Value).Allow_GMAC = Allow_GMAC);
 
    procedure Prepare_Tree_Connect
      (Value : in out Connection_Operation;
@@ -319,6 +326,11 @@ is
                              (SMB.Engine.Current_Dialect (State) =
                                 SMB.SMB2_Dialect_0210
                               and then Snapshot_Of (Value).Allow_21))
+                        --  AES-GMAC signs only when it was offered.
+                        and then
+                          (if SMB.Engine.Current_Signing (State) =
+                             SMB.Core_Negotiate.AES_GMAC
+                           then Snapshot_Of (Value).Allow_GMAC)
                         and then SMB.Engine.Current_Session_Id (State) = 0
                         and then SMB.Engine.Current_Tree_Id (State) = 0
                         and then SMB.Engine.Has_Large_MTU (State) =
@@ -402,6 +414,7 @@ private
       Guid : SMB.Bytes (0 .. 15) := (others => 0);
       Path_Length : Natural := 0;
       Allow_21 : Boolean := False;
+      Allow_GMAC : Boolean := False;
       --  The preauth integrity hash after a NEGOTIATE request.
       Request_Preauth : SMB.Core_Preauth.Hash_Value :=
         SMB.Core_Preauth.Initial;

@@ -1171,12 +1171,15 @@ procedure Spec_Test is
       with Ghost;
 
       --  This client's request, with a GUID and a salt whose bytes all
-      --  differ: 3.1.1 alone, then with 2.1.
+      --  differ: 3.1.1 alone or with 2.1, and AES-CMAC signing alone or with
+      --  AES-GMAC.
       Guid : constant SMB.Bytes := Hex ("101112131415161718191A1B1C1D1E1F");
       Salt : constant SMB.Bytes :=
         Hex ("202122232425262728292A2B2C2D2E2F"
              & "303132333435363738393A3B3C3D3E3F");
-      function Client_Body (Allow_21 : Boolean) return SMB.Bytes is
+      function Client_Body
+        (Allow_21 : Boolean; Allow_GMAC : Boolean := False)
+         return SMB.Bytes is
         (Hex ("2400" & (if Allow_21 then "0200" else "0100") & "0300"
               & "0000" & "44000000")
          & Guid
@@ -1185,12 +1188,24 @@ procedure Spec_Test is
                 & "0100260000000000" & "010020000100")
          & Salt
          & Hex ("0000"
+                & (if Allow_GMAC
+                   then "0800" & "0600" & "00000000" & "0200" & "0100"
+                        & "0200" & "0000"
+                   else "0800" & "0400" & "00000000" & "0100" & "0100"
+                        & "00000000")
                 & "0200" & "0A00" & "00000000" & "0400" & "0200" & "0100"
-                & "0400" & "0300" & "000000000000"
-                & "0800" & "0600" & "00000000" & "0200" & "0200" & "0100"));
+                & "0400" & "0300"));
       Client_Only_311 : constant SMB.Bytes := Client_Body (False);
       Client_With_21 : constant SMB.Bytes := Client_Body (True);
-      Client_High : constant SMB.Bytes (1000 .. 1125) := Client_Only_311;
+      Client_With_GMAC : constant SMB.Bytes := Client_Body (False, True);
+      Client_High : constant SMB.Bytes (1000 .. 1121) := Client_Only_311;
+      --  0.3.0's and 0.4.0's request, which offers AES-GMAC, then AES-CMAC,
+      --  after the ciphers, whoever the caller.
+      Client_0_4_0 : constant SMB.Bytes :=
+        Client_Only_311 (0 .. 87)
+        & Hex ("0200" & "0A00" & "00000000" & "0400" & "0200" & "0100"
+               & "0400" & "0300" & "000000000000"
+               & "0800" & "0600" & "00000000" & "0200" & "0200" & "0100");
    begin
       pragma Assert
         (Body_A1'Length = 110
@@ -1363,40 +1378,64 @@ procedure Spec_Test is
         (N.First_Context (1) = 40 and then N.First_Context (2) = 40
          and then N.First_Context (3) = 48
          and then N.Next_Context (40, 38) = 88
-         and then N.Next_Context (88, 10) = 112
+         and then N.Next_Context (88, 4) = 104
+         and then N.Next_Context (88, 6) = 104
          and then N.Next_Context (88, 8) = 104
+         and then N.Next_Context (88, 10) = 112
          and then N.Align_8 (0) = 0 and then N.Align_8 (1) = 8,
          "negotiate context alignment");
       Passed;
       pragma Assert
-        (Client_Only_311'Length = 126
+        (Client_Only_311'Length = 122
+         and then Client_With_GMAC'Length = 122
          and then N.Is_Client_Negotiate_Request
-           (Client_Only_311, Guid, Salt, False)
+           (Client_Only_311, Guid, Salt, False, False)
          and then N.Is_Client_Negotiate_Request
-           (Client_With_21, Guid, Salt, True)
+           (Client_With_21, Guid, Salt, True, False)
          and then N.Is_Client_Negotiate_Request
-           (Client_High, Guid, Salt, False)
+           (Client_With_GMAC, Guid, Salt, False, True)
+         and then N.Is_Client_Negotiate_Request
+           (Client_High, Guid, Salt, False, False)
          and then not N.Is_Client_Negotiate_Request
-           (Client_Only_311, Guid, Salt, True)
+           (Client_Only_311, Guid, Salt, True, False)
          and then not N.Is_Client_Negotiate_Request
-           (Client_With_21, Guid, Salt, False)
+           (Client_With_21, Guid, Salt, False, False)
          and then not N.Is_Client_Negotiate_Request
-           (Client_Only_311 & Hex ("00"), Guid, Salt, False)
+           (Client_Only_311 & Hex ("00"), Guid, Salt, False, False)
          and then not N.Is_Client_Negotiate_Request
-           (Client_Only_311, Guid, Guid & Guid, False),
+           (Client_Only_311, Guid, Guid & Guid, False, False),
          "this client's NEGOTIATE");
       Passed;
+      --  AES-GMAC is offered exactly when it is allowed, and never first.
+      pragma Assert
+        (not N.Is_Client_Negotiate_Request
+           (Client_With_GMAC, Guid, Salt, False, False)
+         and then not N.Is_Client_Negotiate_Request
+           (Client_Only_311, Guid, Salt, False, True)
+         and then not N.Is_Client_Negotiate_Request
+           (Client_0_4_0, Guid, Salt, False, False)
+         and then not N.Is_Client_Negotiate_Request
+           (Client_0_4_0, Guid, Salt, False, True),
+         "AES-GMAC in this client's NEGOTIATE");
+      Passed;
       for Allow_21 in Boolean loop
-         for Index in Client_Only_311'Range loop
-            declare
-               Changed : SMB.Bytes := Client_Body (Allow_21);
-            begin
-               Changed (Index) := Changed (Index) xor 16#01#;
-               pragma Assert
-                 (not N.Is_Client_Negotiate_Request
-                    (Changed, Guid, Salt, Allow_21),
-                  "every byte of this client's NEGOTIATE");
-            end;
+         for Allow_GMAC in Boolean loop
+            pragma Assert
+              (N.Is_Client_Negotiate_Request
+                 (Client_Body (Allow_21, Allow_GMAC), Guid, Salt, Allow_21,
+                  Allow_GMAC),
+               "this client's NEGOTIATE under every policy");
+            for Index in Client_Only_311'Range loop
+               declare
+                  Changed : SMB.Bytes := Client_Body (Allow_21, Allow_GMAC);
+               begin
+                  Changed (Index) := Changed (Index) xor 16#01#;
+                  pragma Assert
+                    (not N.Is_Client_Negotiate_Request
+                       (Changed, Guid, Salt, Allow_21, Allow_GMAC),
+                     "every byte of this client's NEGOTIATE");
+               end;
+            end loop;
          end loop;
       end loop;
       Passed;
@@ -1407,7 +1446,11 @@ procedure Spec_Test is
          and then N.Client_Negotiate (True).Dialect_Count = 2
          and then N.Client_Negotiate (True).Negotiate_Context_Offset = 104
          and then N.Client_Ciphers = (2, 1, 4, 3)
-         and then N.Client_Signing_Algorithms = (2, 1)
+         and then N.Client_Signing_Algorithms (False) = (0 => 1)
+         and then N.Client_Signing_Algorithms (True) = (1, 2)
+         and then N.HMAC_SHA256 = 0
+         and then N.AES_CMAC = 1
+         and then N.AES_GMAC = 2
          and then N.Client_Hash_Algorithms = (0 => 1)
          and then N.Preauth_Integrity_Capabilities = 1
          and then N.Encryption_Capabilities = 2

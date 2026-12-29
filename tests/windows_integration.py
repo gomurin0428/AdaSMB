@@ -5,12 +5,13 @@ Meant for the Windows CI runner: a disposable virtual machine whose job runs
 as an administrator. The harness creates a test-only local account, with a
 random password generated here and never printed, and a share holding the
 same fixture as the Samba test. It then runs the integration client over SMB
-3.1.1 five times: with a cipher negotiated but not required, then with the
-server requiring encryption and allowing only one cipher, AES-128-GCM,
-AES-128-CCM, AES-256-GCM and AES-256-CCM in turn, where the client must
-report that cipher. Every run must also report AES-GMAC signing. It then
-puts the server's EncryptData and EncryptionCiphers settings back as they
-were and removes the share and the account.
+3.1.1 six times: with a cipher negotiated but not required, the same with
+AES-GMAC signing allowed, then with the server requiring encryption and
+allowing only one cipher, AES-128-GCM, AES-128-CCM, AES-256-GCM and
+AES-256-CCM in turn, where the client must report that cipher. Every run
+that does not allow AES-GMAC must report AES-CMAC signing. It then puts the
+server's EncryptData and EncryptionCiphers settings back as they were and
+removes the share and the account.
 
 It refuses to run anywhere but Windows, and without ADASMB_WINDOWS_SERVER=1,
 so that it never changes a developer's own machine by accident.
@@ -74,7 +75,7 @@ def populate(share: pathlib.Path) -> None:
 
 
 def run_client(password: str, encryption: str, label: str,
-               cipher: str | None = None) -> None:
+               cipher: str | None = None, allow_gmac: bool = False) -> None:
     env = os.environ.copy()
     env.update(
         SMB_TEST_HOST="127.0.0.1",
@@ -86,9 +87,16 @@ def run_client(password: str, encryption: str, label: str,
         SMB_TEST_ENCRYPTION=encryption,
     )
     env.pop("SMB_TEST_CIPHER", None)
-    # Windows chooses AES-GMAC, which the client offers first, to sign the
-    # final SESSION_SETUP response; encryption covers everything after it.
-    env["SMB_TEST_SIGNING"] = "AES_GMAC"
+    # What signs the final SESSION_SETUP response; encryption covers
+    # everything after it. Windows supports both algorithms, so it signs
+    # with AES-CMAC here because the client offers nothing else. With both
+    # offered it may choose either, and the client prints which.
+    env.pop("SMB_TEST_SIGNING", None)
+    env.pop("SMB_TEST_ALLOW_GMAC", None)
+    if allow_gmac:
+        env["SMB_TEST_ALLOW_GMAC"] = "1"
+    else:
+        env["SMB_TEST_SIGNING"] = "AES_CMAC"
     if cipher is not None:
         # The client checks that it negotiated this cipher.
         env["SMB_TEST_CIPHER"] = cipher
@@ -160,6 +168,8 @@ def main() -> int:
                 f" -ChangeAccess {USER} | Out-Null")
             try:
                 run_client(password, "on", "cipher negotiated, not required")
+                run_client(password, "on", "cipher negotiated, AES-GMAC allowed",
+                           allow_gmac=True)
                 powershell("Set-SmbServerConfiguration -EncryptData $true -Force")
                 # With one cipher allowed, the client must negotiate it.
                 for cipher in ("AES_128_GCM", "AES_128_CCM",

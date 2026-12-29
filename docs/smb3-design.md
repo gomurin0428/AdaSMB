@@ -41,13 +41,17 @@ or ambiguous, the choice is marked as ours.
   8-byte aligned:
   * PREAUTH_INTEGRITY_CAPABILITIES (`0x0001`): one algorithm, SHA-512
     (`0x0001`), and a 32-byte salt from the entropy source.
+  * SIGNING_CAPABILITIES (`0x0008`): AES-CMAC (`0x0001`) and, only when the
+    caller allows it, AES-GMAC (`0x0002`) after it; see the AES-GMAC
+    section below. Before #132 the client sent no signing context, so 3.1.1
+    signing was always AES-128-CMAC. The context comes before the
+    encryption context, where one algorithm and two pad to the same length,
+    so the request has one length; a server takes contexts in any order
+    (§2.2.3.1).
   * ENCRYPTION_CAPABILITIES (`0x0002`): AES-128-GCM (`0x0002`),
     AES-128-CCM (`0x0001`), AES-256-GCM (`0x0004`) and AES-256-CCM
     (`0x0003`), in that order, as a Windows client offers them by default.
     0.2.0 offered only the first two.
-  * SIGNING_CAPABILITIES (`0x0008`): AES-GMAC (`0x0002`), then AES-CMAC
-    (`0x0001`); see the AES-GMAC section below. Before #132 the client
-    sent no signing context, so 3.1.1 signing was always AES-128-CMAC.
   * No NETNAME (a SHOULD that servers ignore).
 * Response checks for 3.1.1, all failing the connection:
   * exactly one preauth context, with HashAlgorithmCount = 1, SHA-512, and a
@@ -106,8 +110,9 @@ ApplicationKey is not needed.
 
 ### Signing (§3.1.4.1, §3.2.4.1.1, §3.2.5.3.1)
 
-* AES-128-GMAC or AES-128-CMAC, as negotiated, with SigningKey over the
-  whole message with the Signature field zeroed, as for HMAC-SHA256 today.
+* AES-128-CMAC, or AES-128-GMAC when the caller allowed it and the server
+  chose it, with SigningKey over the whole message with the Signature field
+  zeroed, as for HMAC-SHA256 today.
 * The final SESSION_SETUP response must carry SMB2_FLAGS_SIGNED, and the
   client always verifies its signature with the new SigningKey before the
   session counts as authenticated. The spec requires the flag; verifying
@@ -187,12 +192,34 @@ one allowed.
 
 Until #132, 3.1.1 signing was AES-128-CMAC only. Windows 11 and
 Windows Server 2022 and later prefer AES-128-GMAC, which MS-SMB2 negotiates
-with SMB2_SIGNING_CAPABILITIES (§2.2.3.1.7). The client now offers AES-GMAC,
-then AES-CMAC, and the server chooses:
+with SMB2_SIGNING_CAPABILITIES (§2.2.3.1.7). From #132 to 0.4.0 the client
+offered AES-GMAC, then AES-CMAC, to every server. It now offers AES-CMAC
+alone, unless the caller passes `Signing => AES_CMAC_Or_GMAC`:
+
+* AES-GMAC's nonce comes from the MessageId (below), and two messages signed
+  under one key and nonce let a man in the middle forge signatures
+  ([CVE-2026-126983](https://www.samba.org/samba/security/CVE-2026-126983.html)).
+  A nonce repeats when a session is bound to further connections, which is a
+  problem of the protocol and so affects Windows too, and repeated in Samba's
+  error responses to a SESSION_SETUP on another connection, which it signed
+  under a MessageId the attacker chose. This client binds no sessions, so it
+  repeats no nonce itself, but it cannot tell whether the server does;
+* Samba removed AES-GMAC for this reason (4.23.14, 4.24.10 and 4.25.3);
+* a server that shares no signing algorithm with the client must use
+  AES-CMAC (§3.3.5.4), so the default offer loses only servers limited to
+  AES-GMAC, such as a Samba from before the fix with
+  `server smb3 signing algorithms = AES-128-GMAC`. The option is for them;
+* with the option, AES-CMAC still comes first, as the most preferred
+  (§2.2.3.1.7), but the server may choose either (§3.3.5.4). Windows 11
+  stays with AES-CMAC then, but a Samba from before the fix chooses
+  AES-GMAC, so the option is not one to set for every server.
+
+Whatever was offered:
 
 * the response's signing context must hold one algorithm that we offered,
-  so HMAC-SHA256 (`0x0000`) and unknown IDs fail the connection. Without a
-  signing context, 3.1.1 signs with AES-CMAC (§3.1.4.1);
+  so HMAC-SHA256 (`0x0000`), unknown IDs and an AES-GMAC that the caller
+  did not allow fail the connection. Without a signing context, 3.1.1 signs
+  with AES-CMAC (§3.1.4.1);
 * AES-GMAC is GCM with no data (SP 800-38D): the tag of the whole message,
   with the Signature field zeroed, as associated data, under the 16-byte
   SigningKey. The SigningKey and its derivation do not change;
@@ -207,10 +234,11 @@ then AES-CMAC, and the server chooses:
 
 GMAC is checked against the GCM specification's test case 1 and NIST's
 CAVP no-plaintext vectors, and against Python's `cryptography`. The
-protocol is checked against Samba with each algorithm as the only one
-allowed, which verifies the client's signed requests and signs its
-responses, and against Windows Server 2025, which chooses AES-GMAC. With
-encryption on, Windows signs only the final SESSION_SETUP response and
+protocol is checked against a Samba that still has AES-GMAC, limited to it,
+which verifies the client's signed requests and signs its responses. CI ran
+this until its Samba lost AES-GMAC; now it is run by hand (the handover says
+how). Windows Server 2025 chose AES-GMAC while the client offered it first,
+but with encryption on it signs only the final SESSION_SETUP response and
 verifies none of the client's signatures. The unit tests and the Python
 comparison share one reading of the nonce, so they do not check that
 reading; the servers do.
@@ -285,6 +313,7 @@ stays within the `make stack-check` budget.
 
 ```ada
 type Dialect_Policy is (SMB_311_Only, SMB_311_Or_21);
+type Signing_Policy is (AES_CMAC_Only, AES_CMAC_Or_GMAC);
 
 procedure Connect
   (Client : in out Connection;
@@ -293,7 +322,8 @@ procedure Connect
    Timeout_Seconds : Duration := 10.0;
    Entropy : Entropy_Source := null;
    Dialects : Dialect_Policy := SMB_311_Only;
-   Require_Encryption : Boolean := False);
+   Require_Encryption : Boolean := False;
+   Signing : Signing_Policy := AES_CMAC_Only);
 ```
 
 Existing calls keep compiling. Their behavior changes, because the default
@@ -301,7 +331,8 @@ now requires 3.1.1: a caller that needs a 2.1-only server passes
 `Dialects => SMB_311_Or_21`. `Negotiated_Dialect` reports the outcome after
 `Connect`, and `Is_Encrypted` after `Authenticate`. With
 `Require_Encryption`, `Connect` fails when the server selects 2.1 or offers
-no common cipher.
+no common cipher. `Signing` came after 0.4.0 (see AES-GMAC signing above);
+`Negotiated_Signing` reports the algorithm.
 
 ## Phases
 

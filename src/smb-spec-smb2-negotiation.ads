@@ -269,11 +269,15 @@ is
    --    persistent handles, directory leasing or notifications.
    --  * The contexts: SMB2_PREAUTH_INTEGRITY_CAPABILITIES first, as
    --    NegotiateContextOffset is set "to the offset of the SMB2
-   --    NEGOTIATE_CONTEXT added above"; then, as IsEncryptionSupported,
-   --    SMB2_ENCRYPTION_CAPABILITIES with "the ciphers supported by the
-   --    client ... in the order of preference"; then, as
-   --    IsSigningCapabilitiesSupported, SMB2_SIGNING_CAPABILITIES. No
+   --    NEGOTIATE_CONTEXT added above"; then, as
+   --    IsSigningCapabilitiesSupported, SMB2_SIGNING_CAPABILITIES; then, as
+   --    IsEncryptionSupported, SMB2_ENCRYPTION_CAPABILITIES with "the
+   --    ciphers supported by the client ... in the order of preference". No
    --    compression, RDMA, NETNAME (a SHOULD) or transport context.
+   --    3.2.4.2.2.2 adds encryption before signing, but the server "MUST
+   --    support receiving negotiate contexts in any order" (2.2.3.1). With
+   --    signing before the last context, one algorithm and two take the
+   --    same space, and the request has one length.
    function Client_Dialects (Allow_21 : Boolean) return Word_List is
      (if Allow_21 then Word_List'(Dialect_0311, Dialect_0210)
       else Word_List'(0 => Dialect_0311))
@@ -304,7 +308,18 @@ is
    Client_Ciphers : constant Word_List :=
      (AES_128_GCM, AES_128_CCM, AES_256_GCM, AES_256_CCM);
 
-   Client_Signing_Algorithms : constant Word_List := (AES_GMAC, AES_CMAC);
+   --  AES-CMAC, and AES-GMAC after it only when the caller allows it.
+   --  AES-GMAC's nonce is made from the MessageId (3.1.4.1), which can
+   --  repeat under one key, and two signatures with one nonce let an
+   --  attacker on the path forge others (CVE-2026-126983).
+   function Client_Signing_Algorithms
+     (Allow_GMAC : Boolean) return Word_List is
+     (if Allow_GMAC then Word_List'(AES_CMAC, AES_GMAC)
+      else Word_List'(0 => AES_CMAC))
+   with Post =>
+     Client_Signing_Algorithms'Result'First = 0
+     and then Client_Signing_Algorithms'Result'Length =
+       (if Allow_GMAC then 2 else 1);
 
    --  The request: the fields and the dialects; the three contexts, each
    --  at the offset 2.2.3 requires, with the data above; and nothing after
@@ -314,21 +329,23 @@ is
      (Data : SMB.Bytes;
       Client_Guid : SMB.Bytes;
       Salt : SMB.Bytes;
-      Allow_21 : Boolean) return Boolean is
+      Allow_21 : Boolean;
+      Allow_GMAC : Boolean) return Boolean is
      (declare
         Dialects : constant Word_List := Client_Dialects (Allow_21);
+        Algorithms : constant Word_List :=
+          Client_Signing_Algorithms (Allow_GMAC);
         Preauth_At : constant Natural := First_Context (Dialects'Length);
         Preauth_Length : constant Natural :=
           4 + 2 * Client_Hash_Algorithms'Length + Salt'Length;
-        Encryption_At : constant Natural :=
-          Next_Context (Preauth_At, Preauth_Length);
-        Encryption_Length : constant Natural := 2 + 2 * Client_Ciphers'Length;
         Signing_At : constant Natural :=
-          Next_Context (Encryption_At, Encryption_Length);
-        Signing_Length : constant Natural :=
-          2 + 2 * Client_Signing_Algorithms'Length;
+          Next_Context (Preauth_At, Preauth_Length);
+        Signing_Length : constant Natural := 2 + 2 * Algorithms'Length;
+        Encryption_At : constant Natural :=
+          Next_Context (Signing_At, Signing_Length);
+        Encryption_Length : constant Natural := 2 + 2 * Client_Ciphers'Length;
       begin
-        Data'Length = Signing_At + Context_Header_Size + Signing_Length
+        Data'Length = Encryption_At + Context_Header_Size + Encryption_Length
         and then Is_Negotiate_Request
           (Data, Client_Negotiate (Allow_21), Client_Guid, Dialects)
         and then Is_Zero
@@ -340,20 +357,19 @@ is
            Client_Hash_Algorithms, Salt)
         and then Is_Zero
           (Data, Preauth_At + Context_Header_Size + Preauth_Length,
+           Signing_At)
+        and then Is_Negotiate_Context
+          (Data, Signing_At, Signing_Capabilities, Signing_Length)
+        and then Is_Signing_Capabilities
+          (Context_Data (Data, Signing_At, Signing_Length), Algorithms)
+        and then Is_Zero
+          (Data, Signing_At + Context_Header_Size + Signing_Length,
            Encryption_At)
         and then Is_Negotiate_Context
           (Data, Encryption_At, Encryption_Capabilities, Encryption_Length)
         and then Is_Encryption_Capabilities
           (Context_Data (Data, Encryption_At, Encryption_Length),
-           Client_Ciphers)
-        and then Is_Zero
-          (Data, Encryption_At + Context_Header_Size + Encryption_Length,
-           Signing_At)
-        and then Is_Negotiate_Context
-          (Data, Signing_At, Signing_Capabilities, Signing_Length)
-        and then Is_Signing_Capabilities
-          (Context_Data (Data, Signing_At, Signing_Length),
-           Client_Signing_Algorithms))
+           Client_Ciphers))
    with Pre =>
      Data'Length <= SMB.Maximum_Frame_Size
      and then Client_Guid'Length <= SMB.Maximum_Frame_Size
