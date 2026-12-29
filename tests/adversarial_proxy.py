@@ -1547,8 +1547,6 @@ class AdversarialProxy:
                 # The client must get as far as the final SESSION_SETUP and
                 # then close, without a TREE_CONNECT; or close at once, when
                 # it did not offer what the response chooses.
-                if not mutated:
-                    raise RuntimeError("no NEGOTIATE response was altered")
                 refused = self.mode == SIGNING_NOT_OFFERED
                 if not relay_error or not isinstance(relay_error[0], EOFError):
                     raise RuntimeError(

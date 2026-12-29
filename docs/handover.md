@@ -490,7 +490,7 @@ opens a received one. It is a stateless SPARK unit, like
   another connection, signed with the named session's key under a MessageId
   the attacker chose. This client binds no sessions, but the second needs
   no bind. Samba removed AES-GMAC (4.23.14, 4.24.10, 4.25.3, and Ubuntu
-  24.04's 2:4.19.5+dfsg-4ubuntu9.11). The client had offered it first since
+  24.04's 2:4.19.5+dfsg-4ubuntu9.12). The client had offered it first since
   #132.
 * The maintainer decided on 2026-12-29 to stop offering it, but to keep it
   working for a caller who asks, for compatibility.
@@ -536,10 +536,12 @@ opens a received one. It is a stateless SPARK unit, like
 * CI's step with Samba limited to AES-GMAC is gone. The runners' Samba no
   longer has the algorithm, ignores the setting and refuses every
   connection, so the step could only fail (main's last run before this
-  change, on 2026-11-23, still had 4ubuntu9.8 and passed). No CI run now
-  sends a request signed with AES-GMAC to a server that checks it, so run
-  that by hand after a change to signing or to the test clients: in an
-  Ubuntu 24.04 container, downgrade the samba packages to
+  change, on 2026-11-23, still had 4ubuntu9.8 and passed). CI now tests
+  AES-GMAC against no server, neither the client's signatures nor its
+  check of a server's: the one Windows run that allows it gets AES-CMAC,
+  since Windows goes by the client's order. So test it by hand after a
+  change to signing or to the test clients: in an Ubuntu 24.04
+  container, downgrade the samba packages to
   2:4.19.5+dfsg-4ubuntu9.8, with the .deb files from Launchpad
   (`https://launchpad.net/ubuntu/+archive/primary/+files/`), then
   `ADASMB_SMB311_ONLY=1 ADASMB_SMB_SIGNING=AES-128-GMAC python3
