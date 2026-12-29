@@ -372,8 +372,18 @@ package body SMB.Core_Auth is
                Status := SMB.Invalid_Encoding;
                return;
             end if;
-            if Size_Word > 0 then
-               --  Valid UTF-16 excludes NUL code units.
+            --  An empty DNS name may come as one NUL, although names have
+            --  no terminator (MS-NLMP 2.2.2.1): Samba 4.11 and 4.13 send it
+            --  on a host without a DNS domain. It is copied as it came. Any
+            --  other NUL is refused: Validate_UTF16's valid text has none.
+            if Size_Word > 0
+              and then not
+                (Id in 3 .. 5
+                 and then Size_Word = 2
+                 and then Input
+                   (Input'First + Position + 4
+                    .. Input'First + Position + 5) = SMB.Bytes'(0, 0))
+            then
                SMB.Core_Text.Validate_UTF16
                  (Input
                     (Input'First + Position + 4

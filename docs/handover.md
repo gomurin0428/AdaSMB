@@ -90,7 +90,9 @@ of date.
 | after 0.4.0 | Platinum phase 4, `Core_Text.Validate_UTF16` against `SMB.Spec.Unicode` | merged (#164) |
 | after 0.4.0 | Platinum phase 5, SHA-256 whole: a model of a message hashed in pieces, `SHA256`'s context and digest against the specification | merged (#169) |
 | after 0.4.0 | Platinum phase 5, SHA-512 and the preauth integrity hash (`Core_Preauth.Update`) against the specification | merged (#170) |
-| after 0.4.0 | Platinum phase 5, MD5 (RFC 1321) and MD4 (RFC 1320) against their specifications | #171 |
+| after 0.4.0 | Platinum phase 5, MD5 (RFC 1321) and MD4 (RFC 1320) against their specifications | merged (#171) |
+| after 0.4.0 | AES-GMAC signing only when the caller allows it (CVE-2026-126983) | #172 |
+| after 0.4.0 | An empty DNS name sent as one NUL in the NTLM challenge (Samba 4.11 and 4.13 without a DNS domain) | #173 |
 
 * Mutation testing: [AdaMutant](https://github.com/gomurin0428/AdaMutant)
   came in with #103. The first full run over `src/*.adb` was triaged in
@@ -431,6 +433,11 @@ opens a received one. It is a stateless SPARK unit, like
 
 ## Next steps
 
+* 0.3.0 and 0.4.0 offer AES-GMAC signing to every server, and first
+  (#172 changes that), and no release can log on to Samba 4.11 or 4.13 on
+  a host without a DNS domain (#173 fixes that). Both changes reach the
+  crate's users only with a new release, which is the maintainer's
+  decision.
 * Follow alire-project/alire-index#2375 (smb 0.4.0) until it is merged,
   answer its review if there is one, and record the merge here.
 * SPARK Platinum ([platinum-design.md](platinum-design.md)), whose
@@ -442,12 +449,7 @@ opens a received one. It is a stateless SPARK unit, like
   then the transform header (#160), then the requests of `Core_Query`
   and `Core_Resize` (#161), which ends phase 3's builders. Phase 4
   (text) did UTF-8 to UTF-16 (#162), UTF-16 to UTF-8 (#163) and
-  `Validate_UTF16` (#164). Next: phase 5 (hashes and HMAC). After
-  Platinum, the maintainer wants the remaining SMB features in this
-
-  (text) did UTF-8 to UTF-16 (#162) and UTF-16 to UTF-8 (#163); left of
-  it, `Validate_UTF16` against the specification (it is complete against
-  `Core_Text`'s own `Valid_UTF16_Text`). Phase 5 (hashes and HMAC)
+  `Validate_UTF16` (#164). Phase 5 (hashes and HMAC)
   started with SHA-256's compression function (#168) and its context and
   digest (#169), then SHA-512 and the preauth hash (#170), then MD5 and
   MD4 (#171).
@@ -522,6 +524,44 @@ opens a received one. It is a stateless SPARK unit, like
   specifications on every length up to 300 bytes and on 8,192 and 70,000
   bytes.
 * Next: HMAC (RFC 2104) over the models, then `KDF` and the signatures.
+
+## An empty DNS name sent as one NUL (#173)
+
+* Symptom: with Samba 4.11 or 4.13 on a host without a DNS domain,
+  `Connect` works and `Authenticate` raises `Protocol_Error`, "cannot
+  construct NTLM authentication token". Every release so far does this.
+* Cause: such a server sends the name it does not have
+  (`MsvAvDnsDomainName`, AvId 4, in the challenge's target information) as
+  one U+0000, and `Core_Auth.Process_Target_Info` refused every NUL in a
+  name. Seen with Samba 4.11.6 and 4.13.13; 4.15.13, 4.17.12 and 4.19.5
+  send length 0. By its source, 4.11 can send the DNS computer name
+  (AvId 3) this way too.
+* The rule now: a DNS name (AvId 3 to 5) that is exactly one U+0000 is an
+  empty name, and goes into the AUTHENTICATE message as it came. Any other
+  NUL is refused as before: in the NetBIOS names (AvId 1 and 2) and the
+  target name (9), twice, or next to other characters.
+* Why it is copied and not made empty: MS-NLMP 2.2.2.1 says that names are
+  not null-terminated, but not what a client does with one that is.
+  3.1.5.1.2 has the client build its list from the server's, and names the
+  three items that it adds or changes; none is a DNS name.
+* Tests: `test_suite` (`Test_NTLM_Authenticate`) and
+  `ntlm_av_conformance.py` hold these forms, accepted and refused. The code
+  before the fix fails both.
+* CI's Samba sends length 0, so test this by hand after a change to the
+  target information. `apt-get install samba` gives 4.11.6 in an
+  `ubuntu:20.04` container whose `sources.list` keeps only `focal`, and
+  4.13.13 in a `debian:11` one that keeps only `bullseye`. Docker's default
+  host name has no domain. Set smbd up as `tests/samba_integration.py`
+  does, but with `smb encrypt`: neither knows `server smb encrypt`. Then
+  run `integration_client` with `SMB_TEST_DIALECTS=311`, and
+  `SMB_TEST_ENCRYPTION` `off`, then `on`. For this change all four runs
+  passed, and four more with a DNS domain
+  (`docker run --hostname old.example.test`).
+* Proof: `Core_Auth` proves with CI's options (GNATprove 16.1.0 on
+  Windows). The length test before the new condition looks redundant,
+  since an empty name is valid, but the proof needs it: an empty name that
+  ends an array at the last index would overflow. `test_suite` has that
+  case. The other units were left to CI's proof of the whole project.
 
 ## Platinum phase 5, SHA-512 and the preauth hash (#170)
 
@@ -1934,9 +1974,13 @@ The AES pull request touches each of these. Its diff is the template.
   directly.
 * Run GNATprove from PowerShell or cmd. Started from Git Bash (MSYS), it
   silently reports every prover check as unproved.
+* Delete `build/proof-obj` before proving a changed unit again. Over the
+  files of another version of `core_auth`, 16.1.0 reported a check as
+  unproved ("provers reached step limit", after one step); from nothing the
+  same code proves.
 * Prove one unit at a time. With gnatprove 14.1.1, the large core units
-  (`core_auth`, `core_client`) took about four minutes each; 16.1.0 has not
-  been timed on Windows. Use the provers `make prove` uses:
+  (`core_auth`, `core_client`) took about four minutes each; with 16.1.0,
+  `core_auth` takes about seven. Use the provers `make prove` uses:
 
   ```powershell
   gnatprove -P proof.gpr -u smb-aes.adb --subdirs=aes-check --mode=all --level=2 --proof=progressive --report=fail --checks-as-errors=on --prover=cvc5,z3,altergo --timeout=120 -j8

@@ -189,6 +189,13 @@ Type 2、zero-MIC Type 3 全体で MIC を計算します。channel binding が
 非 zero の場合、値を捏造せず拒否します。KEY_EXCH/RC4、NTLMv1、LM 認証
 は提供しません。
 
+AV pairs の名前は正しい UTF-16 でなければならず、NUL を含むと拒否します。
+例外は 1 つだけで、DNS の名前（AvId 3〜5）が U+0000 ちょうど 1 文字のときは
+長さ 0 と同じ空の名前とみなし、受け取ったまま Type 3 に写します。
+MS-NLMP 2.2.2.1 は名前を NUL 終端しないと定めていますが、DNS ドメインの
+ないホストの Samba 4.11 と 4.13 は空のドメイン名をこの形で送ります
+（4.15、4.17、4.19 は長さ 0 で送ります）。
+
 `NTLMSSP_REQUEST_TARGET` が解除されている場合、TargetName の長さ・最大長・
 オフセットは仕様に従って無視し、名前を読み取りません。設定されている場合は
 既存の境界・UTF-16 検査を行います。TargetInfo とその必須 AV 名の検査は
@@ -208,7 +215,7 @@ MD4、MD5、SHA-256、SHA-512、HMAC-MD5、HMAC-SHA256、AES-128 と AES-256
 Ada の整数演算だけで実装しています。既定エントロピーはUnixで `/dev/urandom`、Windowsで
 `BCryptGenRandom(NULL, buffer, length, BCRYPT_USE_SYSTEM_PREFERRED_RNG)`です。
 短い読み取りやOS API失敗を成功扱いにせず、疑似乱数にフォールバックしません。UTF-8 の overlong、surrogate、範囲外 scalar、
-embedded NUL、UTF-16 の奇数長・不正 surrogate は拒否します。
+embedded NUL（上記の空の DNS 名を除く）、UTF-16 の奇数長・不正 surrogate は拒否します。
 
 フレーム最大値は 1 MiB です。READ と WRITE は LARGE_MTU のとき 1 要求最大
 960 KiB（15 クレジット、READ 応答と WRITE 要求が header・transform header

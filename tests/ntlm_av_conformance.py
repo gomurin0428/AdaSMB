@@ -114,6 +114,13 @@ def fixtures() -> list[tuple[str, str]]:
     for kind in (3, 4, 5, 9):
         good("optional Unicode name", names + [(kind, "名前😀".encode("utf-16le"))])
         good("empty optional name", names + [(kind, b"")])
+    # Samba 4.11 and 4.13 send an empty DNS name as one NUL. It goes back as
+    # it came.
+    for kind in (3, 4, 5):
+        good("empty DNS name sent as one NUL", names + [(kind, b"\0\0")])
+    good("Samba 4.11's and 4.13's names on a host without a DNS domain",
+         [(2, DOMAIN), (1, COMPUTER), (4, b"\0\0"), (3, COMPUTER),
+          (7, bytes.fromhex("0807060504030201"))])
     good("zero channel binding", names + [(10, b"\0" * 16)])
     good("zero channel binding before the names", [(10, b"\0" * 16)] + names)
     for kind, value in ((8, b"\x11" * 48), (11, b"ab"), (0xFFFF, b"")):
@@ -125,8 +132,11 @@ def fixtures() -> list[tuple[str, str]]:
     encoded_names = b"".join(av(k, v) for k, v in names)
     for kind in (1, 2, 3, 4, 5, 9):
         others = b"".join(av(k, v) for k, v in names if k != kind)
-        for value in (b"x", b"\0\xd8", b"\0\xdc", b"\0\0", b"x\0\0\0"):
+        for value in (b"x", b"\0\xd8", b"\0\xdc", b"x\0\0\0", b"\0\0x\0", b"\0" * 4):
             bad("invalid Unicode name", others + av(kind, value) + EOL, "Invalid_Encoding")
+        if kind not in (3, 4, 5):
+            bad("NUL as a name other than a DNS name", others + av(kind, b"\0\0") + EOL,
+                "Invalid_Encoding")
         if kind in (1, 2):
             bad("empty mandatory name", others + av(kind, b"") + EOL, "Invalid_Encoding")
     for kind, width in ((6, 4), (7, 8), (10, 16)):
