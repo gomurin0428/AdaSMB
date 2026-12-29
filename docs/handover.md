@@ -527,15 +527,18 @@ opens a received one. It is a stateless SPARK unit, like
 
 ## An empty DNS name sent as one NUL (#173)
 
-* Symptom: with Samba 4.11 or 4.13 on a host without a DNS domain,
-  `Connect` works and `Authenticate` raises `Protocol_Error`, "cannot
-  construct NTLM authentication token". Every release so far does this.
+* Symptom: with an old Samba, such as 4.11 or 4.13, on a host without a
+  DNS domain, `Connect` works and `Authenticate` raises `Protocol_Error`,
+  "cannot construct NTLM authentication token". Every release so far does
+  this.
 * Cause: such a server sends the name it does not have
   (`MsvAvDnsDomainName`, AvId 4, in the challenge's target information) as
   one U+0000, and `Core_Auth.Process_Target_Info` refused every NUL in a
   name. Seen with Samba 4.11.6 and 4.13.13; 4.15.13, 4.17.12 and 4.19.5
-  send length 0. By its source, 4.11 can send the DNS computer name
-  (AvId 3) this way too.
+  send length 0. By the source, that began with 4.14.13 and 4.15.6
+  (`ndr_push_string`): every Samba 4 before them is affected, 4.15.0 to
+  4.15.5 included, and can send the DNS computer name (AvId 3) this way
+  too.
 * The rule now: a DNS name (AvId 3 to 5) that is exactly one U+0000 is an
   empty name, and goes into the AUTHENTICATE message as it came. Any other
   NUL is refused as before: in the NetBIOS names (AvId 1 and 2) and the
