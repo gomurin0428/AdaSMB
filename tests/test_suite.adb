@@ -4719,6 +4719,124 @@ procedure Test_Suite is
                     SMB.Invalid_Encoding, "core empty token");
          end;
       end;
+      --  The names in the challenge's target information. An empty DNS name
+      --  may come as one NUL, as from Samba 4.11 and 4.13 on a host without
+      --  a DNS domain, and goes back as it came; any other NUL is refused.
+      declare
+         Nonce : constant SMB.Bytes := Hex ("ffffff0011223344");
+         --  The NTLM message in Challenge, and its target information.
+         Type2 : constant := 29;
+         Info_At : constant := Type2 + 60;
+         Count : Natural := 0;
+
+         function TLV (Tag : SMB.Byte; Content : SMB.Bytes) return SMB.Bytes is
+           (if Content'Length < 128
+            then SMB.Bytes'(Tag, SMB.Byte (Content'Length)) & Content
+            else SMB.Bytes'(Tag, 16#81#, SMB.Byte (Content'Length))
+                 & Content);
+
+         function Item (Id : SMB.Byte; Value : SMB.Bytes) return SMB.Bytes is
+           (SMB.Bytes'(Id, 0, SMB.Byte (Value'Length), 0) & Value);
+
+         Server : constant SMB.Bytes := Hex ("530065007200760065007200");
+         Domain : constant SMB.Bytes := Hex ("44006f006d00610069006e00");
+         Nul : constant SMB.Bytes := Hex ("0000");
+         Time : constant SMB.Bytes := Item (7, Hex ("0807060504030201"));
+         --  With the MIC flag set already, the client adds nothing.
+         MIC_Flag : constant SMB.Bytes := Item (6, Hex ("02000000"));
+
+         --  Challenge with these items as its target information.
+         function Token
+           (Items : SMB.Bytes; Terminated : Boolean := True) return SMB.Bytes
+         is
+            Info : constant SMB.Bytes :=
+              Items & (if Terminated then Item (0, Nul (1 .. 0))
+                       else Nul (1 .. 0));
+            Size : constant SMB.Bytes := (SMB.Byte (Info'Length), 0);
+         begin
+            return TLV
+              (16#A1#, TLV
+                 (16#30#, Challenge (6 .. 24)
+                  & TLV (16#A2#, TLV
+                      (4, Challenge (Type2 .. Type2 + 39) & Size & Size
+                       & Challenge (Type2 + 44 .. Info_At - 1) & Info))));
+         end Token;
+
+         procedure Check
+           (Items : SMB.Bytes; Accepted : Boolean; Label : String;
+            Terminated : Boolean := True)
+         is
+            Source : constant SMB.Bytes := Token (Items, Terminated);
+            Output : SMB.Bytes (0 .. 1023) := (others => 0);
+            Used : Natural;
+            Key : SMB.Crypto.Digest_128;
+            Status : SMB.Core_Status;
+         begin
+            --  At the start and at the end of the index range.
+            for At_End in Boolean loop
+               declare
+                  First : constant Natural :=
+                    (if At_End then Natural'Last - (Source'Length - 1) else 0);
+                  Input : constant SMB.Bytes
+                    (First .. First + (Source'Length - 1)) := Source;
+               begin
+                  SMB.Core_Auth.Authenticate
+                    ("User", "Password", "Domain", Nonce, Input, 0,
+                     Output, Used, Key, Status);
+               end;
+               Assert
+                 (Status = (if Accepted then SMB.Ok
+                            else SMB.Invalid_Encoding),
+                  Label & ": " & SMB.Core_Status'Image (Status));
+               Assert
+                 ((if Accepted then
+                     (for some At_Byte in 0 .. Used - Items'Length =>
+                        Output (At_Byte .. At_Byte + Items'Length - 1)
+                          = Items)
+                   else Used = 0),
+                  Label & ": target information in the response");
+               Count := Count + 1;
+            end loop;
+         end Check;
+      begin
+         Assert_Equal
+           (Token (Challenge (Info_At .. Challenge'Last - 4)), Challenge,
+            "NTLM challenge fixture");
+         for Id in SMB.Byte range 3 .. 5 loop
+            declare
+               procedure Check_Name
+                 (Value : String; Accepted : Boolean; Label : String) is
+               begin
+                  Check (Item (1, Server) & Item (2, Domain)
+                         & Item (Id, Hex (Value)) & MIC_Flag,
+                         Accepted, "DNS name" & Id'Image & ", " & Label);
+               end Check_Name;
+            begin
+               Check_Name ("61002e006200", True, "not empty");
+               Check_Name ("", True, "empty");
+               Check_Name ("0000", True, "one NUL");
+               Check_Name ("00", False, "half a NUL");
+               Check_Name ("00000000", False, "two NULs");
+               Check_Name ("00006100", False, "NUL first");
+               Check_Name ("61000000", False, "NUL last");
+               Check_Name ("00d8", False, "lone surrogate");
+            end;
+         end loop;
+         Check (Item (1, Nul) & Item (2, Domain) & MIC_Flag, False,
+                "NUL as the computer name");
+         Check (Item (1, Server) & Item (2, Nul) & MIC_Flag, False,
+                "NUL as the domain name");
+         Check (Item (1, Server) & Item (2, Domain) & Item (9, Nul)
+                & MIC_Flag, False, "NUL as the target name");
+         Check (Item (1, Server) & Item (2, Domain) & Item (3, Nul (1 .. 0)),
+                False, "empty DNS name last, and no terminator",
+                Terminated => False);
+         Check (Item (2, Domain) & Item (1, Server) & Item (4, Nul)
+                & Item (3, Server) & Time, True,
+                "Samba's names on a host without a DNS domain");
+         Ada.Text_IO.Put_Line
+           ("NTLM challenge names:" & Natural'Image (Count) & " cases passed");
+      end;
       --  The public wrapper: its own bounds, and the exception it maps each
       --  core status to.
       declare

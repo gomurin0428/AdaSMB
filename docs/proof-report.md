@@ -4266,7 +4266,8 @@ into a 128-KiB UTF-8 buffer only to reject NUL characters.
   whose contract accepts exactly valid UTF-16 without NUL code units, the same
   acceptance as decoding to UTF-8 and rejecting NUL. A 65,535-byte target name
   (odd, so previously rejected) is rejected before the call because of its
-  65,534-byte precondition.
+  65,534-byte precondition. Since #173 a DNS name that is exactly one U+0000
+  is taken as empty, without this check.
 - The Type2 handling moved into `Authenticate_Challenge`, which takes the
   challenge slice as a parameter: SPARK rejects renaming a slice whose bounds
   depend on variables, and the previous constant copied it.

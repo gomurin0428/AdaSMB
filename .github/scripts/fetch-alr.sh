@@ -34,6 +34,13 @@ if [ "$actual" != "$digest" ]; then
   echo "alr archive digest mismatch: $actual" >&2
   exit 1
 fi
-unzip -q -o "$archive" -d "$dir/alr"
+if [ "$RUNNER_OS" = Windows ]; then
+  # Git for Windows 2.56.1(2) dropped unzip from Git Bash. Windows' own tar
+  # reads zip archives; Git Bash's does not.
+  mkdir -p "$dir/alr"
+  "$SYSTEMROOT/System32/tar.exe" -xf "$(cygpath -w "$archive")" -C "$(cygpath -w "$dir/alr")"
+else
+  unzip -q -o "$archive" -d "$dir/alr"
+fi
 chmod +x "$dir/alr/bin/alr" 2> /dev/null || true
 echo "$dir/alr/bin/alr"

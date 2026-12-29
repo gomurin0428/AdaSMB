@@ -22,7 +22,9 @@ is
      (Value <= 16#10FFFF# and then Value not in 16#D800# .. 16#DFFF#);
 
    --  The scalars this client converts: every one but U+0000, which no
-   --  name, share or credential it sends may hold (ours).
+   --  name, share or credential it sends may hold (ours). The one exception
+   --  is copied, not converted: an empty DNS name that the server sent as
+   --  U+0000 (SMB.Core_Auth).
    function Is_Client_Scalar (Value : Natural) return Boolean is
      (Is_Scalar (Value) and then Value /= 0);
 
