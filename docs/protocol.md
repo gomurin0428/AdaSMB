@@ -14,8 +14,9 @@ I/O 最大値が 0、または cipher がないのに暗号化 share を要求�
 遷移を完了しません。
 3.1.1 では NEGOTIATE と SESSION_SETUP の要求・応答（最終の成功応答を除く）
 を SHA-512 の preauth integrity hash に入れ、その値とセッション鍵から
-署名鍵を導出して、最終応答以降を AES-128-GMAC か AES-128-CMAC（後述）で署名・検証します。セッション setup の成功応答にも
-署名を要求し、guest と null を拒否します。session encryption の要求は
+署名鍵を導出して、最終応答以降を AES-128-CMAC（許可したときは
+AES-128-GMAC もあり得ます。後述）で署名・検証します。セッション setup の
+成功応答にも署名を要求し、guest と null を拒否します。session encryption の要求は
 cipher があるときだけ受け入れます。Windows Server 2025 は鍵を導出する前の
 challenge 応答ですでにこの flag を立てるので、判定は鍵ではなく cipher の
 有無で行います。
@@ -45,17 +46,32 @@ AES-256 の cipher では暗号化鍵・復号鍵を L = 256 で 32 byte 導出�
 （`SMB.KDF.Derive_256`）、署名鍵はどの cipher でも L = 128 の 16 byte
 です。Samba も同じ導出をします。
 
-署名アルゴリズムは SIGNING_CAPABILITIES コンテキストで AES-GMAC、AES-CMAC の
+署名アルゴリズムは SIGNING_CAPABILITIES コンテキストで提示します。既定では
+AES-CMAC だけを、`Signing => AES_CMAC_Or_GMAC` のときだけ AES-CMAC、AES-GMAC の
 順に提示し、サーバーが選びます。応答の署名コンテキストは、アルゴリズムが
-1 つで、こちらが提示したものでなければなりません（HMAC-SHA256 や未知の ID は
-接続を失敗させます）。署名コンテキストがなければ AES-CMAC です
-（MS-SMB2 3.1.4.1）。AES-GMAC は平文なしの GCM で、Signature field をゼロにした
+1 つで、こちらが提示したものでなければなりません（HMAC-SHA256、未知の ID、
+許可していない AES-GMAC は接続を失敗させます）。署名コンテキストがなければ
+AES-CMAC です（MS-SMB2 3.1.4.1）。`Negotiated_Signing` でアルゴリズムが
+分かります。
+
+AES-GMAC を既定で提示しないのは、nonce を MessageId から作るためです。同じ鍵と
+nonce で 2 つのメッセージに署名すると、中間者は署名を偽造できます
+（[CVE-2026-126983](https://www.samba.org/samba/security/CVE-2026-126983.html)）。
+これは、session を別の接続に bind したとき（プロトコル自体の問題で、Windows も
+該当します）と、修正前の Samba が別の接続の SESSION_SETUP にエラー応答を返した
+ときに起こります。Samba は 4.23.14、4.24.10、4.25.3 で AES-GMAC を廃止しました。
+共通のアルゴリズムがなければサーバーは AES-CMAC を使うと定められている
+（3.3.5.4）ので、許可が必要なのは、古い Samba に
+`server smb3 signing algorithms = AES-128-GMAC` を設定した場合のように、
+AES-GMAC に限定したサーバーだけです。
+
+AES-GMAC は平文なしの GCM で、Signature field をゼロにした
 メッセージ全体を関連データとし、16 byte の署名鍵で tag を計算します。nonce は
 12 byte で、header の MessageId 8 byte のあとに、サーバーが送るメッセージなら
 bit 0、CANCEL 要求なら bit 1 を立てた 4 byte が続きます。bit 0 は Samba と同じく
-header の SMB2_FLAGS_SERVER_TO_REDIR から取ります。`Negotiated_Signing` で
-アルゴリズムが分かります。CI では Samba をそれぞれ唯一のアルゴリズムにして
-試験し、Windows Server 2025 が AES-GMAC を選ぶことも確かめます。
+header の SMB2_FLAGS_SERVER_TO_REDIR から取ります。CI では、Samba と
+Windows Server 2025 が既定の提示に対して AES-CMAC を選ぶことを確かめ、
+Windows では AES-GMAC を許可した接続も試験します。
 
 各 request は単調な message id で送信し、READ 以外は 1 credit です。
 NEGOTIATE では SMB2_GLOBAL_CAP_LARGE_MTU を提示し、サーバーも返したときだけ、
@@ -78,7 +94,8 @@ async 応答は、状態を破棄して `SMB.Protocol_Error` になります。�
 session base key の 16 byte を signing key とし、SMB2 header の
 signature field をゼロ化して HMAC-SHA256(message) を計算し、先頭 16
 byte を格納・比較します（SMB 2.1）。SMB 3.1.1 は上記のとおり導出した鍵の
-AES-128-GMAC か AES-128-CMAC の 16 byte です。認証後の request は全て署名し、期待する
+AES-128-CMAC か、許可したうえでサーバーが選んだときの AES-128-GMAC の
+16 byte です。認証後の request は全て署名し、期待する
 response も全て署名されている必要があります。比較は
 `SMB.Crypto.Constant_Time_Equal` を使います。署名の不一致、相関不一致、
 パケット bounds 不正は socket を閉じます。

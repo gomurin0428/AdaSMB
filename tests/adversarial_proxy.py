@@ -282,12 +282,17 @@ def session_key_from_type3(packet: bytes, user: str, password: str) -> bytes | N
 # its preauth integrity hash, so the keys it derives differ from the
 # server's, and it must reject the signed final SESSION_SETUP response. The
 # cipher, salt and GUID changes test the hash alone; the signing algorithm
-# change also makes the client check with the other algorithm.
+# change also makes the client, which must have offered both algorithms,
+# check with the other one. The last mode makes the same change for a client
+# that offered AES-CMAC alone: it must refuse the response itself, before
+# any SESSION_SETUP.
+SIGNING_NOT_OFFERED = "negotiate-signing-not-offered"
 NEGOTIATE_TAMPERS = (
     "negotiate-signing-algorithm",
     "negotiate-cipher",
     "negotiate-salt",
     "negotiate-server-guid",
+    SIGNING_NOT_OFFERED,
 )
 
 SMB2_DIALECT_0311 = 0x0311
@@ -312,7 +317,8 @@ def negotiate_contexts(payload: bytes | bytearray) -> list[tuple[int, int, int]]
 
 def tamper_negotiate(payload: bytearray, mode: str) -> None:
     """Alters one field of an SMB 3.1.1 NEGOTIATE response, keeping it
-    valid on its own: only the preauth integrity hash can tell."""
+    valid on its own: only the preauth integrity hash can tell, or, for
+    SIGNING_NOT_OFFERED, what the client offered."""
     if struct.unpack_from("<H", payload, 64 + 4)[0] != SMB2_DIALECT_0311:
         raise RuntimeError("NEGOTIATE tampering needs an SMB 3.1.1 response")
     contexts = {kind: (start, length) for kind, start, length in negotiate_contexts(payload)}
@@ -330,9 +336,12 @@ def tamper_negotiate(payload: bytearray, mode: str) -> None:
         if salt_length == 0:
             raise RuntimeError("the NEGOTIATE response has no preauth salt")
         payload[start + 4 + 2 * count] ^= 1
-    elif mode == "negotiate-signing-algorithm":
+    elif mode in ("negotiate-signing-algorithm", SIGNING_NOT_OFFERED):
         start = context(8, "signing capabilities")
         algorithm = struct.unpack_from("<H", payload, start + 2)[0]
+        if mode == SIGNING_NOT_OFFERED and algorithm != SIGNING_AES_CMAC:
+            raise RuntimeError(f"the server chose signing algorithm {algorithm}, "
+                               "not the one offered")
         struct.pack_into("<H", payload, start + 2,
                          SIGNING_AES_CMAC if algorithm == SIGNING_AES_GMAC
                          else SIGNING_AES_GMAC)
@@ -1536,18 +1545,20 @@ class AdversarialProxy:
                     )
             if self.mode in NEGOTIATE_TAMPERS:
                 # The client must get as far as the final SESSION_SETUP and
-                # then close, without a TREE_CONNECT.
+                # then close, without a TREE_CONNECT; or close at once, when
+                # it did not offer what the response chooses.
+                refused = self.mode == SIGNING_NOT_OFFERED
                 if not relay_error or not isinstance(relay_error[0], EOFError):
                     raise RuntimeError(
                         f"client did not stop after the tampered NEGOTIATE: "
                         f"{relay_error[0] if relay_error else 'no error'}"
                     )
-                if session_setup_requests != 2:
+                if session_setup_requests != (0 if refused else 2):
                     raise RuntimeError(
-                        "expected two SESSION_SETUP requests, got "
-                        f"{session_setup_requests}"
+                        f"expected {0 if refused else 2} SESSION_SETUP requests, "
+                        f"got {session_setup_requests}"
                     )
-                if not final_session_setup_signed:
+                if not refused and not final_session_setup_signed:
                     raise RuntimeError(
                         "the server did not complete the logon with a signed response"
                     )

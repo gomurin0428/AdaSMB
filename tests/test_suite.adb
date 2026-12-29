@@ -2870,14 +2870,15 @@ procedure Test_Suite is
          Cipher : SMB.Core_Negotiate.Cipher_Id :=
            SMB.Core_Negotiate.No_Cipher;
          Signing : SMB.Core_Negotiate.SMB3_Signing_Id :=
-           SMB.Core_Negotiate.AES_CMAC)
+           SMB.Core_Negotiate.AES_CMAC;
+         Allow_GMAC : Boolean := False)
       is
          Got_Cipher : SMB.Core_Negotiate.Cipher_Id;
          Got_Signing : SMB.Core_Negotiate.SMB3_Signing_Id;
          Got_Status : SMB.Core_Status;
       begin
          SMB.Core_Negotiate.Check_Response_Contexts
-           (Packet, Got_Cipher, Got_Signing, Got_Status);
+           (Packet, Allow_GMAC, Got_Cipher, Got_Signing, Got_Status);
          Assert (Got_Status = Status,
                  "negotiate contexts " & Name & ": status "
                  & SMB.Core_Status'Image (Got_Status));
@@ -2890,28 +2891,52 @@ procedure Test_Suite is
          Count := Count + 1;
       end Expect;
 
-      --  The preauth integrity context, padding, the encryption context
-      --  with AES-128-GCM, AES-128-CCM, AES-256-GCM, AES-256-CCM, padding,
-      --  and the signing context with AES-GMAC and AES-CMAC.
-      Contexts : constant SMB.Bytes := Hex
+      --  The request's fields: 3.1.1 alone, or with 2.1.
+      Only_311 : constant SMB.Bytes := Hex
+        ("240001000300000044000000" & "4F0D7FA009F5B246B2EF62551D7D7C09"
+         & "680000000300000011030000");
+      With_21 : constant SMB.Bytes := Hex
+        ("240002000300000044000000" & "4F0D7FA009F5B246B2EF62551D7D7C09"
+         & "680000000300000011031002");
+      --  The preauth integrity context, padding, the signing context with
+      --  AES-CMAC, or with AES-CMAC and AES-GMAC, padding, and the
+      --  encryption context with AES-128-GCM, AES-128-CCM, AES-256-GCM and
+      --  AES-256-CCM.
+      Preauth_Context : constant SMB.Bytes := Hex
         ("0100260000000000010020000100D1709D7196E1BD0B6EBF95213D7655343576"
-         & "3514392649FD6F216ED8BF269CD8000002000A00000000000400020001000400"
-         & "0300" & "000000000000" & "0800060000000000" & "020002000100");
+         & "3514392649FD6F216ED8BF269CD80000");
+      CMAC_Only : constant SMB.Bytes := Hex
+        ("0800040000000000" & "01000100" & "00000000");
+      CMAC_Or_GMAC : constant SMB.Bytes := Hex
+        ("0800060000000000" & "020001000200" & "0000");
+      Ciphers : constant SMB.Bytes := Hex
+        ("02000A0000000000" & "04000200010004000300");
    begin
       Assert_Equal
-        (SMB.Core_Negotiate.Request (Guid, Salt, False),
-         Hex ("240001000300000044000000" & "4F0D7FA009F5B246B2EF62551D7D7C09"
-              & "680000000300000011030000") & Contexts,
+        (SMB.Core_Negotiate.Request
+           (Guid, Salt, Allow_21 => False, Allow_GMAC => False),
+         Only_311 & Preauth_Context & CMAC_Only & Ciphers,
          "3.1.1 NEGOTIATE request");
       Assert_Equal
-        (SMB.Core_Negotiate.Request (Guid, Salt, True),
-         Hex ("240002000300000044000000" & "4F0D7FA009F5B246B2EF62551D7D7C09"
-              & "680000000300000011031002") & Contexts,
+        (SMB.Core_Negotiate.Request
+           (Guid, Salt, Allow_21 => True, Allow_GMAC => False),
+         With_21 & Preauth_Context & CMAC_Only & Ciphers,
          "3.1.1 and 2.1 NEGOTIATE request");
-      --  Windows offers only the AES-128 ciphers in A.1, so only the
-      --  preauth integrity context and its padding match.
       Assert_Equal
-        (SMB.Core_Negotiate.Request (Guid, Salt, False) (40 .. 87),
+        (SMB.Core_Negotiate.Request
+           (Guid, Salt, Allow_21 => False, Allow_GMAC => True),
+         Only_311 & Preauth_Context & CMAC_Or_GMAC & Ciphers,
+         "3.1.1 NEGOTIATE request with AES-GMAC allowed");
+      Assert_Equal
+        (SMB.Core_Negotiate.Request
+           (Guid, Salt, Allow_21 => True, Allow_GMAC => True),
+         With_21 & Preauth_Context & CMAC_Or_GMAC & Ciphers,
+         "3.1.1 and 2.1 NEGOTIATE request with AES-GMAC allowed");
+      --  Windows offers no signing context and only the AES-128 ciphers in
+      --  A.1, so only the preauth integrity context and its padding match.
+      Assert_Equal
+        (SMB.Core_Negotiate.Request
+           (Guid, Salt, Allow_21 => False, Allow_GMAC => False) (40 .. 87),
          A1_Request (112 .. 159), "3.1.1 NEGOTIATE preauth context");
 
       Expect ("A.1", A1_Response, SMB.Ok, SMB.Core_Negotiate.AES_128_GCM);
@@ -2977,46 +3002,84 @@ procedure Test_Suite is
       Expect ("short encryption",
               Response (2, Padded (Preauth) & Context (2, U16 (1) & (1 => 2))),
               SMB.Invalid_Protocol);
-      --  Signing: one algorithm that we offered.
-      Expect ("AES-GMAC signing",
-              Response (2, Padded (Preauth) & Signing_Algorithm (2)), SMB.Ok,
-              Signing => SMB.Core_Negotiate.AES_GMAC);
-      Expect ("AES-CMAC signing",
-              Response (2, Padded (Preauth) & Signing_Algorithm (1)), SMB.Ok);
-      Expect ("signing first, with a cipher",
+      --  Signing: one algorithm that we offered, AES-GMAC only when it is
+      --  allowed.
+      Expect ("AES-GMAC signing, not offered",
+              Response (2, Padded (Preauth) & Signing_Algorithm (2)),
+              SMB.Invalid_Protocol);
+      Expect ("AES-GMAC signing first, not offered",
               Response (3, Padded (Signing_Algorithm (2))
                         & Padded (Cipher (1)) & Preauth),
-              SMB.Ok, SMB.Core_Negotiate.AES_128_CCM,
-              SMB.Core_Negotiate.AES_GMAC);
-      Expect ("HMAC-SHA256 signing",
-              Response (2, Padded (Preauth) & Signing_Algorithm (0)),
               SMB.Invalid_Protocol);
-      Expect ("signing 3",
-              Response (2, Padded (Preauth) & Signing_Algorithm (3)),
-              SMB.Invalid_Protocol);
-      Expect ("signing 16#FFFF#",
-              Response (2, Padded (Preauth) & Signing_Algorithm (16#FFFF#)),
-              SMB.Invalid_Protocol);
-      Expect ("two signing contexts",
-              Response (3, Padded (Preauth) & Padded (Signing_Algorithm (2))
-                        & Signing_Algorithm (2)),
-              SMB.Invalid_Protocol);
-      Expect ("no signing count",
-              Response (2, Padded (Preauth) & Context (8, U16 (0) & U16 (2))),
-              SMB.Invalid_Protocol);
-      Expect ("two signing algorithms",
-              Response (2, Padded (Preauth)
-                        & Context (8, U16 (2) & U16 (2) & U16 (1))),
-              SMB.Invalid_Protocol);
-      Expect ("short signing",
-              Response (2, Padded (Preauth) & Context (8, U16 (1) & (1 => 2))),
-              SMB.Invalid_Protocol);
-      --  A failure after a signing context reports AES-CMAC and no cipher.
-      Expect ("failure after signing and cipher",
-              Response (4, Padded (Preauth) & Padded (Cipher (2))
-                        & Padded (Signing_Algorithm (2))
-                        & Context (3, (1 .. 6 => 0))),
-              SMB.Invalid_Protocol);
+      Expect ("no signing context, AES-GMAC allowed",
+              Response (2, Padded (Preauth) & Cipher (2)), SMB.Ok,
+              SMB.Core_Negotiate.AES_128_GCM, Allow_GMAC => True);
+      for Allow_GMAC in Boolean loop
+         declare
+            --  An algorithm this request offered, so that what follows
+            --  fails for its own reason.
+            Offered : constant Natural := (if Allow_GMAC then 2 else 1);
+            Signing : constant SMB.Core_Negotiate.SMB3_Signing_Id :=
+              (if Allow_GMAC then SMB.Core_Negotiate.AES_GMAC
+               else SMB.Core_Negotiate.AES_CMAC);
+            Allowed : constant String :=
+              (if Allow_GMAC then ", AES-GMAC allowed" else "");
+         begin
+            Expect ("signing with the last algorithm offered" & Allowed,
+                    Response (2, Padded (Preauth)
+                              & Signing_Algorithm (Offered)),
+                    SMB.Ok, Signing => Signing, Allow_GMAC => Allow_GMAC);
+            Expect ("AES-CMAC signing" & Allowed,
+                    Response (2, Padded (Preauth) & Signing_Algorithm (1)),
+                    SMB.Ok, Allow_GMAC => Allow_GMAC);
+            Expect ("signing first, with a cipher" & Allowed,
+                    Response (3, Padded (Signing_Algorithm (Offered))
+                              & Padded (Cipher (1)) & Preauth),
+                    SMB.Ok, SMB.Core_Negotiate.AES_128_CCM, Signing,
+                    Allow_GMAC);
+            Expect ("HMAC-SHA256 signing" & Allowed,
+                    Response (2, Padded (Preauth) & Signing_Algorithm (0)),
+                    SMB.Invalid_Protocol, Allow_GMAC => Allow_GMAC);
+            Expect ("signing 3" & Allowed,
+                    Response (2, Padded (Preauth) & Signing_Algorithm (3)),
+                    SMB.Invalid_Protocol, Allow_GMAC => Allow_GMAC);
+            Expect ("signing 16#FFFF#" & Allowed,
+                    Response (2, Padded (Preauth)
+                              & Signing_Algorithm (16#FFFF#)),
+                    SMB.Invalid_Protocol, Allow_GMAC => Allow_GMAC);
+            --  Read as one byte, this would be the algorithm offered.
+            Expect ("signing above 2**8" & Allowed,
+                    Response (2, Padded (Preauth)
+                              & Signing_Algorithm (16#0100# + Offered)),
+                    SMB.Invalid_Protocol, Allow_GMAC => Allow_GMAC);
+            Expect ("two signing contexts" & Allowed,
+                    Response (3, Padded (Preauth)
+                              & Padded (Signing_Algorithm (Offered))
+                              & Signing_Algorithm (Offered)),
+                    SMB.Invalid_Protocol, Allow_GMAC => Allow_GMAC);
+            Expect ("no signing count" & Allowed,
+                    Response (2, Padded (Preauth)
+                              & Context (8, U16 (0) & U16 (Offered))),
+                    SMB.Invalid_Protocol, Allow_GMAC => Allow_GMAC);
+            Expect ("two signing algorithms" & Allowed,
+                    Response (2, Padded (Preauth)
+                              & Context (8, U16 (2) & U16 (Offered)
+                                            & U16 (3 - Offered))),
+                    SMB.Invalid_Protocol, Allow_GMAC => Allow_GMAC);
+            Expect ("short signing" & Allowed,
+                    Response (2, Padded (Preauth)
+                              & Context (8, U16 (1)
+                                            & (1 => SMB.Byte (Offered)))),
+                    SMB.Invalid_Protocol, Allow_GMAC => Allow_GMAC);
+            --  A failure after a signing context reports AES-CMAC and no
+            --  cipher.
+            Expect ("failure after signing and cipher" & Allowed,
+                    Response (4, Padded (Preauth) & Padded (Cipher (2))
+                              & Padded (Signing_Algorithm (Offered))
+                              & Context (3, (1 .. 6 => 0))),
+                    SMB.Invalid_Protocol, Allow_GMAC => Allow_GMAC);
+         end;
+      end loop;
       --  Contexts we never offer: compression, transport, RDMA.
       Expect ("compression", Response (2, Padded (Preauth)
                                        & Context (3, (1 .. 6 => 0))),
@@ -3083,7 +3146,7 @@ procedure Test_Suite is
                  SMB.Core_Negotiate.AES_128_GCM);
       end;
       Ada.Text_IO.Put_Line
-        ("SMB 3.1.1 negotiate contexts: 3 requests and"
+        ("SMB 3.1.1 negotiate contexts: 5 requests and"
          & Natural'Image (Count) & " responses passed");
    end Test_Negotiate_311;
 
@@ -3480,11 +3543,12 @@ procedure Test_Suite is
          Cipher : SMB.Core_Negotiate.Cipher_Id :=
            SMB.Core_Negotiate.No_Cipher;
          Signing : SMB.Core_Negotiate.Signing_Id :=
-           SMB.Core_Negotiate.AES_CMAC)
+           SMB.Core_Negotiate.AES_CMAC;
+         Allow_GMAC : Boolean := False)
       is
          State : SMB.Engine.Engine_State;
          Operation : SMB.Core_Connection.Connection_Operation;
-         Request : SMB.Bytes (0 .. 189) := (others => 0);
+         Request : SMB.Bytes (0 .. 185) := (others => 0);
          Used : Natural;
          Status : SMB.Core_Status;
          Nt_Status : SMB.DWord;
@@ -3493,11 +3557,16 @@ procedure Test_Suite is
          SMB.Engine.Initialize (State, Status);
          SMB.Engine.Mark_Connected (State, Status);
          SMB.Core_Connection.Prepare_Negotiate
-           (Operation, State, Guid, Test_Salt, Allow_21, Request, Used,
-            Status);
-         Assert (Status = SMB.Ok and then Used = 190
-                 and then Request (64 .. 189) =
-                   SMB.Core_Negotiate.Request (Guid, Test_Salt, Allow_21),
+           (Operation, State, Guid, Test_Salt, Allow_21, Allow_GMAC, Request,
+            Used, Status);
+         Assert (Status = SMB.Ok and then Used = 186
+                 and then Request (64 .. 185) =
+                   SMB.Core_Negotiate.Request
+                     (Guid, Test_Salt, Allow_21, Allow_GMAC)
+                 and then SMB.Core_Connection.Snapshot_Of
+                   (Operation).Allow_21 = Allow_21
+                 and then SMB.Core_Connection.Snapshot_Of
+                   (Operation).Allow_GMAC = Allow_GMAC,
                  Name & ": request");
          SMB.Core_Connection.Send_Succeeded (Operation, State, Status);
          SMB.Core_Connection.Complete
@@ -3545,14 +3614,33 @@ procedure Test_Suite is
       Check ("3.1.1 without contexts", True, No_Contexts,
              SMB.Invalid_Protocol);
       --  A.1's encryption context turned into a signing context, which
-      --  chooses AES-GMAC (2), and then HMAC-SHA256 (0), which we do not
-      --  offer.
+      --  chooses AES-GMAC (2), then AES-CMAC (1), and then HMAC-SHA256 (0),
+      --  which we never offer.
       Signing_Context (496) := 8;
-      Check ("3.1.1 with a signing context", False, Signing_Context, SMB.Ok,
-             SMB.SMB2_Dialect_0311, Signing => SMB.Core_Negotiate.AES_GMAC);
+      Check ("3.1.1 choosing AES-GMAC signing, not offered", False,
+             Signing_Context, SMB.Invalid_Protocol);
+      Check ("3.1.1 choosing AES-GMAC signing", False, Signing_Context,
+             SMB.Ok, SMB.SMB2_Dialect_0311,
+             Signing => SMB.Core_Negotiate.AES_GMAC, Allow_GMAC => True);
+      --  Allowing 2.1 does not allow AES-GMAC, nor the other way round.
+      Check ("3.1.1 choosing AES-GMAC signing, only 2.1 allowed", True,
+             Signing_Context, SMB.Invalid_Protocol);
+      Check ("2.1 when only AES-GMAC is allowed", False, Response_21,
+             SMB.Unsupported_Feature, Allow_GMAC => True);
+      Check ("2.1 when it and AES-GMAC are allowed", True, Response_21,
+             SMB.Ok, SMB.SMB2_Dialect_0210,
+             Signing => SMB.Core_Negotiate.HMAC_SHA256, Allow_GMAC => True);
+      Signing_Context (506) := 1;
+      Check ("3.1.1 choosing AES-CMAC signing", False, Signing_Context,
+             SMB.Ok, SMB.SMB2_Dialect_0311);
+      Check ("3.1.1 choosing AES-CMAC signing, AES-GMAC allowed", False,
+             Signing_Context, SMB.Ok, SMB.SMB2_Dialect_0311,
+             Allow_GMAC => True);
       Signing_Context (506) := 0;
       Check ("3.1.1 choosing HMAC-SHA256 signing", False, Signing_Context,
              SMB.Invalid_Protocol);
+      Check ("3.1.1 choosing HMAC-SHA256 signing, AES-GMAC allowed", False,
+             Signing_Context, SMB.Invalid_Protocol, Allow_GMAC => True);
       Ada.Text_IO.Put_Line
         ("SMB 3.1.1 connection negotiation:" & Natural'Image (Count)
          & " exchanges passed");
@@ -9019,7 +9107,7 @@ procedure Test_Suite is
            (16#00#, 16#01#, 16#02#, 16#03#, 16#04#, 16#05#, 16#06#, 16#07#,
             16#08#, 16#09#, 16#0A#, 16#0B#, 16#0C#, 16#0D#, 16#0E#, 16#0F#);
          Name : constant SMB.Bytes (9 .. 12) := (16#41#, 0, 16#42#, 0);
-         Request : SMB.Bytes (0 .. 189) := (others => 0);
+         Request : SMB.Bytes (0 .. 185) := (others => 0);
          Nonzero_Request : SMB.Bytes (5 .. 80) := (others => 0);
          Short_Request : SMB.Bytes (0 .. 74) := (others => 0);
          Response : SMB.Bytes (0 .. 127) := (others => 0);
@@ -9041,13 +9129,15 @@ procedure Test_Suite is
          SMB.Engine.Mark_Connected (State, Status);
          Assert (Status = SMB.Ok, "connection coordinator transport");
          SMB.Core_Connection.Prepare_Negotiate
-           (Operation, State, Guid, Test_Salt, True, Request, Used, Status);
+           (Operation, State, Guid, Test_Salt, True, False, Request, Used,
+            Status);
          Assert
-           (Status = SMB.Ok and then Used = 190
+           (Status = SMB.Ok and then Used = 186
             and then SMB.Wire.U16 (Request, 12) = 0
             and then Request (76 .. 91) = Guid
-            and then Request (64 .. 189) =
-              SMB.Core_Negotiate.Request (Guid, Test_Salt, True),
+            and then Request (64 .. 185) =
+              SMB.Core_Negotiate.Request
+                (Guid, Test_Salt, Allow_21 => True, Allow_GMAC => False),
             "connection NEGOTIATE packet fields and GUID");
          SMB.Core_Connection.Send_Succeeded (Operation, State, Status);
          Assert (Status = SMB.Ok, "acknowledge connection NEGOTIATE");
@@ -9407,7 +9497,7 @@ procedure Test_Suite is
             Owner_Operation, Foreign_Operation, Fresh_Operation :
               SMB.Core_Connection.Connection_Operation;
             Owner_Packet, Foreign_Packet, Fresh_Packet :
-              SMB.Bytes (0 .. 189) := (others => 0);
+              SMB.Bytes (0 .. 185) := (others => 0);
             Owner_Used, Foreign_Used, Fresh_Used : Natural;
             Owner_Id, Owner_Epoch : SMB.QWord;
             Owner_State_Before, Foreign_State_Before :
@@ -9681,20 +9771,22 @@ procedure Test_Suite is
       procedure Test_Connection_Edges is
          Guid : constant SMB.Bytes (0 .. 15) := (others => 16#5A#);
          Name : constant SMB.Bytes (0 .. 3) := (16#41#, 0, 16#42#, 0);
-         Negotiate, Second_Negotiate, Tree_One, Disconnect :
+         Negotiate, Second_Negotiate, Tree_One, Disconnect, Unprepared :
            SMB.Core_Connection.Connection_Operation;
-         Request : SMB.Bytes (0 .. 189);
+         Request : SMB.Bytes (0 .. 185);
          Response : SMB.Bytes (0 .. 127);
          Used : Natural;
          Response_Status : SMB.Core_Status;
+         Saved_State : SMB.Engine.Engine_State;
       begin
          SMB.Engine.Initialize (State, Status);
          SMB.Engine.Mark_Connected (State, Status);
          Request := (others => 16#EE#);
          SMB.Core_Connection.Prepare_Negotiate
-           (Negotiate, State, Guid, Test_Salt, True, Request, Used, Status);
+           (Negotiate, State, Guid, Test_Salt, True, False, Request, Used,
+            Status);
          Assert
-           (Status = SMB.Ok and then Used = 190
+           (Status = SMB.Ok and then Used = 186
             and then (for all Index in 48 .. 63 => Request (Index) = 0),
             "unsigned NEGOTIATE carries no signature");
          SMB.Core_Connection.Send_Succeeded (Negotiate, State, Status);
@@ -9714,7 +9806,8 @@ procedure Test_Suite is
          --  nothing of the caller's buffer behind.
          Request := (others => 16#EE#);
          SMB.Core_Connection.Prepare_Negotiate
-           (Second_Negotiate, State, Guid, Test_Salt, True, Request, Used, Status);
+           (Second_Negotiate, State, Guid, Test_Salt, True, False, Request,
+            Used, Status);
          Assert
            (Status = SMB.Invalid_State_Status and then Used = 0
             and then (for all Byte of Request => Byte = 0),
@@ -9754,7 +9847,37 @@ procedure Test_Suite is
          SMB.Core_Connection.Prepare_Tree_Disconnect
            (Disconnect, State, Request, Used, Status);
          Assert (Status = SMB.Ok, "TREE_DISCONNECT of tree id 1");
+
+         --  Only a prepared operation can be marked as sent, once, and only
+         --  a prepared or sent one can be aborted.
+         Saved_State := State;
+         SMB.Core_Connection.Send_Succeeded (Unprepared, State, Status);
+         Assert
+           (Status = SMB.Invalid_State_Status
+            and then SMB.Core_Connection.Stage_Of (Unprepared) =
+              SMB.Core_Connection.Idle,
+            "an operation that was not prepared is not sent");
+         SMB.Core_Connection.Abort_Connection (Unprepared, State, Status);
+         Assert
+           (Status = SMB.Invalid_State_Status
+            and then SMB.Core_Connection.Stage_Of (Unprepared) =
+              SMB.Core_Connection.Idle
+            and then SMB.Engine."=" (State, Saved_State),
+            "aborting an operation that was not prepared preserves state");
+         SMB.Core_Connection.Send_Succeeded (Disconnect, State, Status);
+         Assert (Status = SMB.Ok, "acknowledge TREE_DISCONNECT");
+         SMB.Core_Connection.Send_Succeeded (Disconnect, State, Status);
+         Assert
+           (Status = SMB.Invalid_State_Status
+            and then SMB.Core_Connection.Stage_Of (Disconnect) =
+              SMB.Core_Connection.Sent,
+            "an operation is sent only once");
          SMB.Core_Connection.Abort_Connection (Disconnect, State, Status);
+         Assert
+           (Status = SMB.Ok
+            and then SMB.Core_Connection.Stage_Of (Disconnect) =
+              SMB.Core_Connection.Failed,
+            "abort a sent TREE_DISCONNECT");
          SMB.Engine.Invalidate (State, Status);
       end Test_Connection_Edges;
 

@@ -35,17 +35,22 @@ directory operations.
   user names. Passwords, domains and file names are converted strictly from
   UTF-8 to UTF-16LE, including surrogate pairs for non-BMP characters.
 * SMB signing is required for the final Session Setup response and for all
-  traffic after authentication. SMB 3.1.1 signs with AES-128-GMAC or
-  AES-128-CMAC, whichever the server chooses from the two the client offers
-  (AES-GMAC first; without a signing context in the response, AES-CMAC),
-  under a key derived (SP 800-108) from the session key and the session's
-  preauth integrity hash; SMB 2.1 verifies the first 16 bytes of
-  HMAC-SHA256 under the session key. `Negotiated_Signing` reports the
-  algorithm. CI runs Samba with each of the two as the only one allowed,
-  and Windows Server 2025 chooses AES-GMAC. A frame that fails signature
-  verification or carries a wrong correlation number tears the connection
-  down.
+  traffic after authentication. SMB 3.1.1 signs with AES-128-CMAC under a
+  key derived (SP 800-108) from the session key and the session's preauth
+  integrity hash; SMB 2.1 verifies the first 16 bytes of HMAC-SHA256 under
+  the session key. A frame that fails signature verification or carries a
+  wrong correlation number tears the connection down.
   Signing detects tampering; only encryption hides file contents.
+* AES-128-GMAC signing is offered only when the caller allows it:
+  `Connect (..., Signing => AES_CMAC_Or_GMAC)` offers AES-CMAC, then
+  AES-GMAC, the server chooses, and `Negotiated_Signing` reports the
+  algorithm. Only a server that accepts nothing but AES-GMAC needs it.
+  AES-GMAC takes its nonce from the message number, and a server can use a
+  number twice under one key, which lets an attacker on the network forge
+  signatures
+  ([CVE-2026-126983](https://www.samba.org/samba/security/CVE-2026-126983.html));
+  Samba has removed it. Releases 0.3.0 and 0.4.0 always offer AES-GMAC, and
+  offer it first.
 * One share per connection and one outstanding operation. Connections and
   handles are not thread-safe. Calls to `Connect` on different connections
   must also be serialized by the caller, because they share the allocation of
@@ -359,7 +364,10 @@ the server's responses: most of them over SMB 2.1, and over 3.1.1 (the
 preauth integrity hash must expose, and altered READ and WRITE responses
 that the proxy signs again with the 3.1.1 key or, when the session
 encrypts, opens and encrypts again with its keys (which needs Python's
-`cryptography`).
+`cryptography`). With a Samba that still has AES-GMAC,
+`ADASMB_SMB311_ONLY=1 ADASMB_SMB_SIGNING=AES-128-GMAC` limits the server to
+it and tests a client that allows it. CI's Samba no longer has it, so CI
+does not run this.
 
 [`tests/windows_integration.py`](tests/windows_integration.py) runs the same
 integration client against the Windows SMB server of the machine it runs on.
@@ -384,9 +392,10 @@ cached).
     disposable VM
   * Windows: build with warnings as errors, source and stack checks, unit
     tests, the integration client against the runner's own SMB server
-    (SMB 3.1.1 with a cipher negotiated, then with encryption required under
-    each of AES-128-GCM, AES-128-CCM, AES-256-GCM and AES-256-CCM as the
-    only cipher allowed), the comparison tests and the TCP transport test
+    (SMB 3.1.1 with a cipher negotiated, the same with AES-GMAC signing
+    allowed, then with encryption required under each of AES-128-GCM,
+    AES-128-CCM, AES-256-GCM and AES-256-CCM as the only cipher allowed),
+    the comparison tests and the TCP transport test
   * macOS (ARM64): build with warnings as errors
   * Pull requests only: the full proof into the proof cache, which must pass,
     then mutation testing of the `src/*.adb` lines the pull request changes,

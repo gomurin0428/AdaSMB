@@ -7,8 +7,12 @@ with SMB.Client;
 --  cipher, and "required" for one that also requires encryption, where the
 --  integration client passes Require_Encryption. Encrypted is True for
 --  both: the client then encrypts everything after authentication.
+--  SMB_TEST_ALLOW_GMAC is "1" for a run that allows AES-GMAC signing, where
+--  Signing is AES_CMAC_Or_GMAC; otherwise it is Connect's default,
+--  AES_CMAC_Only.
 package Test_Dialects is
    function Policy return SMB.Client.Dialect_Policy;
    function Encrypted return Boolean;
    function Required return Boolean;
+   function Signing return SMB.Client.Signing_Policy;
 end Test_Dialects;

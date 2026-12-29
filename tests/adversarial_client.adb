@@ -17,6 +17,10 @@ procedure Adversarial_Client is
         "truncated" | "oversized" | "wrong-correlation-negotiate"
         | "dribble-timeout";
    end Is_Early_Failure;
+   --  An SMB 3.1.1 NEGOTIATE response altered to choose AES-GMAC signing,
+   --  which Connect does not offer by default: Connect must refuse it.
+   Is_Refused_Choice : constant Boolean :=
+     Mode = "negotiate-signing-not-offered";
    --  An SMB 3.1.1 NEGOTIATE response altered on the way: the keys then
    --  differ from the server's, and the signed final SESSION_SETUP
    --  response fails its signature check, so Authenticate must raise
@@ -30,12 +34,17 @@ begin
       Client : SMB.Client.Connection;
       Rejected : Boolean := False;
    begin
-      if Is_Early_Failure then
+      if Is_Early_Failure or else Is_Refused_Choice then
          begin
+            --  Without Signing, so that Is_Refused_Choice tests Connect's
+            --  default.
             SMB.Client.Connect (Client, Host, Port, 2.0,
          Dialects => Test_Dialects.Policy);
          exception
             when E : SMB.Transport_Error =>
+               if Is_Refused_Choice then
+                  raise;
+               end if;
                if Mode = "dribble-timeout"
                  and then Ada.Strings.Fixed.Index
                    (Ada.Exceptions.Exception_Message (E), "timed out") = 0
@@ -43,9 +52,20 @@ begin
                   raise Program_Error with "dribble peer did not trigger timeout";
                end if;
                Rejected := True;
-            when SMB.Protocol_Error =>
+            when E : SMB.Protocol_Error =>
+               --  The client's own refusal, not an NTSTATUS from the server.
+               if Is_Refused_Choice
+                 and then Ada.Strings.Fixed.Index
+                   (Ada.Exceptions.Exception_Message (E),
+                    "SMB connection response was rejected") = 0
+               then
+                  raise;
+               end if;
                Rejected := True;
          end;
+         if SMB.Client.Is_Connected (Client) then
+            raise Program_Error with "connection stayed open after " & Mode;
+         end if;
          SMB.Client.Disconnect (Client);
       else
          declare
@@ -53,7 +73,8 @@ begin
          begin
             begin
                SMB.Client.Connect (Client, Host, Port, 5.0,
-         Dialects => Test_Dialects.Policy);
+         Dialects => Test_Dialects.Policy,
+         Signing => Test_Dialects.Signing);
                SMB.Client.Authenticate
                  (Client,
                   Ada.Environment_Variables.Value ("SMB_TEST_USER"),

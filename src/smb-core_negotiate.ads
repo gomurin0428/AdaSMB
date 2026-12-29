@@ -16,9 +16,9 @@ package SMB.Core_Negotiate is
 
    --  The request body: 36 fixed bytes, one or two dialects and padding to
    --  40, the preauth integrity context (46 bytes) and 2 bytes of padding,
-   --  the encryption context (18 bytes) and 6 bytes of padding, then the
-   --  signing context (14 bytes).
-   Request_Length : constant := 126;
+   --  the signing context (12 bytes with one algorithm, 14 with two) and
+   --  padding to 16, then the encryption context (18 bytes).
+   Request_Length : constant := 122;
    Request_Context_Count : constant := 3;
    subtype Request_Bytes is SMB.Bytes (0 .. Request_Length - 1);
 
@@ -28,23 +28,29 @@ package SMB.Core_Negotiate is
 
    --  The signing algorithms in the order of their IDs on the wire, 0 to 2.
    --  2.1 signs with HMAC-SHA256, and 3.1.1 with AES-CMAC or AES-GMAC
-   --  (MS-SMB2 3.1.4.1).
+   --  (MS-SMB2 3.1.4.1). AES-GMAC's nonce is made from the MessageId, which
+   --  can repeat under one key, and two signatures with one nonce let an
+   --  attacker on the path forge others (CVE-2026-126983). So the client
+   --  offers AES-GMAC only when its caller allows it, for a server that
+   --  signs with nothing else, and refuses it otherwise.
    type Signing_Id is (HMAC_SHA256, AES_CMAC, AES_GMAC);
    subtype SMB3_Signing_Id is Signing_Id range AES_CMAC .. AES_GMAC;
 
    --  The body of a NEGOTIATE request that offers 3.1.1, and 2.1 too when
    --  Allow_21 is set. SecurityMode is 3 (signing enabled and required) and
    --  Capabilities is SMB2_GLOBAL_CAP_ENCRYPTION and _LARGE_MTU. The
-   --  preauth integrity context offers SHA-512 with Salt, and the
-   --  encryption context offers AES-128-GCM, AES-128-CCM, AES-256-GCM and
+   --  preauth integrity context offers SHA-512 with Salt, the signing
+   --  context AES-CMAC, and AES-GMAC after it when Allow_GMAC is set, and
+   --  the encryption context AES-128-GCM, AES-128-CCM, AES-256-GCM and
    --  AES-256-CCM, in the order a Windows client offers them by default.
-   --  The signing context offers AES-GMAC, then AES-CMAC. The server
-   --  chooses from each. The postcondition states it against the
+   --  The server chooses from each. The postcondition states it against the
    --  specification (SMB.Spec.SMB2.Negotiation), and repeats the fixed
    --  fields byte by byte for callers, which provers find far more easily.
    function Request
-     (Guid : Guid_Bytes; Salt : Salt_Bytes; Allow_21 : Boolean)
-      return Request_Bytes
+     (Guid : Guid_Bytes;
+      Salt : Salt_Bytes;
+      Allow_21 : Boolean;
+      Allow_GMAC : Boolean) return Request_Bytes
    with Post =>
      --  StructureSize 36, DialectCount, SecurityMode 3, Reserved.
      Request'Result (0) = 36 and then Request'Result (1) = 0
@@ -66,11 +72,11 @@ package SMB.Core_Negotiate is
      --  The first dialect: 3.1.1.
      and then Request'Result (36) = 16#11# and then Request'Result (37) = 3
      and then SMB.Spec.SMB2.Negotiation.Is_Client_Negotiate_Request
-       (Request'Result, Guid, Salt, Allow_21);
+       (Request'Result, Guid, Salt, Allow_21, Allow_GMAC);
 
    --  Checks the negotiate contexts of a NEGOTIATE response Packet (header
    --  included) that selected 3.1.1, and returns the cipher and the signing
-   --  algorithm it chose.
+   --  algorithm it chose. Allow_GMAC is the request's.
    --  The connection must fail unless Status is Ok, which requires:
    --  * a first context at an 8-byte-aligned offset after the fixed body,
    --    and every context, each 8-byte aligned, inside the packet;
@@ -83,9 +89,11 @@ package SMB.Core_Negotiate is
    --    in answer to the client's, and we offer none.
    --  Other context types are ignored. Without an encryption context, or
    --  with cipher 0, Cipher is No_Cipher. Without a signing context,
-   --  Signing is AES_CMAC, as MS-SMB2 3.1.4.1 signs then.
+   --  Signing is AES_CMAC, as MS-SMB2 3.1.4.1 signs then. It is AES_GMAC
+   --  only with Allow_GMAC.
    procedure Check_Response_Contexts
      (Packet : SMB.Bytes;
+      Allow_GMAC : Boolean;
       Cipher : out Cipher_Id;
       Signing : out SMB3_Signing_Id;
       Status : out SMB.Core_Status)
@@ -93,7 +101,8 @@ package SMB.Core_Negotiate is
      Post => Status in SMB.Ok | SMB.Invalid_Length | SMB.Invalid_Offset
                      | SMB.Invalid_Protocol
        and then (if Status /= SMB.Ok
-                 then Cipher = No_Cipher and then Signing = AES_CMAC);
+                 then Cipher = No_Cipher and then Signing = AES_CMAC)
+       and then (if not Allow_GMAC then Signing = AES_CMAC);
 
 private
 

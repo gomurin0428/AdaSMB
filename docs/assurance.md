@@ -30,7 +30,7 @@ specifications" below), proved free of run-time errors like the rest.
 | `SMB.Core_Framing` | Exact 24-bit big-endian TCP frame length encoding/decoding, 64-byte through 1-MiB bounds, type/length status precedence, and zero outputs on failure |
 | `SMB.Core_Transport` | Native stream frame construction, exact receive-prefix copying with prefix/tail preservation, bounded partial-read/write progress and unsent-slice selection |
 | `SMB.Core_Clock` | Validated Gregorian date-to-FILETIME arithmetic, seconds-of-day/leap-second normalization, and exact 100-ns subsecond truncation |
-| `SMB.Core_Negotiate` | The SMB 3.1.1 NEGOTIATE request body with its preauth integrity, encryption and signing contexts, and the checks on a 3.1.1 response's negotiate contexts; the request every byte against `SMB.Spec.SMB2.Negotiation`, and for the checks run-time safety and a cipher of `No_Cipher` and AES-CMAC signing on failure |
+| `SMB.Core_Negotiate` | The SMB 3.1.1 NEGOTIATE request body with its preauth integrity, signing and encryption contexts, and the checks on a 3.1.1 response's negotiate contexts; the request every byte against `SMB.Spec.SMB2.Negotiation`, and for the checks run-time safety, a cipher of `No_Cipher` and AES-CMAC signing on failure, and AES-GMAC signing only when the request offered it |
 | `SMB.Core_Preauth` | The SMB 3.1.1 preauth integrity hash step: the new value is SHA-512 (`SMB.Spec.SHA2`) of the previous value and the message |
 | `SMB.Core_Transform` | The SMB 3.x transform header: sealing a message with AES-CCM or AES-GCM under a 16-byte (AES-128) or 32-byte (AES-256) key of the cipher's length, and checking and opening a received one; the header fields and nonce field written (against `SMB.Spec.SMB2.Transform`) and the trailing zeros, the header and inner SMB2 header checks that hold on success (the tag itself is tested, not stated), and no message bytes left after any failure |
 | `SMB.Core_Protocol` | Operation request builders and response-body parsers, directory entry/UTF validation, exact directory-link progress and termination, transfer arithmetic and pagination limits |
@@ -38,7 +38,7 @@ specifications" below), proved free of run-time errors like the rest.
 | `SMB.Core_Query` | QUERY_INFO lifecycle for FileNetworkOpenInformation on an open handle: request construction/signing for a live handle only, send acknowledgement, response acceptance, a 56-byte information structure read from inside the packet on success, an error NTSTATUS returned with the connection kept; otherwise `Complete` either changes nothing (`Invalid_State_Status`) or fails the operation and invalidates the connection, as an abort does |
 | `SMB.Core_Resize` | SET_INFO FileEndOfFileInformation lifecycle on an open handle that may write: a size no larger than 2**63 - 1, request construction/signing for a live writable handle only, send acknowledgement and response acceptance; as for `SMB.Core_Query`, `Complete` either succeeds, changes nothing (`Invalid_State_Status`), or fails the operation and invalidates the connection |
 | `SMB.Core_Request` | The header and signature of a request whose body is in place, shared by `SMB.Core_Query` and `SMB.Core_Resize`: the header fields written from the engine's expectation, and only the signature field changed by signing |
-| `SMB.Core_Connection` | Bounded NEGOTIATE, TREE_CONNECT, TREE_DISCONNECT, and LOGOFF lifecycle; request construction/signing, send acknowledgement, response correlation, receipt consumption, and phase-specific transitions; an SMB 3.1.1 NEGOTIATE with negotiate contexts, and a negotiated dialect of 3.1.1, or 2.1 only when it was offered |
+| `SMB.Core_Connection` | Bounded NEGOTIATE, TREE_CONNECT, TREE_DISCONNECT, and LOGOFF lifecycle; request construction/signing, send acknowledgement, response correlation, receipt consumption, and phase-specific transitions; an SMB 3.1.1 NEGOTIATE with negotiate contexts, a negotiated dialect of 3.1.1, or 2.1 only when it was offered, and AES-GMAC signing only when it was offered |
 | `SMB.Engine` | Phases, pending requests, signed final-response acceptance (HMAC-SHA256 for SMB 2.1, AES-128-CMAC or AES-128-GMAC, as negotiated, with the derived key for 3.1.1), the negotiated dialect, cipher, signing algorithm and preauth hash, 3.1.1 encryption (cipher keys, a nonce counter that advances once per sealed request and never wraps, and acceptance of decrypted responses only), SMB 2.x async-interim correlation, single-use response receipts and handle identity/lifetime; the credit count (one on connection, each request's charge spent, each response's grant added up to 8,192), a READ's charge of one credit per 64 KiB, only with SMB2_GLOBAL_CAP_LARGE_MTU and, above one credit, only with the credits on hand, and message ids that advance by the charge |
 
 Supported response bodies are parsed in the core after header/correlation and
@@ -111,31 +111,37 @@ exactly-once behavior is claimed.
 
 SMB 3.1.1 is negotiated by default. `Core_Connection.Prepare_Negotiate` sends
 `SMB.Core_Negotiate.Request`, which offers 3.1.1 (and 2.1 only when the caller
-allows it) with a preauth integrity context (SHA-512 and a fresh salt) and an
-encryption context (AES-128-GCM, AES-128-CCM, AES-256-GCM, AES-256-CCM) and
-a signing context (AES-GMAC, AES-CMAC). `Complete`'s postcondition proves
+allows it) with a preauth integrity context (SHA-512 and a fresh salt), a
+signing context (AES-CMAC, and AES-GMAC after it only when the caller allows
+it) and an encryption context (AES-128-GCM, AES-128-CCM, AES-256-GCM,
+AES-256-CCM). `Complete`'s postcondition proves
 that a successful NEGOTIATE leaves the Engine on 3.1.1, or on 2.1 only when 2.1
-was offered; a 3.1.1 response must pass `Check_Response_Contexts`. The
+was offered, and that it signs with AES-GMAC only when AES-GMAC was offered;
+a 3.1.1 response must pass `Check_Response_Contexts`. The
 connection starts the preauth integrity hash with the request and response,
 and `Core_Client` extends it with the SESSION_SETUP messages up to the final
 request. After writing that request's header, `Core_Client` derives the
 3.1.1 signing key with `SMB.KDF` through `Engine.Derive_SMB3_Keys`,
 whose postcondition states the key and that nothing else in the Engine
 changes. From then on requests are signed with the negotiated algorithm,
-AES-128-GMAC or AES-128-CMAC (`Engine.Current_Signing`, HMAC-SHA256 unless
+AES-128-CMAC or AES-128-GMAC (`Engine.Current_Signing`, HMAC-SHA256 unless
 3.1.1 was negotiated), and the Engine accepts a signed response only if its
 MAC under that key and algorithm verifies, including the final SESSION_SETUP
 response. The proof does not show that the GMAC nonce follows MS-SMB2
 3.1.4.1. The unit tests and the comparison with Python's `cryptography`
-share the client's reading of it, so the evidence is the servers': Samba
-verifies the client's GMAC-signed requests and signs its responses, and
-Windows Server 2025 signs the final SESSION_SETUP response, which the
-client verifies (with encryption on, it verifies none of the client's
-signatures). The NTLM session key still keys the SPNEGO
-mechanism-list MIC. The proof does not show that the hash covers exactly the
-messages MS-SMB2 3.2.5.2 and 3.2.5.3 list, or that the derived key matches
-Windows'; the Microsoft test vectors in the unit tests and the 3.1.1 runs
-against Samba and against Windows Server 2025 supply that evidence.
+share the client's reading of it, so the evidence is the servers': a Samba
+that still has AES-GMAC verifies the client's GMAC-signed requests and signs
+its responses (run by hand, as CI's Samba no longer has it), and Windows
+Server 2025, which chose AES-GMAC while the client offered it first, signed
+the final SESSION_SETUP response, which the client verified (with encryption
+on, it verifies none of the client's signatures). Nor does anything here
+detect a server that signs two messages under one GMAC nonce
+(CVE-2026-126983), which is why the caller must ask for AES-GMAC. The NTLM
+session key still keys the SPNEGO mechanism-list MIC. The proof does not
+show that the hash covers exactly the messages MS-SMB2 3.2.5.2 and 3.2.5.3
+list, or that the derived key matches Windows'; the Microsoft test vectors
+in the unit tests and the 3.1.1 runs against Samba and against Windows
+Server 2025 supply that evidence.
 
 With a cipher negotiated, `Derive_SMB3_Keys` also derives the encryption and
 decryption keys and sets the nonce counter to 1, which its postcondition

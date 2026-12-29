@@ -474,6 +474,75 @@ opens a received one. It is a stateless SPARK unit, like
   below). Hostile transform headers themselves are covered by unit tests
   through the engine. The other proxy modes still run over 2.1 only.
 
+## AES-GMAC only when the caller allows it (#172)
+
+* Why: AES-GMAC's nonce comes from the MessageId, and two messages signed
+  under one key and nonce let a man in the middle forge signatures
+  ([CVE-2026-126983](https://www.samba.org/samba/security/CVE-2026-126983.html)).
+  The advisory names two ways a nonce repeats: a session bound to further
+  connections (multichannel), which it calls a problem of the protocol that
+  affects Windows as well; and Samba's error response to a SESSION_SETUP on
+  another connection, signed with the named session's key under a MessageId
+  the attacker chose. This client binds no sessions, but the second needs
+  no bind. Samba removed AES-GMAC (4.23.14, 4.24.10, 4.25.3, and Ubuntu
+  24.04's 2:4.19.5+dfsg-4ubuntu9.12). The client had offered it first since
+  #132.
+* The maintainer decided on 2026-12-29 to stop offering it, but to keep it
+  working for a caller who asks, for compatibility.
+  `Connect (..., Signing => AES_CMAC_Or_GMAC)` offers AES-CMAC, then
+  AES-GMAC. The default, `AES_CMAC_Only`, offers AES-CMAC alone, and a
+  response that chooses AES-GMAC then fails `Connect`.
+* Who needs the option: only a server limited to AES-GMAC. MS-SMB2 3.3.5.4
+  has a server without a common algorithm use AES-CMAC. A Samba from
+  before the fix with `server smb3 signing algorithms = AES-128-GMAC`
+  refuses the default client instead (STATUS_INVALID_PARAMETER).
+* What a server that has both chooses, when both are offered: that Samba
+  with its default algorithms, AES-GMAC, although AES-CMAC comes first (it
+  goes by its own order); Windows 11 (build 26300, NEGOTIATE only),
+  AES-CMAC (it goes by the client's: Windows Server 2025 chose AES-GMAC
+  when the client offered that first). For the default client both choose
+  AES-CMAC.
+* `Allow_GMAC` runs next to `Allow_21`, from `Connect` through
+  `Core_Connection` (`Connection_State_Snapshot` records it) to
+  `Core_Negotiate.Request` and `Check_Response_Contexts`. The latter and
+  `Core_Connection.Complete` state that AES-GMAC signs only when it was
+  offered.
+* The signing context now comes before the encryption context. There one
+  algorithm (12 bytes) and two (14) both pad to 16, so `Request_Length` is
+  still a constant: 122 bytes, 186 with the header (126 and 190 before).
+  Servers take contexts in any order (2.2.3.1). Samba 4.15 and 4.19 and
+  Windows 11 take this one. So does Samba 4.11, which does not know the
+  signing context: it still chooses a cipher from the encryption context
+  behind it, and the integration client passes (on a host with a DNS
+  domain; see #173).
+* Tests: the unit tests and `spec_test` run both policies, and `spec_test`
+  also checks that 0.4.0's request is neither. `SMB_TEST_ALLOW_GMAC=1`
+  makes the test clients allow AES-GMAC. The proxy's
+  `negotiate-signing-algorithm` needs it, and the new
+  `negotiate-signing-not-offered` makes the same change for a client that
+  leaves `Signing` at its default: `Connect` must fail before any
+  SESSION_SETUP. The Windows harness expects AES-CMAC, with one more run
+  that allows AES-GMAC and accepts either.
+* Proof: `Core_Negotiate` with its specification, and `Core_Connection`,
+  prove with CI's options (GNATprove 16.1.0 on Windows). `Request` is still
+  proved a part at a time (#166); its slowest goal takes 45k steps, 58k
+  before. The units that only use the changed declarations were left to
+  CI's proof of the whole project.
+* CI's step with Samba limited to AES-GMAC is gone. The runners' Samba no
+  longer has the algorithm, ignores the setting and refuses every
+  connection, so the step could only fail (main's last run before this
+  change, on 2026-11-23, still had 4ubuntu9.8 and passed). CI now tests
+  AES-GMAC against no server, neither the client's signatures nor its
+  check of a server's: the one Windows run that allows it gets AES-CMAC,
+  since Windows goes by the client's order. So test it by hand after a
+  change to signing or to the test clients: in an Ubuntu 24.04
+  container, downgrade the samba packages to
+  2:4.19.5+dfsg-4ubuntu9.8, with the .deb files from Launchpad
+  (`https://launchpad.net/ubuntu/+archive/primary/+files/`), then
+  `ADASMB_SMB311_ONLY=1 ADASMB_SMB_SIGNING=AES-128-GMAC python3
+  tests/samba_integration.py`. For this change it found a `Connect` in the
+  integration client that did not pass the option, which no other run could.
+
 ## Platinum phase 5, MD5 and MD4 (#171)
 
 * `SMB.Spec.MD5` transcribes RFC 1321: the padding and the little-endian
@@ -979,9 +1048,10 @@ opens a received one. It is a stateless SPARK unit, like
   caller's (SpecifiedDialects: 3.1.1, then 2.1 when allowed), SecurityMode
   3, Capabilities SMB2_GLOBAL_CAP_ENCRYPTION and _LARGE_MTU, the preauth
   context first with SHA-512 and a 32-byte salt (as Windows, footnote
-  134), then the encryption and signing contexts, and zero padding (the
+  134), then the encryption and signing contexts (in the other order since
+  the AES-GMAC change above), and zero padding (the
   standard gives none). `Is_Client_Negotiate_Request` states all of it,
-  with nothing after the signing context.
+  with nothing after the last context.
 * `Core_Negotiate.Request` states its result against
   `Is_Client_Negotiate_Request`. It was an expression function completed
   in the private part, so the predicates were unhidden by a pragma right
@@ -1387,10 +1457,12 @@ opens a received one. It is a stateless SPARK unit, like
   requests, a final response that completed the logon with a signature,
   and nothing after it. The cipher, salt and GUID changes test the hash
   alone; the signing algorithm change also makes the client check with
-  the other algorithm. These run in every
+  the other algorithm, which the client must have been told to offer (see
+  the AES-GMAC change above). These run in every
   `ADASMB_SMB311_ONLY=1` Samba run (the cipher one only where a cipher is
   negotiated).
-* In the 3.1.1 runs that sign without encrypting (the CMAC and GMAC runs),
+* In the 3.1.1 runs that sign without encrypting (one in CI, with
+  AES-CMAC, since the AES-GMAC change above),
   the 14 `RESPONSE_MUTATIONS` (READ and WRITE fields, header fields) run as
   in the 2.1 run, the proxy signing the altered responses with the 3.1.1
   key.
@@ -1816,6 +1888,10 @@ opens a received one. It is a stateless SPARK unit, like
   never check the client's signature under that key.
 
 ## AES-GMAC signing (#132)
+
+Since then the client offers AES-GMAC only when the caller allows it, and
+the request's layout and the tests changed with that: see "AES-GMAC only
+when the caller allows it" above. This section is #132 as it was merged.
 
 * `SMB.AES.GCM.MAC` is GMAC, GCM with no data, and `MAC_Context`
   (`Start`, `Update`, `Finish`) its incremental form. GHASH pads only the

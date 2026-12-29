@@ -11,8 +11,10 @@ package body SMB.Core_Negotiate is
    --  on GitHub's runners, and assertions on one long concatenation did not
    --  prove. The assertions run once a connection.
    function Request
-     (Guid : Guid_Bytes; Salt : Salt_Bytes; Allow_21 : Boolean)
-      return Request_Bytes
+     (Guid : Guid_Bytes;
+      Salt : Salt_Bytes;
+      Allow_21 : Boolean;
+      Allow_GMAC : Boolean) return Request_Bytes
    is
       pragma Annotate
         (GNATprove, Unhide_Info, "Expression_Function_Body",
@@ -46,9 +48,20 @@ package body SMB.Core_Negotiate is
         & LE16 (SHA_512)
         & Salt
         & LE16 (0);
+      --  SIGNING_CAPABILITIES: AES-CMAC, and AES-GMAC after it when it is
+      --  allowed, then padding to the next context.
+      Signing : constant SMB.Bytes (0 .. 15) :=
+        LE16 (Signing_Capabilities)
+        & LE16 (if Allow_GMAC then 6 else 4)
+        & LE16 (0) & Zero_High
+        & LE16 (if Allow_GMAC then 2 else 1)
+        & LE16 (CMAC_Id)
+        --  The second algorithm, or padding.
+        & LE16 (if Allow_GMAC then GMAC_Id else 0)
+        & LE16 (0);
       --  ENCRYPTION_CAPABILITIES: four ciphers, AES-128 first, GCM before
-      --  CCM, then padding to the next context.
-      Encryption_Part : constant SMB.Bytes (0 .. 23) :=
+      --  CCM.
+      Encryption_Part : constant SMB.Bytes (0 .. 17) :=
         LE16 (Encryption)
         & LE16 (10)
         & LE16 (0) & Zero_High
@@ -56,18 +69,12 @@ package body SMB.Core_Negotiate is
         & LE16 (GCM_Id)
         & LE16 (CCM_Id)
         & LE16 (GCM_256_Id)
-        & LE16 (CCM_256_Id)
-        & LE16 (0) & Zero_High & LE16 (0);
-      --  SIGNING_CAPABILITIES: two algorithms, AES-GMAC first.
-      Signing : constant SMB.Bytes (0 .. 13) :=
-        LE16 (Signing_Capabilities)
-        & LE16 (6)
-        & LE16 (0) & Zero_High
-        & LE16 (2)
-        & LE16 (GMAC_Id)
-        & LE16 (CMAC_Id);
+        & LE16 (CCM_256_Id);
       Result : constant Request_Bytes :=
-        Fields & Preauth & Encryption_Part & Signing;
+        Fields & Preauth & Signing & Encryption_Part;
+      --  The signing context's DataLength.
+      Signing_Length : constant Natural := (if Allow_GMAC then 6 else 4)
+        with Ghost;
    begin
       --  Each part on its own. The first dialect is 3.1.1: the witness of
       --  the two "for some" in Is_Negotiate_Request.
@@ -83,14 +90,16 @@ package body SMB.Core_Negotiate is
          and then N.Is_Zero (Preauth, 46, 48));
       pragma Assert
         (N.Is_Negotiate_Context
+           (Signing, 0, N.Signing_Capabilities, Signing_Length)
+         and then N.Is_Signing_Capabilities
+           (N.Context_Data (Signing, 0, Signing_Length),
+            N.Client_Signing_Algorithms (Allow_GMAC))
+         and then N.Is_Zero (Signing, 8 + Signing_Length, 16));
+      pragma Assert
+        (N.Is_Negotiate_Context
            (Encryption_Part, 0, N.Encryption_Capabilities, 10)
          and then N.Is_Encryption_Capabilities
-           (N.Context_Data (Encryption_Part, 0, 10), N.Client_Ciphers)
-         and then N.Is_Zero (Encryption_Part, 18, 24));
-      pragma Assert
-        (N.Is_Negotiate_Context (Signing, 0, N.Signing_Capabilities, 6)
-         and then N.Is_Signing_Capabilities
-           (N.Context_Data (Signing, 0, 6), N.Client_Signing_Algorithms));
+           (N.Context_Data (Encryption_Part, 0, 10), N.Client_Ciphers));
       --  Where they sit in the request. The fields are stated on the request
       --  itself, which the provers find faster than on the part.
       pragma Assert
@@ -107,9 +116,9 @@ package body SMB.Core_Negotiate is
       pragma Assert
         (for all I in 0 .. 47 => Result (40 + I) = Preauth (I));
       pragma Assert
-        (for all I in 0 .. 23 => Result (88 + I) = Encryption_Part (I));
+        (for all I in 0 .. 15 => Result (88 + I) = Signing (I));
       pragma Assert
-        (for all I in 0 .. 13 => Result (112 + I) = Signing (I));
+        (for all I in 0 .. 17 => Result (104 + I) = Encryption_Part (I));
       --  The contexts in the request, from their parts.
       pragma Assert
         (N.Is_Negotiate_Context
@@ -120,23 +129,27 @@ package body SMB.Core_Negotiate is
            (N.Context_Data (Result, 40, 38), N.Client_Hash_Algorithms, Salt));
       pragma Assert
         (N.Is_Negotiate_Context
-           (Result, 88, N.Encryption_Capabilities, 10)
-         and then N.Is_Encryption_Capabilities
-           (N.Context_Data (Result, 88, 10), N.Client_Ciphers));
-      pragma Assert
-        (N.Is_Negotiate_Context (Result, 112, N.Signing_Capabilities, 6)
+           (Result, 88, N.Signing_Capabilities, Signing_Length)
          and then N.Is_Signing_Capabilities
-           (N.Context_Data (Result, 112, 6), N.Client_Signing_Algorithms));
+           (N.Context_Data (Result, 88, Signing_Length),
+            N.Client_Signing_Algorithms (Allow_GMAC)));
+      pragma Assert
+        (N.Is_Negotiate_Context
+           (Result, 104, N.Encryption_Capabilities, 10)
+         and then N.Is_Encryption_Capabilities
+           (N.Context_Data (Result, 104, 10), N.Client_Ciphers));
       pragma Assert
         (N.First_Context (N.Client_Dialects (Allow_21)'Length) = 40
          and then N.Next_Context (40, 38) = 88
-         and then N.Next_Context (88, 10) = 112);
+         and then N.Next_Context (88, Signing_Length) = 104);
       --  The padding between the contexts, in the request.
       pragma Assert
         (Result (86) = 0 and then Result (87) = 0
-         and then (for all I in 106 .. 111 => Result (I) = 0));
+         and then (for all I in 96 + Signing_Length .. 103 =>
+                     Result (I) = 0));
       pragma Assert
-        (N.Is_Zero (Result, 86, 88) and then N.Is_Zero (Result, 106, 112));
+        (N.Is_Zero (Result, 86, 88)
+         and then N.Is_Zero (Result, 96 + Signing_Length, 104));
       return Result;
    end Request;
 
@@ -156,6 +169,7 @@ package body SMB.Core_Negotiate is
 
    procedure Check_Response_Contexts
      (Packet : SMB.Bytes;
+      Allow_GMAC : Boolean;
       Cipher : out Cipher_Id;
       Signing : out SMB3_Signing_Id;
       Status : out SMB.Core_Status)
@@ -192,6 +206,7 @@ package body SMB.Core_Negotiate is
       Position := Natural (First);
       for Index in 1 .. Count loop
          pragma Loop_Invariant (Position + 8 <= Packet'Length);
+         pragma Loop_Invariant (if not Allow_GMAC then Chosen = AES_CMAC);
          --  Each context: Type (2), DataLength (2), Reserved (4), then data.
          Kind := SMB.Core_Wire.Encoded_U16 (Packet, Position);
          Length := Natural (SMB.Core_Wire.Encoded_U16 (Packet, Position + 2));
@@ -245,7 +260,12 @@ package body SMB.Core_Negotiate is
             case SMB.Core_Wire.Encoded_U16 (Packet, Data + 2) is
                --  Chosen is already AES_CMAC, as without a signing context.
                when CMAC_Id => null;
-               when GMAC_Id => Chosen := AES_GMAC;
+               when GMAC_Id =>
+                  if not Allow_GMAC then
+                     Status := SMB.Invalid_Protocol;
+                     return;
+                  end if;
+                  Chosen := AES_GMAC;
                when others =>
                   Status := SMB.Invalid_Protocol;
                   return;
