@@ -20,7 +20,8 @@ implemented or proved. Section numbers refer to
   `Require_Encryption` option makes the connection fail when no cipher is
   negotiated.
 * **Not planned:** SMB 3.0/3.0.2, compression, multichannel, RDMA/QUIC
-  transports, Kerberos, and raising the 64 KiB read/write chunk.
+  transports, Kerberos, and raising the 64 KiB read/write chunk. Kerberos
+  left this list on 2026-12-30; see [kerberos-design.md](kerberos-design.md).
 
 ## Protocol profile
 

@@ -247,7 +247,7 @@ condition, or a whole assignment, call, `raise` or `return;` replaced by
 mutant the tests do not notice then goes to GNATprove, which proves the
 mutated unit ([`tests/mutant_prove.py`](tests/mutant_prove.py)). A change that
 neither notices is a surviving mutant. When `test_suite` misses a mutant of a
-unit that a comparison test covers (NTLM, hashes, AES, AES-CMAC, AES-CCM,
+unit that a comparison test covers (NTLM, hashes, PBKDF2, AES, AES-CMAC, AES-CCM,
 AES-GCM, the key derivation and signing, UTF conversion, the clock),
 [`tests/mutant_tests.py`](tests/mutant_tests.py) also runs that comparison test, so only the mutants that every applicable test
 misses survive. The unmutated baseline runs every comparison test, so
