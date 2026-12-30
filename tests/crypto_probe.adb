@@ -560,6 +560,10 @@ procedure Crypto_Probe is
       end loop;
    end Check_HMAC;
 
+   --  The lower bound of an array of Length bytes that ends at Natural'Last.
+   function At_The_End (Length : Natural) return Natural is
+     (if Length = 0 then Natural'Last else Natural'Last - (Length - 1));
+
    --  SHA-1 of Data and HMAC-SHA1 of it under Key, at the lower bounds 1 (as
    --  Hex gives them) and 0, and with both ending at Natural'Last.
    procedure Check_SHA1 (Key, Data, Digest, MAC : SMB.Bytes) is
@@ -591,9 +595,6 @@ procedure Crypto_Probe is
             Free_Bytes (Input_Key);
             raise;
       end Check_At;
-
-      function At_The_End (Length : Natural) return Natural is
-        (if Length = 0 then Natural'Last else Natural'Last - (Length - 1));
    begin
       Check (Key, Data);
       Check_At (0, 0);
@@ -601,23 +602,35 @@ procedure Crypto_Probe is
    end Check_SHA1;
 
    --  PBKDF2 of the length of Expected. Password, Salt and the output are at
-   --  the lower bound 1 and then end at Natural'Last.
+   --  the lower bound 1, then end at Natural'Last, and then the salt lies
+   --  where the output goes.
    procedure Check_PBKDF2
      (Password, Salt : SMB.Bytes; Iterations : Positive; Expected : SMB.Bytes)
    is
       subtype Low is Positive range 1 .. Expected'Length;
       subtype High is Positive range
-        Natural'Last - (Expected'Length - 1) .. Natural'Last;
+        At_The_End (Expected'Length) .. Natural'Last;
+      subtype High_Password_Range is Natural range
+        At_The_End (Password'Length)
+        .. At_The_End (Password'Length) + (Password'Length - 1);
+      subtype High_Salt_Range is Natural range
+        At_The_End (Salt'Length)
+        .. At_The_End (Salt'Length) + (Salt'Length - 1);
       Key : SMB.Bytes (Low) := (others => 16#A5#);
       High_Key : SMB.Bytes (High) := (others => 16#A5#);
-      High_Password : constant SMB.Bytes
-        (Natural'Last - Password'Length .. Natural'Last - 1) := Password;
-      High_Salt : constant SMB.Bytes
-        (Natural'Last - Salt'Length .. Natural'Last - 1) := Salt;
+      High_Password : constant SMB.Bytes (High_Password_Range) := Password;
+      High_Salt : constant SMB.Bytes (High_Salt_Range) := Salt;
+      Shared : SMB.Bytes (1 .. Natural'Max (Salt'Length, Expected'Length)) :=
+        (others => 16#A5#);
    begin
       SMB.SHA1.PBKDF2 (Password, Salt, Iterations, Key);
       SMB.SHA1.PBKDF2 (High_Password, High_Salt, Iterations, High_Key);
-      if Key /= Expected or else High_Key /= Expected then
+      Shared (1 .. Salt'Length) := Salt;
+      SMB.SHA1.PBKDF2
+        (Password, Shared (1 .. Salt'Length), Iterations, Shared (Low));
+      if Key /= Expected or else High_Key /= Expected
+        or else Shared (Low) /= Expected
+      then
          raise Program_Error with "PBKDF2 mismatch";
       end if;
    end Check_PBKDF2;

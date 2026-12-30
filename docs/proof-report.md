@@ -4432,9 +4432,10 @@ gnatprove -P proof.gpr -u smb-sha1.adb --mode=all --level=2 --proof=progressive 
 GNATprove 16.1.0 on Windows proved all **88 checks** (12 flow, 76 prover) in
 19 seconds, with nothing justified and no `pragma Assume`. On the first
 version it found that the last index of a block could pass `Natural'Last`
-when the message ends there. `test_suite` checks 31 published values (FIPS
+when the message ends there. `test_suite` checks 30 published values (FIPS
 180-4, RFC 2202, RFC 6070 without its case of 16,777,216 iterations, and the
-PBKDF2 outputs of RFC 3962), and `sha1_conformance.py` compares 2,031
+PBKDF2 outputs of RFC 3962) and one digest over the digests of 201 lengths
+from Python's `hashlib`, and `sha1_conformance.py` compares 2,040
 fixtures with Python's `hashlib` and `hmac`, with 8 sensitivity checks. In
 the library build a password's key takes about 8 ms at Kerberos' default of
 4,096 iterations, and 0.2 s at 100,000.
