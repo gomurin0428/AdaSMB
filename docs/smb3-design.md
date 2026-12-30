@@ -331,7 +331,7 @@ now requires 3.1.1: a caller that needs a 2.1-only server passes
 `Dialects => SMB_311_Or_21`. `Negotiated_Dialect` reports the outcome after
 `Connect`, and `Is_Encrypted` after `Authenticate`. With
 `Require_Encryption`, `Connect` fails when the server selects 2.1 or offers
-no common cipher. `Signing` came after 0.4.0 (see AES-GMAC signing above);
+no common cipher. `Signing` came with 0.5.0 (see AES-GMAC signing above);
 `Negotiated_Signing` reports the algorithm.
 
 ## Phases
