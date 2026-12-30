@@ -270,8 +270,8 @@ server.
 * The first draft took over any name in the AS-REP. An independent review
   showed that somebody between the client and the KDC could so turn a logon
   into one of another account with the same password, or into one at another
-  server in a realm of their own. `Name_Problem` is the answer to that, and
-  `NAMES` in the comparison plays both attacks.
+  server, in a realm where the user has the same password. `Name_Problem` is
+  the answer to that, and `NAMES` in the comparison plays both attacks.
 * A KDC that sets the flag enc-pa-rep but sends no checksum is refused, as
   MIT krb5 refuses it. Only the AS-REP is checked: Windows sets the flag in a
   TGS-REP without a checksum

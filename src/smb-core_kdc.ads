@@ -15,6 +15,8 @@ with SMB.Kerberos_Crypto;
 --  It may correct more than the letter case of their names only if it
 --  confirms the request (RFC 6806 11). Otherwise somebody could have changed
 --  them on the way, into those of another account with the same password.
+--  This does not tell apart two realms that go by the same name, as domains
+--  with the same NetBIOS name do.
 --
 --  An error has no such protection. Whoever can write to the network can
 --  send one, and the first one also says how to make a key from the
@@ -71,7 +73,8 @@ package SMB.Core_KDC is
 
    --  With Other_Realm that realm, and with Refused and error 68 the one to
    --  which the KDC refers the user, if it is visible ASCII, otherwise empty.
-   --  Like the error, the user's realm can be anybody's invention.
+   --  It is for a message, not for another logon: nothing protects the error,
+   --  and somebody can have changed the request that the KDC has answered.
    function Named_Realm (Item : Exchange) return String
    with Pre => Is_Sound (Item),
      Post => Named_Realm'Result'Length <= SMB.Core_Kerberos.Maximum_Realm;
