@@ -517,8 +517,9 @@ does not make the above bodies formally verified.
   constrain. It mutates only executable code, not contracts or ghost code, and
   runs `test_suite` and the conformance tests of the mutated unit, so a mutant
   that only an integration test would catch is reported as surviving.
-  The socket facade (`SMB.Client`, `SMB.Transport`) is left out for that
-  reason. It says nothing about the proofs.
+  The socket facade (`SMB.Client`, `SMB.Transport`), which only integration
+  and socket tests exercise, is left out for that reason. It says nothing
+  about the proofs.
 
 ## Unverified authentication diagnostics
 

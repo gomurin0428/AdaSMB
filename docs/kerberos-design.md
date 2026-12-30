@@ -203,10 +203,10 @@ Rules:
 Active Directory's tickets last ten hours by default, and four for members
 of Protected Users. From then on the server refuses requests with
 STATUS_NETWORK_SESSION_EXPIRED. The first version reports that, and the
-caller connects again. An NTLMv2 session has no such end, so a program that
-keeps a connection open for days must be ready for it; the README will say
-so. Logging on again on the same connection, which keeps the files open, is
-the first thing to add afterwards.
+caller disconnects and connects again. An NTLMv2 session has no such end, so
+a program that keeps a connection open for days must be ready for it; the
+README says so. Logging on again on the same connection, which keeps the
+files open, is the first thing to add afterwards.
 
 ## Errors
 
@@ -224,7 +224,7 @@ security notes.
 | 6 | KDC | unknown user or realm |
 | 7 | KDC | no account has the name `cifs/<server>`: an alias, an address |
 | 14 | KDC | the user's or the server's account has no AES key |
-| 18 | KDC | the account is disabled, locked or expired |
+| 18 | KDC | the account is disabled, locked, expired or outside its logon hours |
 | 23 | KDC | the password has expired or must be changed |
 | 24 | KDC | wrong password |
 | 37 | KDC | two domain controllers' clocks differ, or somebody changed the time |

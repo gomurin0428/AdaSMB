@@ -43,7 +43,7 @@ of date.
   * AES-128 only in 0.2.0; AES-256 is offered since #130.
   * Out of scope: compression and multichannel. AES-GMAC signing, READs and
     WRITEs above 64 KiB and Kerberos, first out of scope, came in with #132,
-    #137 and #138, and #175 to #182.
+    #137 and #138, and #175 to #180 and #183.
 * Phase status (the phases are listed in the design document):
 
 | Phase | Item | State |
@@ -114,7 +114,7 @@ of date.
 | after 0.5.0 | Kerberos phase 5: the exchange with the KDC (`SMB.Core_KDC`) | merged (#179) |
 | after 0.5.0 | Kerberos phase 6, first part: the SESSION_SETUP (`SMB.Core_Logon`) | merged (#180) |
 | after 0.5.0 | `Connect` to a numeric address that has no name in DNS | merged (#181) |
-| after 0.5.0 | Kerberos phase 6, second part: `SMB.Client.Authenticate_Kerberos`, tested against a Samba domain controller | merged (#182) |
+| after 0.5.0 | Kerberos phase 6, second part: `SMB.Client.Authenticate_Kerberos`, tested against a Samba domain controller | merged (#183) |
 
 * Mutation testing: [AdaMutant](https://github.com/gomurin0428/AdaMutant)
   came in with #103. The first full run over `src/*.adb` was triaged in
@@ -322,7 +322,7 @@ one has two rounds and knows the key before it sends the second.
 * `Engine_Fixtures.Negotiate` puts an engine into the state after NEGOTIATE,
   for the unit tests and `kerberos_probe`.
 
-## `Authenticate_Kerberos` (#182)
+## `Authenticate_Kerberos` (#183)
 
 The call in `SMB.Client` is the second part of phase 6. It carries the messages
 of `SMB.Core_KDC` and `SMB.Core_Logon` and turns each failure into an exception
@@ -332,11 +332,16 @@ whose message says what to repair (`Require_Progress`, `Meaning`).
   Kerberos message over TCP has the same four bytes in front as an SMB frame.
 * Any failure closes the SMB connection, except names that cannot be right,
   which are refused before anything is sent.
+* `Disconnect` does not report STATUS_NETWORK_SESSION_EXPIRED: with it a
+  server refuses to disconnect the share once the ticket has ended, and the
+  caller wants to log on again.
 * `kerberos_client` logs on once and prints how that ended. Two scripts drive
   it.
   * `tests/kerberos_integration.py` (`make kerberos-client-test`, in CI on
     Linux and Windows) puts the KDC and the server of `tests/kerberos_kdc.py`
-    behind ports. Its table `CASES` has every message that a caller can get.
+    behind ports. Its table `CASES` has a case for every message about the
+    KDC, the server or the network. `kerberos_client` itself makes the calls
+    that are refused before anything is sent.
   * `tests/samba_dc_integration.py` (in CI on Linux) makes a domain with
     `samba-tool domain provision` and runs `samba` as its domain controller, in
     12 seconds. `unshare` gives it a network, mounts and processes of its own,
@@ -345,7 +350,8 @@ whose message says what to repair (`Require_Progress`, `Meaning`).
     option, so a second `[global]` section follows in `smb.conf`. Between two
     settings the test waits for every process of the old `samba`: one that was
     still starting took port 389 from the next one, once in 6 runs and once in
-    36. Since then 64 runs passed, eight at a time.
+    36. Since then 64 runs passed, eight at a time. For the end of a ticket
+    `faketime` lets the domain controller's clock run 360 times too fast.
 * The integration client logs on with Kerberos when `SMB_TEST_REALM` is set
   (`tests/test_logon.adb`), and then goes through the same file operations as
   with NTLM.

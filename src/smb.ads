@@ -38,6 +38,7 @@ package SMB is
    Status_End_Of_File : constant DWord := 16#C0000011#;
    Status_More_Processing_Required : constant DWord := 16#C0000016#;
    Status_No_More_Files : constant DWord := 16#80000006#;
+   Status_Network_Session_Expired : constant DWord := 16#C000035C#;
 
    Protocol_Error : exception;
    Authentication_Error : exception;

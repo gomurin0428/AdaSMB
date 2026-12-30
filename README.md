@@ -40,17 +40,22 @@ sessions, file I/O and directory operations.
   and a password. The library gets the tickets itself, over TCP port 88, from
   the domain controller that the caller names or from the first address of the
   domain's DNS name.
-  * Only AES is used (encryption types 17 and 18). An account without an AES
-    key cannot log on.
+  * Only AES is used (encryption types 17 and 18). Both the user's account and
+    the server's need an AES key.
   * The ticket is for `cifs/` and the host given to `Connect`, and the server
     has to prove that it can open it. If the domain does not know that name,
     because it is an address or an alias, `Service_Host` gives the server's
     real one.
   * The client's clock need not be right.
-  * The session ends with the ticket, after ten hours by default. From then on
-    operations raise `SMB.NT_Status_Error` with
-    STATUS_NETWORK_SESSION_EXPIRED (`16#C000035C#`), and the caller has to
-    connect again.
+  * The session ends with the ticket: by default after ten hours, and after
+    four for members of Protected Users. From then on operations raise
+    `SMB.NT_Status_Error`, and `Last_NT_Status` is
+    `SMB.Status_Network_Session_Expired`. The caller then has to call
+    `Disconnect`, connect again and log on again.
+  * Someone who can record the logon can try to guess the password offline, as
+    with NTLMv2. The design's
+    [security notes](docs/kerberos-design.md#security-notes) say what else
+    somebody on the network can do.
   * Keytabs, ticket caches, certificates, and servers in another domain than
     the user's are not supported.
   * CI logs on to a Samba domain controller that refuses NTLM. The library has
@@ -294,8 +299,8 @@ Before the mutants, AdaMutant proves the units to mutate once more with
 GNATprove's proof warnings, and lists where the proof proves anything (a
 precondition that is always False, code that is never reached).
 `src/smb-client.adb` and `src/smb-transport.adb` are left out:
-they need a live server, so only the integration tests (Samba and Windows)
-and the transport tests exercise them, and those are too slow to run once per mutant. The settings are
+they need a live server or peer, so only the integration, transport and
+Kerberos client tests exercise them, and those are too slow to run once per mutant. The settings are
 in [`adamutant.toml`](adamutant.toml), and the HTML and JSON reports go to
 `.adamutant/reports`. [`tests/mutation_survivors.py`](tests/mutation_survivors.py)
 lists, for a person to judge, the mutants that neither the tests nor the proof
