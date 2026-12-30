@@ -337,7 +337,10 @@ whose message says what to repair (`Require_Progress`, `Meaning`).
     12 seconds. `unshare` gives it a network, mounts and processes of its own,
     because the KDC's port, `/etc/hosts` and Samba's directories cannot be
     chosen freely. `samba-tool` does not keep `ntlm auth` when it is given as an
-    option, so a second `[global]` section follows in `smb.conf`.
+    option, so a second `[global]` section follows in `smb.conf`. Between two
+    settings the test waits for every process of the old `samba`: one that was
+    still starting took port 389 from the next one, once in 6 runs and once in
+    36. Since then 64 runs passed, eight at a time.
 * The integration client logs on with Kerberos when `SMB_TEST_REALM` is set
   (`tests/test_logon.adb`), and then goes through the same file operations as
   with NTLM.
