@@ -63,7 +63,9 @@ and
 The library logs on to Samba 4.19.5 as an Active Directory domain controller
 that refuses NTLM, over SMB 3.1.1 with every cipher and without one, and over
 SMB 2.1. CI repeats that with other names, wrong clocks and the errors 6 to 24
-of the table under [Errors](#errors) (`tests/samba_dc_integration.py`).
+of the table under [Errors](#errors) (`tests/samba_dc_integration.py`). It also
+logs on to Windows Server 2025, as it does to Windows 11 Enterprise 24H2, both
+without a domain; see [Testing](#testing).
 
 Before it was written, on 2026-12-30, a Python prototype that takes only AES,
 HMAC, PBKDF2, CMAC and the AEAD modes from a library was tried with:
@@ -100,8 +102,7 @@ HMAC, PBKDF2, CMAC and the AEAD modes from a library was tried with:
   ([KrbKdcRep.java](https://github.com/openjdk/jdk8u/blob/jdk8u242-ga/jdk/src/share/classes/sun/security/krb5/KrbKdcRep.java)),
   and it took over Active Directory's
   ([report](https://bugzilla.redhat.com/show_bug.cgi?id=1816772)).
-* **Not checked**: a Windows domain controller, Windows Server, other
-  vendors' servers.
+* **Not checked**: a Windows domain controller, other vendors' servers.
 
 ## The exchange with the KDC
 

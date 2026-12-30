@@ -4589,8 +4589,9 @@ tests:
   and one over SMB 2.1, a ticket under another key (error 41), a clock that is
   ten minutes ahead (error 37), and a ticket that has ended, after which the
   first request gets STATUS_NETWORK_SESSION_EXPIRED and the client logs on
-  again. With NTLM the server required signing (`ServerRequireNtlmSign` = 1) in
-  all runs but the first.
+  again. All NTLM runs but the first had `ServerRequireNtlmSign` = 1. That the
+  server then refuses a logon without signing was only checked by hand, in
+  Windows Sandbox.
 * `make stack-check`: 72,048 bytes for the call in the library build and 101,808
   with every contract checked, below the 262,144 allowed. The messages of up to
   128 KiB are on the heap.

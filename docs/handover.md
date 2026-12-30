@@ -770,9 +770,9 @@ opens a received one. It is a stateless SPARK unit, like
   So the server logs its logons as event 4023, a warning, with "Session Key
   Status: Missing" and the flags 0x20888215. The KB's table wants that flag
   too, but the server does not ask for it today.
-* `tests/windows_integration.py` runs NTLM with the setting at 1 since #184.
-  The runner's image gets the monthly updates, so the Windows job will show it
-  if a server begins to ask for more.
+* `tests/windows_integration.py` runs NTLM with the setting at 1 since #184,
+  but does not check that it is in force. The runner's image gets the monthly
+  updates, so the Windows job will show it if a server begins to ask for more.
 
 ## AES-GMAC only when the caller allows it (#172)
 

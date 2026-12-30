@@ -203,8 +203,8 @@ jobs:
         # The runner is a disposable virtual machine whose job is an
         # administrator. The harness adds a test-only local account and
         # share, runs the integration client over SMB 3.1.1 and 2.1 with NTLM
-        # and with Kerberos, and removes them. The runner keeps the Kerberos
-        # realm and the computer password that the harness gives it.
+        # and with Kerberos, and removes them. The runner keeps what ksetup
+        # changes, such as its new Kerberos realm and computer password.
         env:
           ADASMB_WINDOWS_SERVER: "1"
         run: python tests/windows_integration.py

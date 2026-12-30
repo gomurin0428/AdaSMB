@@ -475,8 +475,10 @@ with a random password it generates and never prints, and a share. For the
 runs it changes which dialects and ciphers the server allows and lets it
 require NTLM signing. Then it gives the machine a Kerberos realm and a new
 computer password (`ksetup`) and logs on with tickets that it makes itself. At
-the end it removes the account and the share and restores the settings, but the
-realm and that password stay. It needs Python's `cryptography`.
+the end it removes the account and the share and restores the settings. What
+`ksetup` has changed stays: the realm, the mapping of its users to local
+accounts, the workgroup's name and that password. NTLM logons to the machine
+then have to name a domain. It needs Python's `cryptography`.
 
 ## CI
 

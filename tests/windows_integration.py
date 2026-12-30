@@ -10,8 +10,8 @@ AES-GMAC signing allowed, then with the server requiring encryption and
 allowing only one cipher, AES-128-GCM, AES-128-CCM, AES-256-GCM and
 AES-256-CCM in turn, where the client must report that cipher. Every run
 that does not allow AES-GMAC must report AES-CMAC signing. One more run is
-over SMB 2.1. In all but the first the server requires NTLM signing
-(KB5135557).
+over SMB 2.1. All but the first have the server require NTLM signing, as
+Windows servers will by default from May 2027 (KB5135557).
 
 For Kerberos the machine then gets a realm of its own, without a domain
 (ksetup). The KDC of kerberos_kdc.py makes the tickets, under the key of the
@@ -20,8 +20,10 @@ kerberos_client logs on under the other ciphers, over SMB 2.1 and in the ways
 that the server refuses.
 
 At the end the harness puts the server's settings back as they were and
-removes the share and the account. The realm and the computer's password stay,
-so it works only once on a machine.
+removes the share and the account. What ksetup has changed stays: the realm,
+the mapping of its users to local accounts, the workgroup's name and the
+computer's password. So the harness works only once on a machine, and after it
+NTLM logons there have to name a domain.
 
 It refuses to run anywhere but Windows, on a member of a domain, and without
 ADASMB_WINDOWS_SERVER=1, so that it never changes a developer's own machine by
@@ -30,6 +32,7 @@ accident.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import pathlib
 import secrets
@@ -101,6 +104,7 @@ def new_password() -> str:
 
 def run_client(password: str, encryption: str, label: str,
                cipher: str | None = None, allow_gmac: bool = False, **variables: str) -> None:
+    """variables are more SMB_TEST_ variables for the client, without that prefix."""
     env = os.environ.copy()
     env.update(
         SMB_TEST_HOST=HOST,
@@ -125,9 +129,20 @@ def run_client(password: str, encryption: str, label: str,
     if cipher is not None:
         # The client checks that it negotiated this cipher.
         env["SMB_TEST_CIPHER"] = cipher
-    env.update(variables)
+    env.update({f"SMB_TEST_{name}": value for name, value in variables.items()})
     subprocess.run([str(CLIENT)], check=True, env=env, timeout=600)
     print(f"Windows SMB server, {label}: passed", flush=True)
+
+
+def ksetup(command: str, *arguments: str) -> None:
+    """A failure shows only the command, because an argument may be a password."""
+    try:
+        code = subprocess.run(["ksetup", command, *arguments], stdout=subprocess.DEVNULL,
+                              timeout=120).returncode
+    except subprocess.TimeoutExpired:
+        code = "timeout"
+    if code:
+        raise RuntimeError(f"ksetup {command} failed: {code}")
 
 
 class Tickets:
@@ -140,33 +155,36 @@ class Tickets:
     def __init__(self, user_password: str):
         password = new_password()
         workgroup = powershell_output("(Get-CimInstance Win32_ComputerSystem).Workgroup")
-        for arguments in (("/addkdc", REALM, HOST), ("/setmachpassword", password),
-                          ("/setrealm", REALM), ("/mapuser", "*", "*")):
-            subprocess.run(["ksetup", *arguments], check=True, stdout=subprocess.DEVNULL,
-                           timeout=120)
+        ksetup("/addkdc", REALM, HOST)
+        ksetup("/setmachpassword", password)
+        ksetup("/setrealm", REALM)
+        ksetup("/mapuser", "*", "*")
         powershell("Restart-Service LanmanServer -Force")
         name = os.environ["COMPUTERNAME"].lower()
         salt = f"{workgroup.upper()}host{name}.{workgroup.lower()}"
         self.key = string_to_key(password.encode(), salt.encode(), 4_096, 32)
         self.password = user_password
 
-    def variables(self, clock=kerberos.now, key: bytes | None = None, life: int = HOUR) -> dict:
-        """What a client needs to log on, with a KDC that has this clock and
-        makes tickets under this key, which last so long"""
+    @contextlib.contextmanager
+    def kdc(self, clock=kerberos.now, key: bytes | None = None, life: int = HOUR):
+        """A KDC that has this clock and makes tickets under this key, which last so
+        long. It gives the variables with which a client logs on there."""
         kdc = KDC(REALM.encode(), clock)
         kdc.service_life = life
         kdc.users[USER.encode()] = new_user(USER.encode(), self.password.encode(), REALM.encode())
         service = Account(f"cifs/{HOST}".encode(), key or self.key)
         kdc.services[service.name] = service
         port = kerberos.Port(kerberos.answer_kdc_requests(kdc))
-        return {"SMB_TEST_REALM": REALM, "SMB_TEST_KDC": HOST,
-                "SMB_TEST_KDC_PORT": str(port.number)}
+        try:
+            yield {"REALM": REALM, "KDC": HOST, "KDC_PORT": str(port.number)}
+        finally:
+            if port.errors:
+                raise RuntimeError(f"the KDC could not answer: {port.errors}")
 
     def log_on(self, label: str, wanted: dict[str, str], dialects: str = "311", **options) -> None:
-        found = kerberos.run_client(
-            HOST=HOST, PORT="445", SHARE=SHARE, USER=USER, PASSWORD=self.password,
-            DIALECTS=dialects, **{name.removeprefix("SMB_TEST_"): value
-                                  for name, value in self.variables(**options).items()})
+        with self.kdc(**options) as variables:
+            found = kerberos.run_client(HOST=HOST, PORT="445", SHARE=SHARE, USER=USER,
+                                        PASSWORD=self.password, DIALECTS=dialects, **variables)
         kerberos.compare(label, found, wanted)
         print(f"Windows SMB server, Kerberos, {label}: passed", flush=True)
 
@@ -203,7 +221,7 @@ def main() -> int:
         print("windows_integration: set ADASMB_WINDOWS_SERVER=1 on a disposable "
               "Windows machine; this test adds a local account and a share and "
               "changes the SMB server's settings while it runs, and it changes the "
-              "machine's Kerberos realm and password for good", file=sys.stderr)
+              "machine's Kerberos realm, workgroup and password for good", file=sys.stderr)
         return 2
     if not CLIENT.exists() or not kerberos.CLIENT.exists():
         print(f"windows_integration: build {CLIENT} and {kerberos.CLIENT} first", file=sys.stderr)
@@ -253,13 +271,13 @@ def main() -> int:
                 f"New-SmbShare -Name {SHARE} -Path '{share}'"
                 f" -ChangeAccess {USER} | Out-Null")
             try:
+                powershell(f"Set-ItemProperty '{NTLM_SETTINGS}' ServerRequireNtlmSign 0")
                 run_client(password, "on", "SMB 3.1.1, cipher negotiated, not required")
                 powershell(f"Set-ItemProperty '{NTLM_SETTINGS}' ServerRequireNtlmSign 1")
                 run_client(password, "on", "SMB 3.1.1, cipher negotiated, AES-GMAC allowed",
                            allow_gmac=True)
                 configure("-Smb2DialectMax SMB210")
-                run_client(password, "off", "SMB 2.1", SMB_TEST_DIALECTS="any",
-                           SMB_TEST_SIGNING="HMAC_SHA256")
+                run_client(password, "off", "SMB 2.1", DIALECTS="any", SIGNING="HMAC_SHA256")
                 # "None" would refuse SMB 3.1.1 too.
                 configure("-Smb2DialectMax SMB311 -EncryptData $true")
                 # With one cipher allowed, the client must negotiate it.
@@ -271,8 +289,9 @@ def main() -> int:
                 # looks for a domain controller when an NTLM logon names no
                 # domain.
                 tickets = Tickets(password)
-                run_client(password, "required", f"SMB 3.1.1, Kerberos, {cipher} only", cipher,
-                           **tickets.variables())
+                with tickets.kdc() as variables:
+                    run_client(password, "required", f"SMB 3.1.1, Kerberos, {cipher} only",
+                               cipher, **variables)
                 tickets.check_refusals()
                 for cipher in CIPHERS[:-1]:
                     configure(f"-EncryptionCiphers '{cipher}'")
