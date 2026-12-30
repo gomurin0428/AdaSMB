@@ -19,6 +19,7 @@ message is rejected and leaves only zeros (see Check_Kerberos).
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import hmac
 import math
@@ -112,6 +113,7 @@ def seal(key: bytes, usage: int, confounder: bytes, plain: bytes) -> bytes:
             + checksum(key, usage, data, 0x55))
 
 
+@functools.cache
 def string_to_key(password: bytes, salt: bytes, iterations: int, length: int) -> bytes:
     return derive(hashlib.pbkdf2_hmac("sha1", password, salt, iterations, length),
                   b"kerberos")

@@ -2,26 +2,34 @@ with Ada.Text_IO;
 with Ada.Unchecked_Deallocation;
 with SMB.Core_Clock;
 with SMB.Core_DER;
+with SMB.Core_KDC;
 with SMB.Core_Kerberos;
 with SMB.Kerberos_Crypto;
 
---  Checks the Kerberos messages against the records that
---  kerberos_message_conformance.py makes. A field is hex or a number; "-"
---  stands for a part that is missing, "." for one that is empty.
+--  Checks the Kerberos messages and the exchange against the records that
+--  kerberos_message_conformance.py and kerberos_exchange_conformance.py make.
+--  A field is hex, a number or a name; "-" stands for a part that is missing,
+--  "." for one that is empty.
 procedure Kerberos_Probe is
    use type SMB.Byte;
    use type SMB.Bytes;
    use type SMB.QWord;
+   use type SMB.Core_KDC.Failure;
+   use type SMB.Core_KDC.Stage;
    use type SMB.Kerberos_Crypto.Encryption_Type;
 
    package DER renames SMB.Core_DER;
    package Crypto renames SMB.Kerberos_Crypto;
+   package KDC renames SMB.Core_KDC;
    package Kerberos renames SMB.Core_Kerberos;
 
    type String_Access is access String;
    type Bytes_Access is access SMB.Bytes;
+   type Exchange_Access is access KDC.Exchange;
    procedure Free is new Ada.Unchecked_Deallocation (String, String_Access);
    procedure Free is new Ada.Unchecked_Deallocation (SMB.Bytes, Bytes_Access);
+   procedure Free is new Ada.Unchecked_Deallocation
+     (KDC.Exchange, Exchange_Access);
 
    Line : String_Access;
    Next_Field : Positive;
@@ -313,6 +321,84 @@ procedure Kerberos_Probe is
       Check (Hex (Field), "logon token");
    end Check_Logon_Token;
 
+   --  The next field, which is hex, as text
+   function Text return String is
+      Data : constant SMB.Bytes := Hex (Field);
+   begin
+      return Result : String (1 .. Data'Length) do
+         for I in Result'Range loop
+            Result (I) := Character'Val (Data (I - 1));
+         end loop;
+      end return;
+   end Text;
+
+   --  N user password realm host usable
+   procedure Check_Names is
+      User : constant String := Text;
+      Password : constant String := Text;
+      Realm : constant String := Text;
+      Host : constant String := Text;
+      Item : Exchange_Access := new KDC.Exchange;
+   begin
+      KDC.Start (Item.all, User, Password, Realm, Host);
+      Check
+        (KDC.Failure_Of (Item.all) =
+           (if Boolean'Value (Field) then KDC.None else KDC.Unusable_Name),
+         "names");
+      Free (Item);
+   end Check_Names;
+
+   --  X user password realm host
+   --  {random time request answer time stage failure code realm}* [key]
+   procedure Check_Exchange is
+      User : constant String := Text;
+      Password : constant String := Text;
+      Realm : constant String := Text;
+      Host : constant String := Text;
+      Item : Exchange_Access := new KDC.Exchange;
+
+      procedure Check_Step is
+         Random : constant SMB.Bytes := Hex (Field);
+         Sent : constant SMB.QWord := SMB.QWord'Value (Field);
+         Request : constant SMB.Bytes := Hex (Field);
+         Answer : constant SMB.Bytes := Hex (Field);
+         Arrived : constant SMB.QWord := SMB.QWord'Value (Field);
+         Buffer : Bytes_Access :=
+           new SMB.Bytes'(0 .. Request'Length + 8 => 16#5A#);
+         First : Natural;
+      begin
+         KDC.Put_Request (Item.all, Random, Sent, Buffer.all, First);
+         Check
+           (First = 9
+            and then Buffer (First .. Buffer'Last) = Request, "request");
+         Free (Buffer);
+         Check (KDC.Is_Waiting (Item.all), "waiting");
+         KDC.Take_Answer (Item.all, Answer, Arrived);
+         Check (KDC.Stage_Of (Item.all) = KDC.Stage'Value (Field), "stage");
+         Check
+           (KDC.Failure_Of (Item.all) = KDC.Failure'Value (Field), "failure");
+         Check_Number (KDC.Error_Code (Item.all), "error code");
+         Check (KDC.Named_Realm (Item.all) = Text, "named realm");
+      end Check_Step;
+   begin
+      KDC.Start (Item.all, User, Password, Realm, Host);
+      while KDC.Failure_Of (Item.all) = KDC.None
+        and then KDC.Stage_Of (Item.all) /= KDC.Finished
+      loop
+         Check_Step;
+      end loop;
+      if KDC.Failure_Of (Item.all) = KDC.None then
+         declare
+            Key : constant Crypto.Protocol_Key := KDC.Session_Key (Item.all);
+         begin
+            Check
+              (Key.Value (0 .. Crypto.Key_Length (Key.Kind) - 1) =
+                 Hex (Field), "session key");
+         end;
+      end if;
+      Free (Item);
+   end Check_Exchange;
+
    Count : Natural := 0;
 begin
    while not Ada.Text_IO.End_Of_File loop
@@ -341,6 +427,10 @@ begin
             Check_Service_Request;
          elsif Kind = "WL" then
             Check_Logon_Token;
+         elsif Kind = "N" then
+            Check_Names;
+         elsif Kind = "X" then
+            Check_Exchange;
          else
             raise Program_Error with "invalid fixture operation";
          end if;

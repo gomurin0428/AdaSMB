@@ -184,6 +184,11 @@ def logon_token(client_realm: bytes, client_name: bytes, ticket: bytes, key: byt
 def elements(data: bytes | None):
     """The elements in data up to the first malformed one, as (tag, content).
     Lengths may have more bytes than DER allows, but not the indefinite form."""
+    return ((tag, content) for tag, content, _ in elements_and_rest(data))
+
+
+def elements_and_rest(data: bytes | None):
+    """The same with what follows each element"""
     at, end = 0, len(data or b"")
     while end - at >= 2:
         tag, size = data[at], data[at + 1]
@@ -196,7 +201,7 @@ def elements(data: bytes | None):
             at += count
         if at + size > end:
             return
-        yield tag, data[at:at + size]
+        yield tag, data[at:at + size], data[at + size:]
         at += size
 
 
@@ -263,3 +268,10 @@ def key_description(methods: bytes | None) -> tuple[int, bytes | None, int] | No
 
 def strings(names: bytes | None) -> list[bytes]:
     return [content for tag, content in elements(names) if tag == STRING]
+
+
+def server_message(token: bytes | None) -> bytes:
+    """What follows the mechanism and the two bytes for the kind of message in
+    the token of a NegTokenResp (RFC 4121 4.1)"""
+    rests = (rest for tag, _, rest in elements_and_rest(find(token, 0x60)) if tag == IDENTIFIER)
+    return next(rests, b"")[2:]

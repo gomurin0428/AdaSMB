@@ -20,7 +20,7 @@ package SMB.Core_Kerberos is
    package DER renames SMB.Core_DER;
    package Crypto renames SMB.Kerberos_Crypto;
 
-   --  The error codes that this library looks at (RFC 4120 7.5.9).
+   --  The error that asks for the encrypted time (RFC 4120 7.5.9)
    Preauthentication_Required : constant := 25;
 
    --  Names are UTF-8 without a terminator. The longest realm and user make
@@ -114,8 +114,10 @@ package SMB.Core_Kerberos is
 
    --  The first ETYPE-INFO2 entry for AES in a list of PA-DATA. Without a
    --  salt the key has the default one, realm and user name; without an
-   --  iteration count it is made with 4,096, and Iterations is 0 for a count
+   --  iteration count it has the default one, and Iterations is 0 for a count
    --  that is not four bytes.
+   Default_Iterations : constant := 4_096;
+
    type Key_Description is record
       Present : Boolean := False;
       Kind : Crypto.Encryption_Type := Crypto.AES_256;
@@ -174,8 +176,12 @@ package SMB.Core_Kerberos is
    with Pre => DER.Is_Message (Data) and then DER.Inside (Names, Data),
      Post => DER.Inside (Name'Result, Data);
 
-   --  The server's NegTokenResp, with an AP-REP or a KRB-ERROR inside.
+   --  The server's NegTokenResp, with an AP-REP or a KRB-ERROR inside, and
+   --  the values of its State
    Accept_Completed : constant := 0;
+   Accept_Incomplete : constant := 1;
+   Reject : constant := 2;
+   Request_MIC : constant := 3;
 
    type Logon_Answer is record
       State : Integer := -1;

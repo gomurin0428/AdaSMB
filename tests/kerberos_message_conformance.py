@@ -82,14 +82,7 @@ def details_record(data: bytes) -> str:
 
 def answer_record(data: bytes) -> str:
     response = field(data, 1, SEQUENCE)
-    token = field(response, 2, OCTET_STRING, 0x60)
-    message, seen = b"", 0
-    for tag, content in reference.elements(token):
-        # The header is two bytes, or more for a long or a wasteful length.
-        seen += len(content) + 2 + (token[seen + 1] % 128 if token[seen + 1] >= 128 else 0)
-        if tag == reference.IDENTIFIER:
-            message = token[seen + 2:]
-            break
+    message = reference.server_message(field(response, 2, OCTET_STRING))
     code = number(field(find(message, 0x7E, SEQUENCE), 6, INTEGER))
     return (f"LA {text(data)} {number(field(response, 0, ENUMERATED))} {code} "
             f"{secret_text(secret(find(message, 0x6F, SEQUENCE), 2))}")

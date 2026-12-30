@@ -27,8 +27,6 @@ package body SMB.Core_Kerberos is
    Time_Method : constant := 2;
    Key_Description_Method : constant := 19;
 
-   Default_Iterations : constant := 4_096;
-
    function Type_Number (Kind : Crypto.Encryption_Type) return Natural is
      (if Kind = Crypto.AES_128 then 17 else 18);
 
