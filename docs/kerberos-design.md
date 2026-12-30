@@ -84,8 +84,10 @@ CMAC and the AEAD modes from a library:
 
 * Names, against Samba: a user with a Japanese or German name and a
   Japanese password, another letter case of the user, the realm in lower
-  case, and the server's name in upper case or without its domain all work.
-  An IP address gives error 7.
+  case or as the NetBIOS name, and the server's name in upper case or
+  without its domain all work. Samba returns the server's name as it was
+  asked for, and the user and realm in its own form. An IP address gives
+  error 7.
 * **Not checked**: SMB 2.1, a Windows domain controller, Windows Server,
   other vendors' servers.
 
@@ -100,22 +102,34 @@ RFC 4120 over TCP port 88, one connection per request. A message has a
    longest lifetime the KDC allows (5.4.1).
 2. KRB-ERROR 25 (preauthentication required). Its ETYPE-INFO2 names the
    encryption type, the salt and the iteration count, and its `stime` the
-   KDC's time. An account that needs no preauthentication gets its AS-REP
-   here, and that names them instead.
+   KDC's time. Without a salt it is the realm and the user name, and
+   without a count 4,096. An account that needs no preauthentication gets
+   its AS-REP here, and that names them instead.
 3. AS-REQ with the time encrypted under the password's key (key usage 1).
 4. AS-REP (key usage 3): the ticket for the realm and its session key.
-5. TGS-REQ for `cifs/<server>`, with an authenticator (key usage 7) that
-   covers the request (key usage 6).
+5. TGS-REQ for `cifs/<server>`, with the same options and `till`, and an
+   authenticator (key usage 7, no subkey) that covers the request (key
+   usage 6).
 6. TGS-REP (key usage 8): the ticket for the server and its session key.
 
 Rules:
 
-* The nonce, the message type and the service name of each answer must be
-  the request's (the name in any letter case), and the encryption type one
-  that was offered. A KDC that answers with a ticket for another realm (a
-  referral) is an error that names the realm.
+* The encrypted part of each answer must have the request's nonce, and be
+  for the service that was asked for, in any letter case. For the realm's
+  ticket that is `krbtgt/<realm>`, with the realm that the answer names:
+  asked for the NetBIOS name, Samba answers with the DNS name.
+* The encryption type of that part and of the session key must be ones that
+  were offered. The KDC chooses the ticket's own type by the server's key,
+  and the client never looks at it.
+* An AS-REP with an ETYPE-INFO2 of its own is opened with the key that this
+  one describes. Its encrypted part may have the tag of a TGS-REP's, as
+  some KDCs send it (5.4.2).
+* A KDC that answers with a ticket for another realm (a referral) is an
+  error that names the realm.
 * The user name and realm of the AS-REP are used from then on. The KDC
-  corrects their letter case, and the server compares.
+  corrects their letter case, and the server compares them with those in
+  the ticket. They are not encrypted, but forging them only makes the logon
+  fail.
 * The iteration count must be 4,096 to 100,000. It comes unauthenticated,
   and a low one would make the password cheaper to guess, a high one block
   the client.
@@ -133,18 +147,23 @@ Rules:
 ## The logon on the SMB server
 
 * The token is a NegTokenInit that offers MS-KRB5 (1.2.840.48018.1.2.2) and
-  KRB5 (1.2.840.113554.1.2.2), with the AP-REQ inside. A ticket carries the
-  user's groups, so the token can be large. The limit stays at the 65,535
-  bytes that SESSION_SETUP can hold.
+  KRB5 (1.2.840.113554.1.2.2), in the order in which Windows clients offer
+  them. Both mean the same Kerberos. The AP-REQ is inside, marked KRB5 (RFC
+  4121 4.1). A ticket carries the user's groups, so the token can be large.
+  The limit stays at the 65,535 bytes that SESSION_SETUP can hold.
 * The AP-REQ asks for mutual authentication. Its authenticator (key usage
   11) has the checksum of RFC 4121 4.1.1 (no delegation, no channel
   binding), a subkey and a sequence number.
 * The response must be STATUS_SUCCESS, with accept-completed and an AP-REP
-  (key usage 12) that returns the authenticator's time, or the logon fails.
-  A mechListMIC would be ignored: it protects the choice of mechanism, only
-  one is offered, and the response's signature covers it.
+  (key usage 12, under the ticket's session key) that returns the
+  authenticator's time, or the logon fails. A mechListMIC would be ignored:
+  it protects the choice of mechanism, and here there is nothing to choose.
+* A server that prefers the name KRB5 may ask for that MIC in another round
+  (RFC 4178 5). The first version reports it as an error. Samba and Windows
+  take MS-KRB5.
 * The session key is the AP-REP's subkey or, without one, the client's.
-* An error leaves the connection closed, as a failed NTLMv2 logon does.
+* An error leaves the connection closed, as a failed NTLMv2 logon does, also
+  when it comes from the KDC.
 
 ### Keys (MS-SMB2 3.2.5.3.1)
 
@@ -166,9 +185,13 @@ the first thing to add afterwards.
 ## Errors
 
 A Kerberos error says what to repair, so the exception's message gives its
-number and meaning, and `Last_Kerberos_Error` the number. Nobody has
-authenticated these errors, so they only make a logon fail. The one other
-use is the time in step 3 above.
+number and meaning, and `Last_Kerberos_Error` the number.
+
+Nobody has authenticated these errors. Most only make the logon fail. Error
+25 also decides under which key the client sends the time in step 3: it
+names the encryption type, the salt and the iteration count, and the client
+limits only the type and the count. What somebody can do with that is in the
+security notes.
 
 | Error | From | Meaning |
 | --- | --- | --- |
@@ -178,8 +201,10 @@ use is the time in step 3 above.
 | 18 | KDC | the account is disabled, locked or expired |
 | 23 | KDC | the password has expired or must be changed |
 | 24 | KDC | wrong password |
+| 37 | KDC | two domain controllers' clocks differ, or somebody changed the time |
 | 37 | server | its clock differs from the KDC's by more than five minutes |
 | 41 | server | it cannot open the ticket: the name belongs to another account |
+| 68 | KDC | the user belongs to another realm, which the message names |
 
 A server need not say so much: for a ticket it cannot open, Samba only
 refuses the logon. Windows clients answer error 37 with a second try under
@@ -236,20 +261,35 @@ procedure Authenticate_Kerberos
 function Last_Kerberos_Error (Client : Connection) return Natural;
 ```
 
-* `Realm` is the domain's DNS name, in any letter case.
+* `Realm` is the domain's DNS name, in any letter case. With a `KDC` the
+  NetBIOS name will do.
 * `KDC` is a domain controller's name or address, by default `Realm`.
 * `Service_Host` is the server's name in the ticket, by default the `Host`
   given to `Connect`.
+* The connections to the KDC have the timeout given to `Connect`. Each looks
+  the name up again, and may reach another domain controller: a ticket from
+  one is good at all of them.
 
 Existing calls do not change.
 
 ## Security notes
 
 * Someone who records the exchange with the KDC can guess the password
-  offline, as with NTLMv2. Here each guess costs at least 4,096 iterations.
-  Only FAST or a certificate prevents it.
-* Someone who replays a recorded logon does not get the session key, so the
-  session is of no use to them.
+  offline, as with NTLMv2, but each guess costs at least 4,096 iterations.
+  Someone who answers in the KDC's place chooses the salt, so that one
+  dictionary serves against every user, and can choose type 17, which halves
+  the work. Only FAST or a certificate prevents either.
+* Someone between the client and the server can pass a logon on to the same
+  server, on a connection of their own. They never learn the session key, so
+  it gains them nothing where the server requires signing or encryption, or
+  accepts nothing below SMB 3.1.1. Elsewhere they act as the user. That is
+  the default of Windows Server 2025 and of a Samba that is not a domain
+  controller. NTLMv2 has the same weakness, and only the server's
+  administrator can prevent it.
+* The client does not send PA-REQ-ENC-PA-REP, with which a KDC confirms the
+  request it received (RFC 6806 11). Without it somebody can take type 18
+  out of the request, or shorten the ticket's life, and the client does not
+  notice.
 * What the KDC and the server send is parsed with bounds: 128 KiB for a
   message from the KDC, 65,535 bytes for a token.
 * The password, the keys and the plain text of tickets are wiped, as the
@@ -273,11 +313,11 @@ Existing calls do not change.
   ksetup /addkdc ADASMB.TEST 127.0.0.1
   ksetup /setrealm ADASMB.TEST
   ksetup /mapuser * *
-  Restart-Service LanmanServer
+  Restart-Service LanmanServer -Force
   ```
 
   The test KDC encrypts its tickets with that key: the password's, under the
-  salt `WORKGROUPhost<computer name in lower case>.workgroup` until the next
+  salt `WORKGROUPhost<NetBIOS name in lower case>.workgroup` until the next
   restart. This worked in Windows Sandbox with Windows 11. That it works on
   the runner's Windows Server 2025 is an assumption until phase 6.
 * Windows Sandbox runs the same test on a developer's PC, unattended, with
