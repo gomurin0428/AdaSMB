@@ -4463,6 +4463,36 @@ implementation in Python that takes AES-CBC from `cryptography` and is first
 checked with the same vectors, with 13 sensitivity checks; `aes-test` now
 also decrypts each of its 2,701 blocks.
 
+## The messages of a Kerberos logon (`SMB.Core_DER`, `SMB.Core_Kerberos`)
+
+`SMB.Core_DER` finds the elements of a received message, as offsets into it,
+and writes a message from the end of a buffer to its start.
+`SMB.Core_Kerberos` has the messages for the KDC (RFC 4120) and the tokens
+for the SMB server (RFC 4178, RFC 4121). The contracts state that every part
+found lies inside the message, whatever the message holds, and that a writer
+stays inside its buffer and says when the room was not enough. They do not
+state the values. Nothing in the library calls the two yet.
+`SMB.Core_Clock.From_Filetime`, which the times need, is proved to give the
+date and second in which the FILETIME lies, by `To_Filetime`'s own formula.
+
+```sh
+gnatprove -P proof.gpr -u smb-core_der.adb smb-core_kerberos.adb smb-core_clock.adb --mode=all --level=2 --proof=progressive --report=fail --steps=1000000 --checks-as-errors=on --prover=cvc5,z3,altergo -j14
+```
+
+GNATprove 16.1.0 on Windows proved all **639 checks** of the three units in
+72 seconds, with nothing justified and no `pragma Assume`. `From_Filetime` in
+one piece left its postcondition unproved after five minutes; with the year
+and the month found by procedures of their own, the clock unit takes 9
+seconds.
+
+`test_suite` reads and decrypts a logon recorded against Samba 4.19.5, every
+truncation of its messages and three changes of each of their bytes, writes
+the requests of that logon into buffers of every size, and checks the limits
+of lengths, numbers and times. `kerberos_message_conformance.py` compares
+29,707 messages with `kerberos_reference.py`, with 58 sensitivity checks, and
+`clock-test` now also takes each of its 3,067,671 calendar days back to a
+date.
+
 ## GNATprove 16.1.0
 
 The proof moves from gnatprove 14.1.1 (with GNAT 14.2.1 and gprbuild 25.0.1)
