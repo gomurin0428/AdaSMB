@@ -24,7 +24,7 @@ import sys
 
 import kerberos_reference as reference
 from kerberos_reference import (
-    ENUMERATED, INTEGER, OCTET_STRING, SEQUENCE, STRING, TIME, Drawn,
+    BIT_STRING, ENUMERATED, INTEGER, OCTET_STRING, SEQUENCE, STRING, TIME, Drawn,
     application, context, element, encrypted, encryption_key, field, filetime,
     find, integer, number, octets, principal, secret, sequence, string, time_text)
 
@@ -74,10 +74,11 @@ def details_record(data: bytes) -> str:
     if part is None:
         part = find(data, 0x7A, SEQUENCE)
     names = reference.strings(field(part, 10, SEQUENCE, 0xA1, SEQUENCE))
+    confirms, confirmation = reference.confirmation(part)
     return " ".join(
         [f"RD {text(data)} {text(reference.read_key(part, 0))} "
          f"{number(field(part, 2, INTEGER))} {filetime(field(part, 5, TIME))} "
-         f"{text(field(part, 9, STRING))}", *map(text, names)])
+         f"{confirms} {text(confirmation)} {text(field(part, 9, STRING))}", *map(text, names)])
 
 
 def answer_record(data: bytes) -> str:
@@ -182,10 +183,17 @@ def details() -> bytes:
     names = [name_bytes() for _ in range(generator.randrange(4))]
     return application(generator.choice((25, 25, 26, 26, 27)), sequence(
         some(context(0, any_key())), some(context(1, sequence())),
-        some(context(2, integer(any_number()))), some(context(4, reference.flags(0x40E10000))),
+        some(context(2, integer(any_number()))),
+        some(context(4, element(BIT_STRING, generator.choice(
+            (b"\0\x40\xe1\0\0", b"\0\x40\xe0\0\0", b"\0\xff\xfe\xff\xff", b"\0\xe1", b"\0\0\1", b""))))),
         some(context(5, element(TIME, time_text(moment())))),
         some(context(7, element(TIME, time_text(moment())))),
-        some(context(9, string(name_bytes()))), some(context(10, principal(2, *names)))))
+        some(context(9, string(name_bytes()))), some(context(10, principal(2, *names))),
+        some(context(12, sequence(
+            some(reference.method(165, drawn_bytes(4))),
+            some(reference.method(generator.choice((149, 149, 148)), sequence(
+                some(context(0, integer(16))), some(context(1, octets(drawn_bytes(12))))))),
+            some(reference.method(149, sequence(context(1, octets(b"second"))))))))))
 
 
 def answer() -> bytes:
@@ -337,7 +345,7 @@ def run(cases: list[str]) -> subprocess.CompletedProcess:
 # What each field of a record is: bytes, a number, a time, a Boolean or an
 # encryption type
 FORMATS = {
-    "T": "tx", "E": "xntxkxn", "RR": "xxxxxkx", "RS": "xxxxxkx", "RD": "xxntxxx",
+    "T": "tx", "E": "xntxkxn", "RR": "xxxxxkx", "RS": "xxxxxkx", "RD": "xxntbxxxx",
     "LA": "xnnkx", "LD": "xxnbx", "WR": "xxxxtx", "WS": "xxxxxtx", "WL": "xxxtx",
 }
 

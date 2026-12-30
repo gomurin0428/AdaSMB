@@ -254,9 +254,10 @@ machine without input or output. The caller alternates `Put_Request` and
 sends the first two or three requests to the KDC and the last one to the SMB
 server.
 
-* An `Exchange` holds the last answer, up to 128 KiB, because the next request
-  takes the ticket from it. It belongs on the heap (`SMB.Client` keeps its
-  other large state there too), and `Erase` clears it.
+* An `Exchange` holds the last answer, because the next request takes the
+  ticket from it, and the last request, because the KDC confirms it. Each has
+  room for 128 KiB. So it belongs on the heap (`SMB.Client` keeps its other
+  large state there too), and `Erase` clears it.
 * The first request goes without the time, as Windows and MIT krb5 do it: only
   the KDC knows the salt.
 * `Failure` says who is to blame in general terms. The same failure means
@@ -264,6 +265,19 @@ server.
   KDC, unless somebody forged the answer, and a server that is not the one it
   claims to be at the logon. So whoever writes the message for the user needs
   both.
+* The first draft took over any name in the AS-REP. An independent review
+  showed that somebody between the client and the KDC could so turn a logon
+  into one of another account with the same password, or into one at another
+  server in a realm of their own. `Name_Problem` is the answer to that, and
+  `NAMES` in the comparison plays both attacks.
+* A KDC that sets the flag enc-pa-rep but sends no checksum is refused, as
+  MIT krb5 refuses it. Only the AS-REP is checked: Windows sets the flag in a
+  TGS-REP without a checksum
+  ([MS-KILE, note 42](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-kile/1163bb03-7035-433e-b5a4-802247262d18)).
+* The AS-REP in `tests/kerberos_recorded.ads` confirms the bytes of its
+  AS-REQ. Whoever changes the AS-REQ has to record the logon again, with
+  `client` of `kerberos_exchange_conformance.py` and with the clock and the
+  random bytes of `Kerberos_Exchange_Tests`.
 * `Difference` is a modular number, so no clock makes it overflow. When the
   corrected time would lie after the year 9999, the client's own is sent.
 * An error in the KDC's answer is looked for first. `Core_Kerberos.Read_Reply`

@@ -214,7 +214,7 @@ procedure Kerberos_Probe is
       Check_Secret (Data, Reply.Secret);
    end Check_Reply;
 
-   --  RD plain-text key nonce time realm name*
+   --  RD plain-text key nonce time confirms checksum realm name*
    procedure Check_Details is
       Data : constant SMB.Bytes := Hex (Field);
       Details : constant Kerberos.Reply_Details :=
@@ -224,6 +224,8 @@ procedure Kerberos_Probe is
       Check_Key (Details.Key, "session key");
       Check_Number (Details.Nonce, "nonce");
       Check_Time (Details.Authentication_Time, "authentication time");
+      Check (Details.Confirms = Boolean'Value (Field), "confirmation flag");
+      Check_Part (Data, Details.Confirmation, "confirmation");
       Check_Part (Data, Details.Realm, "realm");
       while Next_Field <= Line'Last loop
          Check_Part

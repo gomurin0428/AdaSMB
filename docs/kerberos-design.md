@@ -88,6 +88,12 @@ CMAC and the AEAD modes from a library:
   without its domain all work. Samba returns the server's name as it was
   asked for, and the user and realm in its own form. An IP address gives
   error 7.
+* Samba confirms the AS-REQ that it has received (RFC 6806 11). That Active
+  Directory does so too is only a conclusion: OpenJDK 8u242 takes over a
+  corrected user name only with that confirmation
+  ([KrbKdcRep.java](https://github.com/openjdk/jdk8u/blob/jdk8u242-ga/jdk/src/share/classes/sun/security/krb5/KrbKdcRep.java)),
+  and it took over Active Directory's
+  ([report](https://bugzilla.redhat.com/show_bug.cgi?id=1816772)).
 * **Not checked**: SMB 2.1, a Windows domain controller, Windows Server,
   other vendors' servers.
 
@@ -99,14 +105,17 @@ RFC 4120 over TCP port 88, one connection per request. A message has a
 
 1. AS-REQ without preauthentication, for `krbtgt/<realm>`. Options:
    `canonicalize` only. `till` is 19700101000000Z, which asks for the
-   longest lifetime the KDC allows (5.4.1).
+   longest lifetime the KDC allows (5.4.1). PA-REQ-ENC-PA-REP asks it to
+   confirm the request (RFC 6806 11), here and in step 3.
 2. KRB-ERROR 25 (preauthentication required). Its ETYPE-INFO2 names the
    encryption type, the salt and the iteration count, and its `stime` the
    KDC's time. Without a salt it is the realm and the user name, and
    without a count 4,096. An account that needs no preauthentication gets
    its AS-REP here, and that names them instead.
 3. AS-REQ with the time encrypted under the password's key (key usage 1).
-4. AS-REP (key usage 3): the ticket for the realm and its session key.
+4. AS-REP (key usage 3): the ticket for the realm, its session key and, if
+   the KDC confirms requests, a checksum of the one it has received (key
+   usage 56).
 5. TGS-REQ for `cifs/<server>`, with the same options and `till`, and an
    authenticator (key usage 7, no subkey) that covers the request (key
    usage 6).
@@ -117,7 +126,17 @@ Rules:
 * The encrypted part of each answer must have the request's nonce, and be
   for the service that was asked for, in any letter case. For the realm's
   ticket that is `krbtgt/<realm>`, with the realm that the answer names:
-  asked for the NetBIOS name, Samba answers with the DNS name.
+  asked for the NetBIOS name, Samba answers with the DNS name. The server's
+  ticket must come from that realm.
+* **The user and the realm.** The KDC may correct their names, and the AS-REP
+  alone does not tell that from a request that somebody changed on its way.
+  With the password's key it opens for every account that has the same
+  password: for the user's other account, or for one in another realm, where
+  somebody else may own the server's name (RFC 6806 13.1). So a KDC that says
+  in the ticket's flags that it can confirm the request must have done so,
+  and only then its names count. From any other KDC the client accepts the
+  names that it asked for, in any letter case of A to Z, but neither the DNS
+  name of the realm for its NetBIOS name nor the account's name for an alias.
 * The encryption type of that part and of the session key must be ones that
   were offered. The KDC chooses the ticket's own type by the server's key,
   and the client never looks at it.
@@ -126,10 +145,10 @@ Rules:
   some KDCs send it (5.4.2).
 * A KDC that answers with a ticket for another realm (a referral) is an
   error that names the realm.
-* The user name and realm of the AS-REP are used from then on. The KDC
-  corrects their letter case, and the server compares them with those in
-  the ticket. They are not encrypted, but forging them only makes the logon
-  fail.
+* Each request takes the user's name and realm from the last answer, as the
+  KDC writes them, because whoever opens the ticket compares them with those
+  in it. In the answer they are not encrypted, so forging them only makes
+  the logon fail.
 * The iteration count must be 4,096 to 100,000. It comes unauthenticated,
   and a low one would make the password cheaper to guess, a high one block
   the client.
@@ -195,7 +214,7 @@ security notes.
 
 | Error | From | Meaning |
 | --- | --- | --- |
-| 6 | KDC | unknown user |
+| 6 | KDC | unknown user or realm |
 | 7 | KDC | no account has the name `cifs/<server>`: an alias, an address |
 | 14 | KDC | the user's or the server's account has no AES key |
 | 18 | KDC | the account is disabled, locked or expired |
@@ -261,8 +280,8 @@ procedure Authenticate_Kerberos
 function Last_Kerberos_Error (Client : Connection) return Natural;
 ```
 
-* `Realm` is the domain's DNS name, in any letter case. With a `KDC` the
-  NetBIOS name will do.
+* `Realm` is the domain's DNS name, in any letter case. The NetBIOS name
+  will do with a `KDC` that confirms requests.
 * `KDC` is a domain controller's name or address, by default `Realm`.
 * `Service_Host` is the server's name in the ticket, by default the `Host`
   given to `Connect`.
@@ -286,14 +305,14 @@ Existing calls do not change.
   the default of Windows Server 2025 and of a Samba that is not a domain
   controller. NTLMv2 has the same weakness, and only the server's
   administrator can prevent it.
-* The client does not send PA-REQ-ENC-PA-REP, with which a KDC confirms the
-  request it received (RFC 6806 11). Without it somebody can take type 18
-  out of the request, or shorten the ticket's life, and the client does not
-  notice.
+* Somebody who changes an AS-REQ on its way is found out if the KDC confirms
+  requests. With any other KDC the client only notices changed names.
+  Somebody can take type 18 out of the request then, or shorten the ticket's
+  life.
 * What the KDC and the server send is parsed with bounds: 128 KiB for a
   message from the KDC, 65,535 bytes for a token.
 * The password, the keys and the plain text of tickets are wiped, as the
-  NTLMv2 secrets are.
+  NTLMv2 secrets are. Copies that the compiler makes stay on the stack.
 
 ## Testing
 
@@ -301,7 +320,8 @@ Existing calls do not change.
   hostile messages.
 * **A small KDC in Python** for the tests. It can also misbehave: another
   nonce, another service, a referral, a bad iteration count, a wrong clock,
-  no preauthentication (Samba 4.19.5 asks every account for it).
+  no preauthentication (Samba 4.19.5 asks every account for it). A request
+  can be changed on its way to it.
 * **Samba as a domain controller on the Linux runner**, with NTLM disabled:
   every cipher, SMB 3.1.1 and 2.1, the errors above.
 * **Windows Server on the Windows runner**, without a domain. A stand-alone
