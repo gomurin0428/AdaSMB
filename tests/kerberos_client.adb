@@ -10,9 +10,9 @@ with Test_Logon;
 --  Logs on with Kerberos and prints how that ended, for
 --  kerberos_integration.py and samba_dc_integration.py: "logged on", or the
 --  exception and what the connection says about it. It then goes on to
---  SMB_TEST_SHARE, if there is one, and lists it after SMB_TEST_WAIT seconds,
---  if there are any. At the end it connects again, and logs on again if the
---  session has expired.
+--  SMB_TEST_SHARE, if there is one. If SMB_TEST_PAUSE is set, it waits there
+--  for a line of input and lists the share. At the end it connects again, and
+--  logs on again if the session has expired.
 procedure Kerberos_Client is
    use type SMB.DWord;
 
@@ -30,7 +30,6 @@ procedure Kerberos_Client is
    User : constant String := Env ("SMB_TEST_USER");
    Password : constant String := Env ("SMB_TEST_PASSWORD");
    Share : constant String := Env ("SMB_TEST_SHARE");
-   Wait : constant String := Env ("SMB_TEST_WAIT");
    --  Which call of the entropy source fails. Connect makes the first, and
    --  each request of the logon the next.
    Entropy_Call : constant String := Env ("SMB_TEST_ENTROPY_CALL");
@@ -161,8 +160,9 @@ begin
          SMB.Client.Connect_Share (Client, Share);
          Print ("share", Share);
       end if;
-      if Wait /= "" then
-         delay Duration'Value (Wait);
+      if Env ("SMB_TEST_PAUSE") /= "" then
+         Ada.Text_IO.Flush;
+         Ada.Text_IO.Skip_Line;
          List_Share;
       end if;
    exception

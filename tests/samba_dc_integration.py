@@ -13,7 +13,7 @@ The integration client logs on with Kerberos and goes through all its file
 operations, encrypted, and over SMB 2.1 signed. kerberos_client logs on and
 connects to the share with every cipher and without one, with other names of
 the user and the server, with wrong clocks, and in the ways that the KDC
-refuses. At last the domain controller's clock runs so fast that the ticket
+refuses. At last the domain controller's clock jumps ahead, so that the ticket
 ends while the client is connected.
 """
 
@@ -200,6 +200,13 @@ def check_names_and_errors(password: str) -> None:
         log_on(name, password, wanted, **changes)
 
 
+def set_clock(clock: pathlib.Path, offset: str) -> None:
+    """Samba reads the file at any time, so it changes all at once."""
+    new = clock.with_suffix(".new")
+    new.write_text(offset + "\n", encoding="utf-8")
+    new.replace(clock)
+
+
 def test(work: pathlib.Path) -> None:
     """All of it, in namespaces of its own"""
     run("ip", "link", "set", "lo", "up")
@@ -227,11 +234,13 @@ def test(work: pathlib.Path) -> None:
                 log_on(cipher, password, {"logged on": "encrypted", "share": SHARE})
         with DomainController(server_smb_encrypt="off"):
             log_on("no cipher", password, {"logged on": "signed", "share": SHARE})
-        # The ticket's hour lasts ten seconds here.
-        with DomainController(("faketime", "-f", "+0 x360"),
-                              **{"kdc:service_ticket_lifetime": "1"}):
+        clock = work / "clock"
+        set_clock(clock, "+0")
+        from_clock = ("faketime", "-f", "+0", "env", "-u", "FAKETIME", "FAKETIME_NO_CACHE=1",
+                      f"FAKETIME_TIMESTAMP_FILE={clock}")
+        with DomainController(from_clock, **{"kdc:service_ticket_lifetime": "1"}):
             log_on("the ticket ends", password, EXPIRED | {"logged on again": "encrypted"},
-                   WAIT="12")
+                   later=lambda: set_clock(clock, "+2h"))
     except (RuntimeError, subprocess.SubprocessError):
         for log in sorted(LOGS.glob("log.*")):
             text = log.read_text(encoding="utf-8", errors="replace").splitlines()

@@ -351,7 +351,9 @@ whose message says what to repair (`Require_Progress`, `Meaning`).
     settings the test waits for every process of the old `samba`: one that was
     still starting took port 389 from the next one, once in 6 runs and once in
     36. Since then 64 runs passed, eight at a time. For the end of a ticket
-    `faketime` lets the domain controller's clock run 360 times too fast.
+    `faketime` puts the domain controller's clock two hours ahead. A clock that
+    runs fast does it too, but then Samba's own timeouts end too early on a
+    busy machine.
 * The integration client logs on with Kerberos when `SMB_TEST_REALM` is set
   (`tests/test_logon.adb`), and then goes through the same file operations as
   with NTLM.
