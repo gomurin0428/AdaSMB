@@ -511,13 +511,13 @@ procedure Crypto_Probe is
    --  The key and the hash arrive with the bounds Hex gives them (1 ..), so
    --  each call also slides them onto Derive's zero-based subtypes. A
    --  16-byte Expected is a key from Derive (L = 128), a 32-byte one from
-   --  Derive_256.
+   --  Derive_256, which takes a 32-byte Key as well.
    procedure Check_KDF
      (Key : SMB.Bytes;
       Purpose : SMB.KDF.Key_Purpose;
       Hash, Expected : SMB.Bytes) is
    begin
-      if Key'Length /= 16 or else Hash'Length /= 64
+      if Key'Length not in 16 | Expected'Length or else Hash'Length /= 64
         or else (Expected'Length /= 16 and then Expected'Length /= 32)
       then
          raise Program_Error with "invalid KDF fixture";

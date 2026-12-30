@@ -1,20 +1,28 @@
 with Ada.Text_IO;
 with Ada.Unchecked_Deallocation;
+with Engine_Fixtures;
 with SMB.Core_Clock;
 with SMB.Core_DER;
 with SMB.Core_KDC;
 with SMB.Core_Kerberos;
+with SMB.Core_Logon;
+with SMB.Core_Negotiate;
+with SMB.Core_Preauth;
+with SMB.Engine;
 with SMB.Kerberos_Crypto;
 with Test_Bytes;
 
---  Checks the Kerberos messages and the exchange against the records that
---  kerberos_message_conformance.py and kerberos_exchange_conformance.py make.
+--  Checks the Kerberos messages, the exchange and the SESSION_SETUP against
+--  the records that kerberos_message_conformance.py,
+--  kerberos_exchange_conformance.py and kerberos_logon_conformance.py make.
 --  A field is hex, a number or a name; "-" stands for a part that is missing,
 --  "." for one that is empty.
 procedure Kerberos_Probe is
    use type SMB.Byte;
    use type SMB.Bytes;
+   use type SMB.DWord;
    use type SMB.QWord;
+   use type SMB.Core_Status;
    use type SMB.Core_KDC.Failure;
    use type SMB.Core_KDC.Stage;
    use type SMB.Kerberos_Crypto.Encryption_Type;
@@ -404,6 +412,105 @@ procedure Kerberos_Probe is
       Free (Item);
    end Check_Exchange;
 
+   --  S dialect cipher signing hash user password realm host
+   --  {random time answer time}* random time request response
+   --  status nt-status failure code
+   --  [session-id signing-key smb3-key encryption-key decryption-key credits]
+   --
+   --  hash is the connection's preauth integrity hash. The status "Failed"
+   --  stands for whatever is not a session.
+   procedure Check_Logon is
+      Dialect : constant SMB.Word := SMB.Word'Value (Field);
+      Cipher : constant SMB.Core_Negotiate.Cipher_Id :=
+        SMB.Core_Negotiate.Cipher_Id'Value (Field);
+      Signing : constant SMB.Core_Negotiate.SMB3_Signing_Id :=
+        SMB.Core_Negotiate.SMB3_Signing_Id'Value (Field);
+      Hash : constant SMB.Bytes := Hex (Field);
+      User : constant String := Text;
+      Password : constant String := Text;
+      Realm : constant String := Text;
+      Host : constant String := Text;
+      Item : Exchange_Access := new KDC.Exchange;
+      State : SMB.Engine.Engine_State;
+      Preauth : SMB.Core_Preauth.Hash_Value;
+      Status : SMB.Core_Status;
+      Nt_Status : SMB.DWord;
+
+      procedure Get_Ticket is
+         Random : constant SMB.Bytes := Hex (Field);
+         Sent : constant SMB.QWord := SMB.QWord'Value (Field);
+         Answer : constant SMB.Bytes := Hex (Field);
+         Arrived : constant SMB.QWord := SMB.QWord'Value (Field);
+         Buffer : Bytes_Access := new SMB.Bytes'(0 .. 9_999 => 0);
+         First : Natural;
+      begin
+         KDC.Put_Request (Item.all, Random, Sent, Buffer.all, First);
+         Free (Buffer);
+         KDC.Take_Answer (Item.all, Answer, Arrived);
+         Check (KDC.Failure_Of (Item.all) = KDC.None, "ticket");
+      end Get_Ticket;
+
+      procedure Send is
+         Random : constant SMB.Bytes := Hex (Field);
+         Sent : constant SMB.QWord := SMB.QWord'Value (Field);
+         Request : constant SMB.Bytes := Hex (Field);
+         Packet : SMB.Core_Logon.Request_Packet;
+         Used : Natural;
+      begin
+         SMB.Core_Logon.Put_Request
+           (Item.all, State, Random, Sent, Packet, Used, Preauth, Status);
+         Check
+           (Status = SMB.Ok and then Packet (0 .. Used - 1) = Request,
+            "request");
+      end Send;
+   begin
+      KDC.Start (Item.all, User, Password, Realm, Host);
+      while KDC.Stage_Of (Item.all) /= KDC.Logon loop
+         Get_Ticket;
+      end loop;
+      Engine_Fixtures.Negotiate (State, Dialect, Cipher, Signing, Hash);
+      Send;
+      SMB.Core_Logon.Take_Response
+        (Item.all, State, Hex (Field), Preauth, Nt_Status, Status);
+      declare
+         Wanted : constant String := Field;
+      begin
+         if Wanted = "Failed" then
+            Check
+              (Status /= SMB.Ok or else Nt_Status /= SMB.Success, "status");
+         else
+            Check (Status = SMB.Core_Status'Value (Wanted), "status");
+            Check (Nt_Status = SMB.DWord'Value (Field), "nt status");
+            Check
+              (KDC.Failure_Of (Item.all) = KDC.Failure'Value (Field),
+               "failure");
+            Check_Number (KDC.Error_Code (Item.all), "error code");
+         end if;
+      end;
+      if Status = SMB.Ok and then Nt_Status = SMB.Success then
+         Check
+           (SMB.Engine.Current_Session_Id (State) = SMB.QWord'Value (Field),
+            "session id");
+         Check
+           (SMB.Engine.Current_Signing_Key (State) = Hex (Field),
+            "signing key");
+         Check
+           ((if SMB.Engine.Has_SMB3_Signing_Key (State)
+             then SMB.Engine.Current_SMB3_Signing_Key (State)
+             else (1 .. 0 => 0)) = Hex (Field), "SMB 3.1.1 signing key");
+         Check
+           ((if SMB.Engine.Is_Encrypting (State)
+             then SMB.Engine.Current_Encryption_Key (State)
+             else (1 .. 0 => 0)) = Hex (Field), "encryption key");
+         Check
+           ((if SMB.Engine.Is_Encrypting (State)
+             then SMB.Engine.Current_Decryption_Key (State)
+             else (1 .. 0 => 0)) = Hex (Field), "decryption key");
+         Check_Number (SMB.Engine.Current_Credits (State), "credits");
+      end if;
+      Free (Item);
+   end Check_Logon;
+
    Count : Natural := 0;
 begin
    while not Ada.Text_IO.End_Of_File loop
@@ -436,6 +543,8 @@ begin
             Check_Names;
          elsif Kind = "X" then
             Check_Exchange;
+         elsif Kind = "S" then
+            Check_Logon;
          else
             raise Program_Error with "invalid fixture operation";
          end if;

@@ -44,4 +44,12 @@ package body SMB.Core_Preauth is
       SHA2_Lemmas.Lemma_Finish_512 (Previous & Message);
    end Update;
 
+   function Updated (Value : Hash_Value; Message : SMB.Bytes) return Hash_Value
+   is
+      Result : Hash_Value := Value;
+   begin
+      Update (Result, Message);
+      return Result;
+   end Updated;
+
 end SMB.Core_Preauth;

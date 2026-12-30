@@ -27,11 +27,11 @@ package body SMB.KDF is
    --  The one PRF block for Output_Bits. The PRF input is fed in its parts,
    --  so no copy of it is assembled.
    function PRF_Block
-     (Session_Key : SMB.Crypto.Digest_128;
+     (Session_Key : SMB.Bytes;
       Purpose : Key_Purpose;
       Preauth_Hash : SMB.Crypto.Digest_512;
       Output_Bits : SMB.Bytes) return SMB.Crypto.Digest_256
-   with Pre => Output_Bits'Length = 4
+   with Pre => Session_Key'Length in 16 | 32 and then Output_Bits'Length = 4
    is
       State : SMB.Crypto.HMAC_SHA256_Context;
       Block : SMB.Crypto.Digest_256;
@@ -65,7 +65,7 @@ package body SMB.KDF is
    end Derive;
 
    function Derive_256
-     (Session_Key : SMB.Crypto.Digest_128;
+     (Session_Key : SMB.Bytes;
       Purpose : Key_Purpose;
       Preauth_Hash : SMB.Crypto.Digest_512) return SMB.Crypto.Digest_256 is
      (PRF_Block (Session_Key, Purpose, Preauth_Hash, Bits_256));

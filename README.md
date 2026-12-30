@@ -209,6 +209,7 @@ make sha1-test              # SHA-1, HMAC-SHA1 and PBKDF2 (for Kerberos) against
 make kerberos-crypto-test   # Kerberos' AES encryption against Python's cryptography package
 make kerberos-message-test  # the messages of a Kerberos logon against an implementation in Python
 make kerberos-exchange-test # whole Kerberos logons with a KDC in Python against a client in Python
+make kerberos-logon-test    # the SESSION_SETUP of a Kerberos logon and its keys against Python
 make signing-test           # SMB 2.1 and 3.1.1 (CMAC and GMAC) signing and tamper rejection against Python
 make clock-test             # FILETIME for every day, second and 100 ns fraction
 make check                  # warnings as errors and dependency checks (with stack-check)
@@ -346,7 +347,8 @@ call and fed in whole blocks.
 mode with HMAC-SHA256) with the same package's `KBKDFHMAC`: Microsoft's twelve
 published 3.1.1 signing, encryption and decryption keys, all-zero and all-one
 inputs, and seeded random session keys and preauth hashes, each under all
-three labels, as 16-byte keys and as the 32-byte keys AES-256 needs.
+three labels, as 16-byte keys and as the 32-byte keys AES-256 needs, the
+latter from 32-byte session keys as well.
 
 `make sha1-test` compares SHA-1, HMAC-SHA1 and PBKDF2 with Python's `hashlib`
 and `hmac`: the vectors of RFC 2202 and RFC 6070, every message length up to
@@ -372,11 +374,18 @@ server in Python ([`tests/kerberos_kdc.py`](tests/kerberos_kdc.py)), which
 check the requests as real ones do. It compares every request, the state
 after every answer and the session key with a client in Python that follows
 the same rules: sound logons, with clocks that are years apart and every kind
-of account; one logon for each way in which an answer can be wrong; requests
-that somebody changes on their way to the KDC; and seeded random damage. All
-of this is for the Kerberos logon that
-[docs/kerberos-design.md](docs/kerberos-design.md) plans; the library does
-not use it yet.
+of account; logons in which one thing in an answer is wrong; requests that
+somebody changes on their way to the KDC; and seeded random damage.
+
+`make kerberos-logon-test` goes on to the SMB server. It compares the
+SESSION_SETUP request with one that Python builds, byte for byte. The response
+is signed with the key that it brings, and after it the session must have the
+same keys as Python's: random logons under SMB 2.1 and 3.1.1 with every cipher
+and signing algorithm and with session keys of both lengths. It also takes
+responses in which one thing is wrong, and responses with one damaged byte,
+which must never lead to a session. All of this is for the
+Kerberos logon that [docs/kerberos-design.md](docs/kerberos-design.md) plans;
+the library does not use it yet.
 
 The example takes the host, share and path as arguments, but not the
 password. It reads the `SMB_USER`, `SMB_DOMAIN` and `SMB_PASSWORD` environment

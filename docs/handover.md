@@ -112,6 +112,7 @@ of date.
 | after 0.5.0 | Kerberos phase 3: AES decryption and Kerberos' encryption (`SMB.Kerberos_Crypto`) | merged (#177) |
 | after 0.5.0 | Kerberos phase 4: DER and the messages (`SMB.Core_DER`, `SMB.Core_Kerberos`) | merged (#178) |
 | after 0.5.0 | Kerberos phase 5: the exchange with the KDC (`SMB.Core_KDC`) | merged (#179) |
+| after 0.5.0 | Kerberos phase 6, first part: the SESSION_SETUP (`SMB.Core_Logon`) | merged (#180) |
 | after 0.5.0 | `Connect` to a numeric address that has no name in DNS | merged (#181) |
 | after 0.5.0 | The Unix entropy source leaves no copy of the random bytes in freed memory | merged (#182) |
 
@@ -292,6 +293,34 @@ server.
 * The client in that script was written from the design, not from the Ada
   code. It found two mistakes in the first draft: an empty realm in the AS-REP
   was accepted, and an unknown SPNEGO state was taken for another round.
+
+## The SESSION_SETUP of a Kerberos logon (#180)
+
+`SMB.Core_Logon` is the first part of phase 6: one request with the token of
+`SMB.Core_KDC`, and one response. It is a unit of its own because it shares
+nothing with the NTLM logon in `SMB.Core_Client` but the packet's layout: that
+one has two rounds and knows the key before it sends the second.
+
+* The response is signed with a key that its own token brings, so it is read
+  twice. `Engine.Read_Logon_Response` says what it claims, before anything can
+  be verified, and changes nothing. `Core_KDC.Take_Answer` checks the token.
+  `Engine.Accept_Logon` then starts again from the packet: header, signature,
+  status, content. Nothing from the first reading gets into the session.
+* `Accept_Logon` takes the whole session key. `Engine.Short_Key` cuts it to
+  the 16 bytes of `Session.SessionKey`; only the AES-256 cipher keys use the
+  rest (`Engine.Cipher_Key`).
+* The caller of `Take_Response` gets three results and must look at them in
+  the order that its comment gives. The status in a refusal is not signed, and
+  no signature could be verified: it is a claim, as it is after a failed NTLM
+  logon.
+* A status that contradicts the token is `Invalid_Protocol`: a success whose
+  token is refused, or a request for more with a token that is complete.
+* `Core_Preauth.Updated` is `Update` as a function, for `Put_Request`'s
+  contract. That one cannot name `SMB.Spec.SHA2.SHA512` itself: it recurses,
+  contracts run in the test builds, and `make stack-check` accepts no
+  recursion below `SMB.Client`.
+* `Engine_Fixtures.Negotiate` puts an engine into the state after NEGOTIATE,
+  for the unit tests and `kerberos_probe`.
 
 ## AES-128-CCM (#118)
 
@@ -493,8 +522,8 @@ opens a received one. It is a stateless SPARK unit, like
   SESSION_SETUP exchange is the last one in the clear.
 * `Seal_Request` seals with `Counter_Nonce (Next_Nonce)` and advances the
   counter; `Counter_Exhausted` at `QWord'Last`. The counter is assigned in
-  four places only (`Initialize`, `Invalidate`, `Derive_SMB3_Keys`,
-  `Seal_Request`).
+  five places only (`Initialize`, `Invalidate`, `Derive_SMB3_Keys`,
+  `Seal_Request` and, since #180, `Accept_Logon`).
 * `Unwrap_Response` decrypts a frame in place and sets
   `Holds_Decrypted_Response`. `Accept_Response` and
   `Inspect_Interim_Response` refuse anything else while encrypting, and

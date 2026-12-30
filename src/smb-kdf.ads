@@ -13,12 +13,14 @@ with SMB.Crypto;
 --  of the 256-bit key with the same label.
 --
 --  Label includes its terminating NUL. Session_Key is the 16-byte NTLM
---  ExportedSessionKey and Preauth_Hash the session's final SHA-512 preauth
---  integrity hash value. Only the three labels the 3.1.1 client needs
---  exist, so a caller cannot pass a label without its NUL, an SMB 3.0 label
---  or the ApplicationKey label.
+--  ExportedSessionKey, or the 16 or 32 bytes of the key from a Kerberos
+--  logon, of which L = 128 takes the first 16. Preauth_Hash is the session's
+--  final SHA-512 preauth integrity hash value. Only the three labels the
+--  3.1.1 client needs exist, so a caller cannot pass a label without its
+--  NUL, an SMB 3.0 label or the ApplicationKey label.
 --
---  The proof covers run-time safety, and the types fix every length.
+--  The proof covers run-time safety. The types fix every length but that
+--  of Derive_256's session key, which has a precondition.
 --  Microsoft's worked examples (L = 128) and the comparison with Python's
 --  cryptography cover the values. HMAC_SHA256_Finish wipes the HMAC
 --  context; nothing else is wiped: not the 32-byte PRF block in the body's
@@ -41,9 +43,11 @@ package SMB.KDF is
       Purpose : Key_Purpose;
       Preauth_Hash : SMB.Crypto.Digest_512) return SMB.Crypto.Digest_128;
 
-   --  L = 256: the key for AES-256 (AES-256-CCM or AES-256-GCM encryption).
+   --  L = 256: the key for AES-256 (AES-256-CCM or AES-256-GCM encryption),
+   --  from the whole session key.
    function Derive_256
-     (Session_Key : SMB.Crypto.Digest_128;
+     (Session_Key : SMB.Bytes;
       Purpose : Key_Purpose;
-      Preauth_Hash : SMB.Crypto.Digest_512) return SMB.Crypto.Digest_256;
+      Preauth_Hash : SMB.Crypto.Digest_512) return SMB.Crypto.Digest_256
+   with Pre => Session_Key'Length in 16 | 32;
 end SMB.KDF;

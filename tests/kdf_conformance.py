@@ -7,9 +7,10 @@ mode, HMAC-SHA256, a 32-bit counter before the fixed input, a 32-bit L and a
 label and context itself. The fixtures cover Microsoft's twelve published
 3.1.1 keys; all-zero and all-one keys and hashes; and seeded random keys and
 hashes, each under all three labels, as 16-byte keys (L = 128) and as 32-byte
-keys (L = 256, for AES-256), for which no published keys exist. crypto_probe
-derives each fixture's key with SMB.KDF.Derive or SMB.KDF.Derive_256 (see
-Check_KDF).
+keys (L = 256, for AES-256), for which no published keys exist. A Kerberos
+logon has a 32-byte session key, from which L = 256 takes all of it.
+crypto_probe derives each fixture's key with SMB.KDF.Derive or
+SMB.KDF.Derive_256 (see Check_KDF).
 """
 
 from __future__ import annotations
@@ -105,6 +106,9 @@ def fixtures() -> list[str]:
         context = generator.randbytes(64)
         for purpose in LABELS:
             add(key, context, purpose)
+        key = generator.randbytes(32)
+        cases.extend(f"K {key.hex()} {purpose} {context.hex()} "
+                     f"{derive(key, purpose, context, 32).hex()}" for purpose in LABELS)
     return cases
 
 
