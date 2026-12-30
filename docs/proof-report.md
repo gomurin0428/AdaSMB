@@ -4481,17 +4481,17 @@ date and second in which the FILETIME lies, by `To_Filetime`'s own formula.
 gnatprove -P proof.gpr -u smb-core_der.adb smb-core_kerberos.adb smb-core_clock.adb --mode=all --level=2 --proof=progressive --report=fail --steps=1000000 --checks-as-errors=on --prover=cvc5,z3,altergo -j14
 ```
 
-GNATprove 16.1.0 on Windows proved all **639 checks** of the three units in
-72 seconds, with nothing justified and no `pragma Assume`. `From_Filetime` in
-one piece left its postcondition unproved after five minutes; with the year
-and the month found by procedures of their own, the clock unit takes 9
+GNATprove 16.1.0 on Windows proved all **641 checks** of the three units in
+103 seconds, with nothing justified and no `pragma Assume`. `From_Filetime`
+in one piece left its postcondition unproved after five minutes; with the
+year and the month found by procedures of their own, the clock unit takes 9
 seconds.
 
 `test_suite` reads and decrypts a logon recorded against Samba 4.19.5, every
 truncation of its messages and three changes of each of their bytes, writes
 the requests of that logon into buffers of every size, and checks the limits
 of lengths, numbers and times. `kerberos_message_conformance.py` compares
-29,707 messages with `kerberos_reference.py`, with 58 sensitivity checks, and
+29,994 messages with `kerberos_reference.py`, with 58 sensitivity checks, and
 `clock-test` now also takes each of its 3,067,671 calendar days back to a
 date.
 
