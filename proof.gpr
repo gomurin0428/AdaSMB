@@ -38,6 +38,8 @@ project Proof is
       "smb-core_kerberos.adb",
       "smb-core_kdc.ads",
       "smb-core_kdc.adb",
+      "smb-core_logon.ads",
+      "smb-core_logon.adb",
       "smb-kerberos_crypto.ads",
       "smb-kerberos_crypto.adb",
       "smb-core_wire.ads",

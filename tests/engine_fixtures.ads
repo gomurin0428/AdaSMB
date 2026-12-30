@@ -1,4 +1,6 @@
 with SMB;
+with SMB.Core_Negotiate;
+with SMB.Core_Preauth;
 with SMB.Engine;
 with SMB.Wire;
 
@@ -39,6 +41,15 @@ package Engine_Fixtures is
       Maximum_Read, Maximum_Write : Natural := 65_536;
       Large_MTU : Boolean := False;
       Credits : SMB.Word := 1);
+
+   --  A new engine that has negotiated this and nothing more. The next
+   --  request has the message id 1.
+   procedure Negotiate
+     (State : in out SMB.Engine.Engine_State;
+      Dialect : SMB.Word;
+      Cipher : SMB.Core_Negotiate.Cipher_Id;
+      Signing : SMB.Core_Negotiate.SMB3_Signing_Id;
+      Preauth : SMB.Core_Preauth.Hash_Value);
 
    --  A signed response to the pending request: header, structure size, and
    --  Body_Bytes written from offset 66.

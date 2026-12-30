@@ -1,5 +1,3 @@
-with SMB.Core_Negotiate;
-with SMB.Core_Preauth;
 package body Engine_Fixtures is
    use type SMB.DWord;
 
@@ -134,6 +132,38 @@ package body Engine_Fixtures is
          Assert (Status = SMB.Ok, "async fixture share state");
       end;
    end Setup_Share;
+
+   procedure Negotiate
+     (State : in out SMB.Engine.Engine_State;
+      Dialect : SMB.Word;
+      Cipher : SMB.Core_Negotiate.Cipher_Id;
+      Signing : SMB.Core_Negotiate.SMB3_Signing_Id;
+      Preauth : SMB.Core_Preauth.Hash_Value)
+   is
+      Packet : SMB.Bytes (0 .. 127) := (others => 0);
+      Message_Id : SMB.QWord;
+      Expected : SMB.Engine.Request_Expectation;
+      Nt_Status : SMB.DWord;
+      Status : SMB.Core_Status;
+   begin
+      SMB.Engine.Invalidate (State, Status);
+      SMB.Engine.Initialize (State, Status);
+      SMB.Engine.Mark_Connected (State, Status);
+      SMB.Engine.Begin_Request
+        (State, 0, False, False, Message_Id, Expected, Status);
+      SMB.Wire.Initialize_Header (Packet, 0, Message_Id);
+      SMB.Wire.Put_U32 (Packet, 16, 1);
+      Packet (64) := 65;
+      Packet (66) := 1;
+      SMB.Wire.Put_U16 (Packet, 68, Dialect);
+      Packet (98) := 1;
+      Packet (102) := 1;
+      SMB.Engine.Accept_Response (State, Packet, Nt_Status, Status);
+      Assert (Status = SMB.Ok, "fixture negotiate response");
+      SMB.Engine.Mark_Negotiated
+        (State, 65_536, 65_536, Cipher, Signing, Preauth, Status);
+      Assert (Status = SMB.Ok, "fixture negotiated");
+   end Negotiate;
 
    function Signed_Response
      (Command : SMB.Wire.Command_Code;

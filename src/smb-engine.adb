@@ -956,6 +956,180 @@ is
       Status := SMB.Ok;
    end Accept_Response;
 
+   --  Checks Packet's header against the pending SESSION_SETUP of a logon in
+   --  one round. The session's id is new, so it is not compared.
+   procedure Validate_Logon_Header
+     (State : Engine_State;
+      Packet : SMB.Bytes;
+      Signed : Boolean;
+      Nt_Status : out SMB.DWord;
+      Status : out SMB.Core_Status)
+   with
+     Pre => Packet'Length <= SMB.Maximum_Frame_Size
+       and then State.Pending_Expected.Command = 1,
+     Post =>
+       (if Status = SMB.Ok then
+          Packet'Length >= SMB.Core_Wire.Header_Size
+          and then Nt_Status = SMB.Core_Wire.Header_Nt_Status (Packet)
+          and then SMB.Core_Wire.Encoded_U64 (Packet, 24) =
+            State.Pending_Expected.Message_Id
+          and then ((SMB.Core_Wire.Encoded_U32 (Packet, 16) and 8) /= 0) =
+            Signed
+        else Nt_Status = 0)
+   is
+   begin
+      SMB.Core_Wire.Validate_Header
+        (Packet,
+         (Command => 1,
+          Message_Id => State.Pending_Expected.Message_Id,
+          Tree_Id => 0,
+          Session_Id => 0,
+          Match_Tree => False,
+          Match_Session => False,
+          Signed => Signed),
+         Nt_Status, Status,
+         Async_Id => State.Pending_Async_Id);
+   end Validate_Logon_Header;
+
+   procedure Read_Logon_Response
+     (State : Engine_State;
+      Packet : SMB.Bytes;
+      Nt_Status : out SMB.DWord;
+      Info : out SMB.Core_Protocol.Response_Info;
+      Status : out SMB.Core_Status) is
+   begin
+      Nt_Status := 0;
+      Info := (others => <>);
+      if not State.Pending or else State.Pending_Expected.Command /= 1 then
+         Status := SMB.Invalid_State_Status;
+         return;
+      elsif Packet'Length < SMB.Core_Wire.Header_Size then
+         Status := SMB.Invalid_Length;
+         return;
+      end if;
+      Validate_Logon_Header
+        (State, Packet,
+         (SMB.Core_Wire.Encoded_U32 (Packet, 16) and 8) /= 0,
+         Nt_Status, Status);
+      if Status = SMB.Ok then
+         SMB.Core_Protocol.Parse_Response
+           (Packet, 1, Nt_Status, Info, Status);
+      end if;
+   end Read_Logon_Response;
+
+   --  Whether Packet carries the signature of a session with the session key
+   --  Key.
+   procedure Verify_Logon_Signature
+     (State : Engine_State;
+      Packet : SMB.Bytes;
+      Key : SMB.Bytes;
+      Preauth : SMB.Core_Preauth.Hash_Value;
+      Valid : out Boolean)
+   with Pre => Packet'Length in
+         SMB.Core_Wire.Header_Size .. SMB.Maximum_Frame_Size
+       and then Key'Length in 16 | 32,
+     Post => True
+   is
+      Verify_Status : SMB.Core_Status;
+   begin
+      if State.Dialect = SMB.SMB2_Dialect_0311 then
+         SMB.Core_Wire.Verify_Signature_SMB3
+           (Packet,
+            SMB.KDF.Derive (Short_Key (Key), SMB.KDF.Signing, Preauth),
+            State.Signing, Valid, Verify_Status);
+      else
+         SMB.Core_Wire.Verify_Signature
+           (Packet, Short_Key (Key), Valid, Verify_Status);
+      end if;
+      Valid := Valid and then Verify_Status = SMB.Ok;
+   end Verify_Logon_Signature;
+
+   procedure Accept_Logon
+     (State : in out Engine_State;
+      Packet : SMB.Bytes;
+      Key : SMB.Bytes;
+      Preauth : SMB.Core_Preauth.Hash_Value;
+      Status : out SMB.Core_Status)
+   is
+      Nt_Status : SMB.DWord;
+      Parsed : SMB.Core_Protocol.Response_Info;
+      Valid : Boolean;
+      Ignore_Status : SMB.Core_Status;
+   begin
+      if State.Current /= Negotiated
+        or else not State.Pending
+        or else State.Pending_Expected.Command /= 1
+        or else State.Has_Key
+        --  No state without a session key has these.
+        or else State.Has_SMB3_Key
+        or else State.Has_Cipher_Keys
+        or else State.Session_Id /= 0
+        or else State.Receipt_Valid
+      then
+         Invalidate (State, Ignore_Status);
+         Status := SMB.Invalid_State_Status;
+         return;
+      end if;
+      Validate_Logon_Header (State, Packet, True, Nt_Status, Status);
+      if Status /= SMB.Ok then
+         Invalidate (State, Ignore_Status);
+         return;
+      end if;
+      Verify_Logon_Signature (State, Packet, Key, Preauth, Valid);
+      if not Valid then
+         Invalidate (State, Ignore_Status);
+         Status := SMB.Signature_Error;
+         return;
+      end if;
+      if Nt_Status /= SMB.Success then
+         Invalidate (State, Ignore_Status);
+         Status := SMB.Invalid_Protocol;
+         return;
+      end if;
+      SMB.Core_Protocol.Parse_Response
+        (Packet, 1, Nt_Status, Parsed, Status);
+      if Status /= SMB.Ok then
+         Invalidate (State, Ignore_Status);
+         return;
+      end if;
+      --  As in Accept_Response: a session that the server encrypts needs a
+      --  cipher.
+      if Parsed.Encrypt_Data
+        and then State.Cipher = SMB.Core_Negotiate.No_Cipher
+      then
+         Invalidate (State, Ignore_Status);
+         Status := SMB.Unsupported_Feature;
+         return;
+      end if;
+      State.Session_Id := Parsed.Session_Id;
+      State.Signing_Key := Short_Key (Key);
+      State.Has_Key := True;
+      if State.Dialect = SMB.SMB2_Dialect_0311 then
+         State.SMB3_Key :=
+           SMB.KDF.Derive (Short_Key (Key), SMB.KDF.Signing, Preauth);
+         State.Has_SMB3_Key := True;
+         if State.Cipher /= SMB.Core_Negotiate.No_Cipher then
+            State.Encryption_Key :=
+              Cipher_Key (Key, SMB.KDF.Encryption, Preauth, State.Cipher);
+            State.Decryption_Key :=
+              Cipher_Key (Key, SMB.KDF.Decryption, Preauth, State.Cipher);
+            State.Has_Cipher_Keys := True;
+            State.Nonce_Counter := 1;
+         end if;
+      end if;
+      State.Encrypting := State.Has_Cipher_Keys;
+      State.Decrypted := False;
+      State.Pending := False;
+      State.Pending_Async_Id := 0;
+      State.Pending_Expected := (others => <>);
+      State.Credits :=
+        Natural'Min
+          (Maximum_Credits,
+           State.Credits + Natural (SMB.Core_Wire.Encoded_U16 (Packet, 14)));
+      State.Current := Authenticated;
+      Status := SMB.Ok;
+   end Accept_Logon;
+
    procedure Register_Handle
      (State : in out Engine_State;
       File_Id : SMB.Bytes;

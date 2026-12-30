@@ -158,6 +158,15 @@ is
    function Current_Decryption_Key
      (State : Engine_State) return SMB.AES.Key_256;
 
+   --  The first 16 bytes of a session key, MS-SMB2's Session.SessionKey.
+   --  They key the signatures and the AES-128 ciphers. All of it, which is
+   --  32 bytes after a Kerberos logon with AES-256, is
+   --  Session.FullSessionKey and keys the AES-256 ciphers.
+   function Short_Key (Session_Key : SMB.Bytes) return SMB.Crypto.Digest_128
+   is
+     (Session_Key (Session_Key'First .. Session_Key'First + 15))
+   with Pre => Session_Key'Length in 16 | 32;
+
    --  The cipher key a 3.1.1 session derives for Purpose under Cipher, in
    --  32 bytes: SMB.KDF.Derive_256 (L = 256) for AES-256-CCM and
    --  AES-256-GCM, and otherwise SMB.KDF.Derive (L = 128) followed by 16
@@ -168,15 +177,16 @@ is
    --  without singling out the signing key, but Windows Server 2025 and
    --  Samba sign the final SESSION_SETUP response with the L = 128 key.
    function Cipher_Key
-     (Session_Key : SMB.Crypto.Digest_128;
+     (Session_Key : SMB.Bytes;
       Purpose : SMB.KDF.Key_Purpose;
       Preauth : SMB.Core_Preauth.Hash_Value;
       Cipher : SMB.Core_Negotiate.Cipher_Id) return SMB.AES.Key_256 is
      (if Cipher in SMB.Core_Negotiate.AES_256_CCM
                  | SMB.Core_Negotiate.AES_256_GCM
       then SMB.KDF.Derive_256 (Session_Key, Purpose, Preauth)
-      else SMB.KDF.Derive (Session_Key, Purpose, Preauth)
-           & SMB.Crypto.Digest_128'(others => 0));
+      else SMB.KDF.Derive (Short_Key (Session_Key), Purpose, Preauth)
+           & SMB.Crypto.Digest_128'(others => 0))
+   with Pre => Session_Key'Length in 16 | 32;
    function Is_Encrypting (State : Engine_State) return Boolean;
    function Next_Nonce (State : Engine_State) return SMB.QWord;
    function Holds_Decrypted_Response (State : Engine_State) return Boolean;
@@ -1050,6 +1060,91 @@ is
                then Is_Encrypting (State) = Is_Encrypting (State)'Old
                  and then Next_Nonce (State) = Next_Nonce (State)'Old));
    --  A failed wire/signature check invalidates the session and all handles.
+
+   --  What an answer to the pending SESSION_SETUP says, before anything in
+   --  it can be verified: its status, and in Info where its token is. Status
+   --  is Ok if it is a well-formed answer to that request, signed or not.
+   procedure Read_Logon_Response
+     (State : Engine_State;
+      Packet : SMB.Bytes;
+      Nt_Status : out SMB.DWord;
+      Info : out SMB.Core_Protocol.Response_Info;
+      Status : out SMB.Core_Status)
+   with
+     Pre => Packet'Length <= SMB.Maximum_Frame_Size,
+     Post =>
+       (if Status = SMB.Ok then
+          Has_Pending_Request (State)
+          and then Pending_Command (State) = 1
+          and then Packet'Length >= SMB.Core_Wire.Header_Size
+          and then Nt_Status = SMB.Core_Wire.Header_Nt_Status (Packet)
+          and then Info.Data_Offset <= Packet'Length
+          and then Info.Data_Length <= Packet'Length - Info.Data_Offset);
+
+   --  The response to a logon in one round (Kerberos). It is signed with the
+   --  key that its own token brought: Key, the whole session key, from a
+   --  token that the caller has checked. Preauth is the session's final
+   --  preauth integrity hash. If Packet says that the logon succeeded, and
+   --  its signature is right, the session is authenticated. Otherwise the
+   --  connection's state is gone.
+   procedure Accept_Logon
+     (State : in out Engine_State;
+      Packet : SMB.Bytes;
+      Key : SMB.Bytes;
+      Preauth : SMB.Core_Preauth.Hash_Value;
+      Status : out SMB.Core_Status)
+   with
+     Pre => Packet'Length <= SMB.Maximum_Frame_Size
+       and then Key'Length in 16 | 32,
+     Post =>
+       (if Status = SMB.Ok then
+          Current_Phase (State)'Old = Negotiated
+          and then Has_Pending_Request (State)'Old
+          and then Pending_Command (State)'Old = 1
+          and then not Has_Signing_Key (State)'Old
+          and then Packet'Length >= SMB.Core_Wire.Header_Size
+          and then SMB.Core_Wire.Header_Nt_Status (Packet) = SMB.Success
+          and then (SMB.Core_Wire.Encoded_U32 (Packet, 16) and 8) /= 0
+          and then Current_Phase (State) = Authenticated
+          and then Current_Owner_Id (State) = Current_Owner_Id (State)'Old
+          and then Current_Epoch (State) = Current_Epoch (State)'Old
+          and then Current_Session_Id (State) =
+            SMB.Core_Wire.Encoded_U64 (Packet, 40)
+          and then Current_Session_Id (State) /= 0
+          and then not Has_Pending_Request (State)
+          and then not Has_Validated_Response (State)
+          and then Has_Signing_Key (State)
+          and then Current_Signing_Key (State) = Short_Key (Key)
+          and then Current_Dialect (State) = Current_Dialect (State)'Old
+          and then Current_Cipher (State) = Current_Cipher (State)'Old
+          and then Has_SMB3_Signing_Key (State) =
+            (Current_Dialect (State) = SMB.SMB2_Dialect_0311)
+          and then
+            (if Has_SMB3_Signing_Key (State) then
+               Current_SMB3_Signing_Key (State) =
+                 SMB.KDF.Derive (Short_Key (Key), SMB.KDF.Signing, Preauth))
+          and then Has_Cipher_Keys (State) =
+            (Current_Dialect (State) = SMB.SMB2_Dialect_0311
+             and then Current_Cipher (State) /= SMB.Core_Negotiate.No_Cipher)
+          and then
+            (if Has_Cipher_Keys (State) then
+               Current_Encryption_Key (State) =
+                 Cipher_Key
+                   (Key, SMB.KDF.Encryption, Preauth, Current_Cipher (State))
+               and then Current_Decryption_Key (State) =
+                 Cipher_Key
+                   (Key, SMB.KDF.Decryption, Preauth, Current_Cipher (State))
+               and then Next_Nonce (State) = 1)
+          --  Encryption starts with the first request after this.
+          and then Is_Encrypting (State) = Has_Cipher_Keys (State)
+        else
+          Current_Phase (State) = Disconnected
+          and then not Has_Signing_Key (State)
+          and then Signing_Key_Is_Zero (State)
+          and then Current_Session_Id (State) = 0
+          and then not Has_Pending_Request (State)
+          and then not Has_Validated_Response (State)
+          and then not Has_Open_Handles (State));
 
    procedure Register_Handle
      (State : in out Engine_State;
