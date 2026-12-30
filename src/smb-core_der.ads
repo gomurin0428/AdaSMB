@@ -4,7 +4,7 @@
 --  The reader copies nothing: it gives the parts of a message as offsets into
 --  it. A missing element, a malformed one and anything looked for inside
 --  either are the same to the caller: not Present. It accepts lengths in more
---  bytes than DER allows, as other implementations do.
+--  bytes than DER allows, as MIT krb5 does.
 --
 --  The writer fills a buffer from its end to its start, so that the length of
 --  an element is known when its header is written.

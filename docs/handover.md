@@ -222,8 +222,8 @@ takes a buffer that already has room for the first and the last.
   Every message starts at index 0, so an offset is an index.
 * **The reader is not a DER validator.** It takes the first element with the
   tag it wants and skips the others, and it accepts a length in more bytes
-  than necessary, as MIT krb5 and Windows do. It rejects the indefinite form
-  and an element longer than its parent.
+  than necessary, as MIT krb5 does. It rejects the indefinite form and an
+  element longer than its parent.
 * **Writing** goes from the end of the buffer to its start, so a header is
   written when its length is known. What does not fit is left out and clears
   `Space.Enough`, which the caller checks once, at the end.
