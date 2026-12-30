@@ -4552,7 +4552,7 @@ GNATprove 16.1.0 on Windows proved all **527 checks** of the four units in
 657 seconds, with nothing justified and no `pragma Assume`. The units that
 use the engine were proved again with it: all 2,223 checks of
 `SMB.Core_Client`, `SMB.Core_Connection`, `SMB.Core_Query` and
-`SMB.Core_Resize`, in 1,644 seconds.
+`SMB.Core_Resize`, in 2,046 seconds on a machine that ran tests as well.
 
 `test_suite` checks the keys of a session for both dialects, every cipher and
 signing algorithm and both lengths of the session key, and that a response
