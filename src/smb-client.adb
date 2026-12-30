@@ -7,6 +7,11 @@ with SMB.Entropy;
 with SMB.Core_Auth;
 with SMB.Core_Client;
 with SMB.Core_Connection;
+with SMB.Core_DER;
+with SMB.Core_KDC;
+with SMB.Core_Kerberos;
+with SMB.Core_Logon;
+with SMB.Core_Preauth;
 with SMB.Core_Transform;
 with SMB.Core_Protocol;
 with SMB.Core_Query;
@@ -26,6 +31,8 @@ package body SMB.Client is
    use type SMB.Core_Query.Query_Stage;
    use type SMB.Core_Resize.Resize_Stage;
    use type SMB.Core_Connection.Connection_Stage;
+   use type SMB.Core_KDC.Failure;
+   use type SMB.Core_KDC.Stage;
    use type SMB.DWord;
    use type SMB.QWord;
 
@@ -57,6 +64,21 @@ package body SMB.Client is
    --  Authentication requests carry the NTLM token, so they are erased first.
    package Erased_Bytes_Owners is new SMB.Heap_Owner
      (SMB.Bytes, Bytes_Access, Erase);
+
+   procedure Erase (Item : in out SMB.Core_KDC.Exchange) is
+   begin
+      SMB.Core_KDC.Erase (Item);
+   end Erase;
+
+   --  A Kerberos logon holds the password and the keys.
+   type Exchange_Access is access SMB.Core_KDC.Exchange;
+   package Exchange_Owners is new SMB.Heap_Owner
+     (SMB.Core_KDC.Exchange, Exchange_Access, Erase);
+
+   --  A connection to the KDC is closed when its owner goes.
+   type Channel_Access is access SMB.Transport.Connection;
+   package Channel_Owners is new SMB.Heap_Owner
+     (SMB.Transport.Connection, Channel_Access, SMB.Transport.Close);
 
    package Entry_Vectors is new Ada.Containers.Vectors
      (Index_Type => Natural, Element_Type => Directory_Entry);
@@ -158,6 +180,7 @@ package body SMB.Client is
       Client.Host := Ada.Strings.Unbounded.Null_Unbounded_String;
       Client.Last_Status := SMB.Success;
       Client.Unverified_Authentication_Status := 0;
+      Client.Kerberos_Error := 0;
    end Clear_State;
 
    procedure Clear_State_Preserving_Status (Client : in out Connection) is
@@ -586,6 +609,7 @@ package body SMB.Client is
       Operation : SMB.Core_Connection.Connection_Operation;
    begin
       Client.Unverified_Authentication_Status := 0;
+      Client.Kerberos_Error := 0;
       SMB.Engine.Initialize (Client.Engine_Core, Engine_Status);
       if Engine_Status /= SMB.Ok then
          raise SMB.Invalid_State with
@@ -598,6 +622,7 @@ package body SMB.Client is
       SMB.Transport.Connect
         (Client.Channel, Host, Port, Timeout_Seconds);
       Client.Host := Ada.Strings.Unbounded.To_Unbounded_String (Host);
+      Client.Timeout := Timeout_Seconds;
       SMB.Engine.Mark_Connected (Client.Engine_Core, Engine_Status);
       if Engine_Status /= SMB.Ok then
          raise SMB.Invalid_State with "session engine rejected transport connection";
@@ -795,6 +820,229 @@ package body SMB.Client is
       end if;
       Authenticate_Internal (Client, User, Password, Domain);
    end Authenticate;
+
+   --  Sends the next request to the KDC, on a connection of its own, and
+   --  gives Exchange the answer.
+   procedure Ask_KDC
+     (Client : Connection;
+      Exchange : in out SMB.Core_KDC.Exchange;
+      KDC : String;
+      Port : Positive)
+   is
+      Channel : Channel_Owners.Owner;
+      Request : Erased_Bytes_Owners.Owner;
+      Random : SMB.Core_Kerberos.Random_Bytes;
+      First : Natural;
+   begin
+      Request.Item := new SMB.Bytes'
+        (0 .. SMB.Core_DER.Maximum_Message - 1 => 0);
+      Get_Entropy (Client, Random);
+      SMB.Core_KDC.Put_Request
+        (Exchange, Random, SMB.Clock.Current_Filetime, Request.Item.all,
+         First);
+      if SMB.Core_KDC.Failure_Of (Exchange) /= SMB.Core_KDC.None then
+         return;
+      end if;
+      Channel.Item := new SMB.Transport.Connection;
+      declare
+         function Received return SMB.Bytes is
+         begin
+            SMB.Transport.Connect
+              (Channel.Item.all, KDC, Port, Client.Timeout);
+            SMB.Transport.Send_Frame
+              (Channel.Item.all, Request.Item (First .. Request.Item'Last));
+            return SMB.Transport.Receive_Frame (Channel.Item.all);
+         exception
+            when E : SMB.Protocol_Error | SMB.Transport_Error =>
+               Ada.Exceptions.Raise_Exception
+                 (Ada.Exceptions.Exception_Identity (E),
+                  "KDC " & KDC & ": " & Ada.Exceptions.Exception_Message (E));
+         end Received;
+
+         --  Declared before the clock is read: Ada does not say in which
+         --  order the parameters of a call are evaluated.
+         Answer : constant SMB.Bytes := Received;
+      begin
+         SMB.Core_KDC.Take_Answer
+           (Exchange, Answer, SMB.Clock.Current_Filetime);
+      end;
+   end Ask_KDC;
+
+   --  What a KRB-ERROR means to somebody who has to repair it, if that is
+   --  known
+   function Meaning
+     (Code : Natural;
+      Stage : SMB.Core_KDC.Stage;
+      Service, Realm : String) return String is
+     (case Stage is
+         when SMB.Core_KDC.Logon =>
+           (case Code is
+               when 37 =>
+                  ": its clock differs from the KDC's by more than five "
+                  & "minutes",
+               when 41 =>
+                  ": it cannot open the ticket for " & Service
+                  & ", which may belong to another account",
+               when others => ""),
+         when SMB.Core_KDC.Service_Request =>
+           (case Code is
+               when 7 => ": no account has the name " & Service,
+               when 14 => ": the server's account has no AES key",
+               when others => ""),
+         when others =>
+           (case Code is
+               when 6 => ": unknown user or realm",
+               when 14 => ": the user's account has no AES key",
+               when 18 => ": the account is disabled, locked or expired",
+               when 23 => ": the password has expired or must be changed",
+               when 24 => ": wrong password",
+               when 37 => ": the domain controllers' clocks differ",
+               when 68 =>
+                  ": the user belongs to "
+                  & (if Realm = "" then "another realm"
+                     else "the realm " & Realm),
+               when others => ""));
+
+   --  Raises the exception for a failed step of a Kerberos logon to Service.
+   procedure Require_Progress
+     (Exchange : SMB.Core_KDC.Exchange; Service : String)
+   is
+      Stage : constant SMB.Core_KDC.Stage := SMB.Core_KDC.Stage_Of (Exchange);
+      Code : constant Natural := SMB.Core_KDC.Error_Code (Exchange);
+      Realm : constant String := SMB.Core_KDC.Named_Realm (Exchange);
+      Peer : constant String :=
+        (if Stage = SMB.Core_KDC.Logon then "the server" else "the KDC");
+   begin
+      case SMB.Core_KDC.Failure_Of (Exchange) is
+         when SMB.Core_KDC.None =>
+            null;
+         when SMB.Core_KDC.Unusable_Name =>
+            raise SMB.Authentication_Error with "invalid Kerberos credentials";
+         when SMB.Core_KDC.Refused =>
+            raise SMB.Authentication_Error with
+              (if Code = 0 then Peer & " refused the logon"
+               else "Kerberos error" & Natural'Image (Code) & " from " & Peer
+                 & Meaning (Code, Stage, Service, Realm));
+         when SMB.Core_KDC.Other_Realm =>
+            raise SMB.Authentication_Error with
+              "the server belongs to "
+              & (if Realm = "" then "another realm" else "the realm " & Realm);
+         when SMB.Core_KDC.No_AES_Key =>
+            raise SMB.Authentication_Error with
+              "the KDC offers no AES encryption for the user's account";
+         when SMB.Core_KDC.Iterations =>
+            raise SMB.Authentication_Error with
+              "the KDC asks for too few or too many iterations of PBKDF2";
+         when SMB.Core_KDC.Not_Decrypted | SMB.Core_KDC.Mismatched =>
+            raise SMB.Authentication_Error with
+              (case Stage is
+                  when SMB.Core_KDC.Logon =>
+                     "the server did not prove its identity",
+                  when SMB.Core_KDC.Service_Request =>
+                     "the answer is not from the KDC",
+                  when others =>
+                     "wrong password, or the answer is not from the KDC");
+         when SMB.Core_KDC.Malformed =>
+            raise SMB.Protocol_Error with
+              Peer & " sent a malformed Kerberos answer";
+         when SMB.Core_KDC.Another_Round =>
+            raise SMB.Authentication_Error with
+              "the server asks for another round of SPNEGO";
+         when SMB.Core_KDC.Too_Long =>
+            raise SMB.Authentication_Error with
+              "the Kerberos ticket is too large";
+      end case;
+   end Require_Progress;
+
+   procedure Authenticate_Kerberos
+     (Client : in out Connection;
+      User, Password : String;
+      Realm : String;
+      KDC : String := "";
+      KDC_Port : Positive := 88;
+      Service_Host : String := "")
+   is
+      Server : constant String :=
+        (if Service_Host = "" then Ada.Strings.Unbounded.To_String (Client.Host)
+         else Service_Host);
+      Exchange : Exchange_Owners.Owner;
+      Refusal : SMB.DWord := 0;
+
+      --  One SESSION_SETUP with the server's ticket
+      procedure Log_On is
+         Request : Erased_Bytes_Owners.Owner;
+         Random : SMB.Core_Kerberos.Random_Bytes;
+         Used : Natural;
+         Preauth : SMB.Core_Preauth.Hash_Value;
+         Nt_Status : SMB.DWord;
+         Status : SMB.Core_Status;
+      begin
+         Request.Item := new SMB.Bytes'
+           (SMB.Core_Logon.Request_Packet'Range => 0);
+         Get_Entropy (Client, Random);
+         SMB.Core_Logon.Put_Request
+           (Exchange.Item.all, Client.Engine_Core, Random,
+            SMB.Clock.Current_Filetime, Request.Item.all, Used, Preauth,
+            Status);
+         Erase (Random);
+         Require_Progress (Exchange.Item.all, "cifs/" & Server);
+         Require_Authentication_Status
+           (Status, "cannot prepare the Kerberos logon");
+         Send_Request (Client, Request.Item (0 .. Used - 1));
+         declare
+            Response : constant SMB.Bytes := Receive_Response (Client);
+         begin
+            SMB.Core_Logon.Take_Response
+              (Exchange.Item.all, Client.Engine_Core, Response, Preauth,
+               Nt_Status, Status);
+         end;
+         Require_Progress (Exchange.Item.all, "cifs/" & Server);
+         if Status /= SMB.Ok then
+            raise SMB.Authentication_Error with
+              "server did not complete signed SMB authentication: "
+              & SMB.Core_Status'Image (Status);
+         elsif Nt_Status /= SMB.Success then
+            Refusal := Nt_Status;
+            raise SMB.Authentication_Error with
+              "the server refused the logon: unverified peer NTSTATUS"
+              & SMB.DWord'Image (Nt_Status);
+         end if;
+      end Log_On;
+   begin
+      if SMB.Engine.Current_Phase (Client.Engine_Core) /= SMB.Engine.Negotiated
+      then
+         raise SMB.Invalid_State with "no connection waits for a logon";
+      end if;
+      Exchange.Item := new SMB.Core_KDC.Exchange;
+      SMB.Core_KDC.Start (Exchange.Item.all, User, Password, Realm, Server);
+      Require_Progress (Exchange.Item.all, "cifs/" & Server);
+      begin
+         while SMB.Core_KDC.Stage_Of (Exchange.Item.all) /= SMB.Core_KDC.Logon
+         loop
+            Ask_KDC
+              (Client, Exchange.Item.all, (if KDC = "" then Realm else KDC),
+               KDC_Port);
+            Require_Progress (Exchange.Item.all, "cifs/" & Server);
+         end loop;
+         Log_On;
+      exception
+         when E : others =>
+            Clear_State (Client);
+            Client.Kerberos_Error :=
+              SMB.Core_KDC.Error_Code (Exchange.Item.all);
+            Client.Unverified_Authentication_Status := Refusal;
+            if Ada.Exceptions.Exception_Identity (E) in
+                 SMB.Authentication_Error'Identity
+                 | SMB.Protocol_Error'Identity
+                 | SMB.Transport_Error'Identity
+                 | SMB.Invalid_State'Identity
+            then
+               raise;
+            end if;
+            raise SMB.Authentication_Error with
+              Ada.Exceptions.Exception_Message (E);
+      end;
+   end Authenticate_Kerberos;
 
    procedure Connect_Share (Client : in out Connection; Share : String) is
       function Encoded_Path return SMB.Bytes is
@@ -1549,6 +1797,9 @@ package body SMB.Client is
    function Last_Unverified_Authentication_Status
      (Client : Connection) return SMB.DWord is
      (Client.Unverified_Authentication_Status);
+
+   function Last_Kerberos_Error (Client : Connection) return Natural is
+     (Client.Kerberos_Error);
 
    function Last_NT_Status (Client : Connection) return SMB.DWord is
      (Client.Last_Status);

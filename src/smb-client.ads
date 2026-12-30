@@ -49,10 +49,40 @@ package SMB.Client is
       Dialects : Dialect_Policy := SMB_311_Only;
       Require_Encryption : Boolean := False;
       Signing : Signing_Policy := AES_CMAC_Only);
+
+   --  Logs on with NTLMv2.
    procedure Authenticate
      (Client : in out Connection;
       User, Password : String;
       Domain : String := "");
+
+   --  Logs on with Kerberos, with a user name and a password of Realm, an
+   --  Active Directory domain. Neither call falls back to the other.
+   --
+   --  KDC is the name or address of a domain controller. By default it is
+   --  Realm, which must then be the domain's DNS name. The ticket is for the
+   --  server cifs/Service_Host, by default the Host given to Connect. When
+   --  that is an alias or an address that the domain does not know,
+   --  Service_Host is the server's real name. All names are in UTF-8.
+   --
+   --  The message of the exception says what to repair, and
+   --  Last_Kerberos_Error has the number of the Kerberos error behind it. As
+   --  after Authenticate, the connection is then closed, unless the call was
+   --  refused before it sent anything: names or a password that cannot be
+   --  right (SMB.Authentication_Error), or no connection that waits for a
+   --  logon (SMB.Invalid_State).
+   --
+   --  The session ends with the ticket, after ten hours by default. From
+   --  then on Last_NT_Status is STATUS_NETWORK_SESSION_EXPIRED,
+   --  16#C000035C#, and the caller must connect again.
+   procedure Authenticate_Kerberos
+     (Client : in out Connection;
+      User, Password : String;
+      Realm : String;
+      KDC : String := "";
+      KDC_Port : Positive := 88;
+      Service_Host : String := "");
+
    procedure Connect_Share (Client : in out Connection; Share : String);
 
    function Open_File
@@ -119,13 +149,17 @@ package SMB.Client is
    --  Zero means absent. Cleared by Connect or Disconnect.
    function Last_Unverified_Authentication_Status
      (Client : Connection) return SMB.DWord;
+   --  The Kerberos error (RFC 4120 7.5.9) with which the KDC or the server
+   --  ended Authenticate_Kerberos, such as 24 for a wrong password. Nobody
+   --  has authenticated it. Zero means absent. Cleared by Connect or
+   --  Disconnect.
+   function Last_Kerberos_Error (Client : Connection) return Natural;
    function Is_Connected (Client : Connection) return Boolean;
    --  The dialect Connect negotiated, 16#0311# or 16#0210#; 0 before it.
    function Negotiated_Dialect (Client : Connection) return SMB.Word;
    --  Whether requests and responses are encrypted. A 3.1.1 connection
-   --  whose negotiation chose a cipher encrypts everything once Authenticate
-   --  succeeds; Connect with Require_Encryption fails when there is no
-   --  cipher.
+   --  whose negotiation chose a cipher encrypts everything after the logon;
+   --  Connect with Require_Encryption fails when there is no cipher.
    function Is_Encrypted (Client : Connection) return Boolean;
    --  The cipher Connect negotiated when a 3.1.1 server supports one of
    --  those offered (AES_128_GCM, AES_128_CCM, AES_256_GCM, AES_256_CCM;
@@ -144,9 +178,11 @@ private
       Channel : SMB.Transport.Connection;
       Engine_Core : SMB.Engine.Engine_State;
       Host : Ada.Strings.Unbounded.Unbounded_String;
+      Timeout : Duration := 0.0;
       Entropy : Entropy_Source := null;
       Last_Status : SMB.DWord := SMB.Success;
       Unverified_Authentication_Status : SMB.DWord := 0;
+      Kerberos_Error : Natural := 0;
    end record;
 
    type Handle is limited record
