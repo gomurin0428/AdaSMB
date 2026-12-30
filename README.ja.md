@@ -100,7 +100,7 @@ deadline を適用します。NEGOTIATE、SESSION_SETUP、TREE_CONNECT の async
 
 「Pure Ada」は、実装が Ada であり C の暗号ライブラリや
 `libsmbclient` をリンクしない、という意味です。`pragma Pure` という
-Ada パッケージ属性を意味しません。GNAT.Sockets、Ada Stream_IO、
+Ada パッケージ属性を意味しません。GNAT.Sockets、GNAT.OS_Lib、
 GNAT の通常ランタイムに依存します。既定のエントロピー源は Unix の
 `/dev/urandom`、Windows の `BCryptGenRandom` (OS標準CSPRNG) です。
 Windows版だけがOS乱数取得のために `bcrypt` をリンクし、AdaのOSアダプターで

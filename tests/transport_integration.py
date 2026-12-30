@@ -108,14 +108,15 @@ def trickle_until_closed(peer: socket.socket) -> None:
         raise RuntimeError("trickle test did not reach the payload before closure")
 
 
-def receive_case(mode: str) -> None:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
-        listener.bind(("127.0.0.1", 0))
+def receive_case(mode: str, host: str = "127.0.0.1") -> None:
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    with socket.socket(family, socket.SOCK_STREAM) as listener:
+        listener.bind((host, 0))
         listener.listen(2)
         listener.settimeout(5)
         with subprocess.Popen(
             [str(ROOT / "build/bin/transport_client"),
-             str(listener.getsockname()[1]), mode],
+             str(listener.getsockname()[1]), mode, host],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -179,8 +180,21 @@ def receive_case(mode: str) -> None:
                     client.communicate()
 
 
+def numeric_addresses() -> None:
+    """127.7.7.7 is an address without a name. Not every system has both."""
+    for host, family in (("127.7.7.7", socket.AF_INET), ("::1", socket.AF_INET6)):
+        try:
+            with socket.socket(family) as probe:
+                probe.bind((host, 0))
+        except OSError as error:
+            print(f"{host} not tested: {error}")
+        else:
+            receive_case("fragmented", host)
+
+
 def main() -> None:
     backpressure()
+    numeric_addresses()
     for mode in (
         "fragmented", "maximum-frame", "coalesced", "eof-header", "eof-payload",
         "malformed-header", "oversized-header", "empty-header", "undersized-header",
