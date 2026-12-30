@@ -2,8 +2,8 @@
 
 This is the design of the logon with Kerberos, which the maintainer approved
 on 2026-12-30. `SMB.Client.Authenticate_Kerberos` implements it, but for the
-parts under [Later](#later); the tests against Windows are still to come. What
-is proved is in [assurance.md](assurance.md), not here.
+parts under [Later](#later). What is proved is in [assurance.md](assurance.md),
+not here.
 
 ## Why
 
@@ -63,7 +63,9 @@ and
 The library logs on to Samba 4.19.5 as an Active Directory domain controller
 that refuses NTLM, over SMB 3.1.1 with every cipher and without one, and over
 SMB 2.1. CI repeats that with other names, wrong clocks and the errors 6 to 24
-of the table under [Errors](#errors) (`tests/samba_dc_integration.py`).
+of the table under [Errors](#errors) (`tests/samba_dc_integration.py`). It also
+logs on to Windows Server 2025, as it does to Windows 11 Enterprise 24H2, both
+without a domain; see [Testing](#testing).
 
 Before it was written, on 2026-12-30, a Python prototype that takes only AES,
 HMAC, PBKDF2, CMAC and the AEAD modes from a library was tried with:
@@ -100,8 +102,7 @@ HMAC, PBKDF2, CMAC and the AEAD modes from a library was tried with:
   ([KrbKdcRep.java](https://github.com/openjdk/jdk8u/blob/jdk8u242-ga/jdk/src/share/classes/sun/security/krb5/KrbKdcRep.java)),
   and it took over Active Directory's
   ([report](https://bugzilla.redhat.com/show_bug.cgi?id=1816772)).
-* **Not checked**: a Windows domain controller, Windows Server, other
-  vendors' servers.
+* **Not checked**: a Windows domain controller, other vendors' servers.
 
 ## The exchange with the KDC
 
@@ -352,13 +353,14 @@ Existing calls do not change.
   can be changed on its way to it.
 * **Samba as a domain controller on the Linux runner**, with NTLM disabled:
   every cipher, SMB 3.1.1 and 2.1, the errors 6 to 24.
-* **Windows Server on the Windows runner**, without a domain. A stand-alone
-  Windows takes tickets under a key made from a password, and it needs no
-  restart for that, which a runner could not do:
+* **Windows Server on the Windows runner**, without a domain: each cipher, SMB
+  3.1.1 and 2.1, a ticket under another key, a wrong clock and the ticket's
+  end. A stand-alone Windows takes tickets under a key made from a password,
+  and it needs no restart for that, which a runner could not do:
 
   ```
-  ksetup /setmachpassword <password>
   ksetup /addkdc ADASMB.TEST 127.0.0.1
+  ksetup /setmachpassword <password>
   ksetup /setrealm ADASMB.TEST
   ksetup /mapuser * *
   Restart-Service LanmanServer -Force
@@ -366,8 +368,7 @@ Existing calls do not change.
 
   The test KDC encrypts its tickets with that key: the password's, under the
   salt `WORKGROUPhost<NetBIOS name in lower case>.workgroup` until the next
-  restart. This worked in Windows Sandbox with Windows 11. That it works on
-  the runner's Windows Server 2025 is an assumption until phase 6.
+  restart, where WORKGROUP is the workgroup's name before `/setrealm`.
 * Windows Sandbox runs the same test on a developer's PC, unattended, with
   the `wsb` command. The sandbox needs a network adapter, or its SMB server
   does not listen.

@@ -58,8 +58,9 @@ sessions, file I/O and directory operations.
     somebody on the network can do.
   * Keytabs, ticket caches, certificates, and servers in another domain than
     the user's are not supported.
-  * CI logs on to a Samba domain controller that refuses NTLM. The library has
-    not been tried with a Windows domain controller.
+  * CI logs on to a Samba domain controller that refuses NTLM, and to a Windows
+    server with tickets that the test makes. The library has not been tried
+    with a Windows domain controller.
 * SMB signing is required for the final Session Setup response and for all
   traffic after authentication. SMB 3.1.1 signs with AES-128-CMAC under a
   key derived (SP 800-108) from the session key and the session's preauth
@@ -470,9 +471,14 @@ integration client against the Windows SMB server of the machine it runs on.
 It is meant for a disposable Windows machine where it runs as an
 administrator, such as the CI runner, and refuses to start unless
 `ADASMB_WINDOWS_SERVER=1` is set. It adds an `adasmb_test_only` local account
-with a random password it generates and never prints, and a share. It
-changes the server's encryption settings for the runs, then removes the
-account and the share and restores the settings.
+with a random password it generates and never prints, and a share. For the
+runs it changes which dialects and ciphers the server allows and lets it
+require NTLM signing. Then it gives the machine a Kerberos realm and a new
+computer password (`ksetup`) and logs on with tickets that it makes itself. At
+the end it removes the account and the share and restores the settings. What
+`ksetup` has changed stays: the realm, the mapping of its users to local
+accounts, the workgroup's name and that password. NTLM logons to the machine
+then have to name a domain. It needs Python's `cryptography`.
 
 ## CI
 
@@ -490,8 +496,10 @@ cached).
   * Windows: build with warnings as errors, source and stack checks, unit
     tests, the integration client against the runner's own SMB server
     (SMB 3.1.1 with a cipher negotiated, the same with AES-GMAC signing
-    allowed, then with encryption required under each of AES-128-GCM,
-    AES-128-CCM, AES-256-GCM and AES-256-CCM as the only cipher allowed),
+    allowed, SMB 2.1, then SMB 3.1.1 with encryption required under each of
+    AES-128-GCM, AES-128-CCM, AES-256-GCM and AES-256-CCM as the only cipher
+    allowed; NTLM signing is required in all but the first), the same server
+    with Kerberos tickets that the test makes,
     the comparison tests, the TCP transport test and the Kerberos client test
   * macOS (ARM64): build with warnings as errors
   * Pull requests only: the full proof into the proof cache, which must pass,

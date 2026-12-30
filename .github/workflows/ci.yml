@@ -195,17 +195,19 @@ jobs:
         run: |
           ./build/bin/test_suite.exe
           ./build/bin/spec_test.exe
+      - name: Install Python cryptography
+        # The AES, AES-CMAC, AES-CCM, AES-GCM, KDF, Kerberos and signing comparison tests' reference; a test-only dependency.
+        # The KDC that makes tickets for the runner's SMB server needs it too.
+        run: python -m pip install --disable-pip-version-check cryptography==50.0.2
       - name: Windows SMB server integration
         # The runner is a disposable virtual machine whose job is an
         # administrator. The harness adds a test-only local account and
-        # share, runs the integration client over SMB 3.1.1 with and without
-        # required encryption, and removes them.
+        # share, runs the integration client over SMB 3.1.1 and 2.1 with NTLM
+        # and with Kerberos, and removes them. The runner keeps what ksetup
+        # changes, such as its new Kerberos realm and computer password.
         env:
           ADASMB_WINDOWS_SERVER: "1"
         run: python tests/windows_integration.py
-      - name: Install Python cryptography
-        # The AES, AES-CMAC, AES-CCM, AES-GCM, KDF, Kerberos and signing comparison tests' reference; a test-only dependency.
-        run: python -m pip install --disable-pip-version-check cryptography==50.0.2
       - name: Conformance tests
         run: |
           python tests/crypto_conformance.py
