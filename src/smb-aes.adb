@@ -128,6 +128,24 @@ package body SMB.AES is
       return From_Planes (S);
    end Sub_Bytes;
 
+   --  The inverse affine constant 16#05#: bits 0 and 2 of every byte.
+   Inverse_Affine_Constant : constant Planes :=
+     (0 | 2 => 16#FFFF#, others => 0);
+
+   --  The inverse of the affine step, then the same inverse as Sub_Bytes.
+   function Inverse_Sub_Bytes (State : Block) return Block
+     with Post => True
+   is
+      S : constant Planes := To_Planes (State);
+      B : Planes;
+   begin
+      for I in Planes'Range loop
+         B (I) := S ((I + 2) mod 8) xor S ((I + 5) mod 8)
+           xor S ((I + 7) mod 8) xor Inverse_Affine_Constant (I);
+      end loop;
+      return From_Planes (Inverse (B));
+   end Inverse_Sub_Bytes;
+
    --  Byte K is row K mod 4 of column K / 4; row R moves R columns left.
    function Shift_Rows (State : Block) return Block
      with Post => True
@@ -139,6 +157,18 @@ package body SMB.AES is
       end loop;
       return Result;
    end Shift_Rows;
+
+   --  Row R moves R columns right.
+   function Inverse_Shift_Rows (State : Block) return Block
+     with Post => True
+   is
+      Result : Block;
+   begin
+      for K in Block'Range loop
+         Result (K) := State (K mod 4 + 4 * ((K / 4 + 4 - K mod 4) mod 4));
+      end loop;
+      return Result;
+   end Inverse_Shift_Rows;
 
    function Times_2 (Value : U8) return U8 is
      (Interfaces.Shift_Left (Value, 1)
@@ -162,6 +192,21 @@ package body SMB.AES is
       end loop;
       return Result;
    end Mix_Columns;
+
+   --  The inverse polynomial 11 x^3 + 13 x^2 + 9 x + 14 is MixColumns'
+   --  3 x^3 + x^2 + x + 2 times 4 x^2 + 5, so each A (R) first becomes
+   --  5 * A (R) + 4 * A (R + 2) = A (R) + 4 * (A (R) + A (R + 2)).
+   function Inverse_Mix_Columns (State : Block) return Block
+     with Post => True
+   is
+      Prepared : Block;
+   begin
+      for K in Block'Range loop
+         Prepared (K) := State (K) xor Times_2 (Times_2
+           (State (K) xor State (K - K mod 4 + (K + 2) mod 4)));
+      end loop;
+      return Mix_Columns (Prepared);
+   end Inverse_Mix_Columns;
 
    function Add_Round_Key
      (State : Block; Schedule : Key_Schedule; Round : Round_Number)
@@ -236,5 +281,19 @@ package body SMB.AES is
       return Add_Round_Key
         (Shift_Rows (Sub_Bytes (State)), Schedule, Schedule.Rounds);
    end Encrypt;
+
+   --  FIPS 197 5.3: the steps of Encrypt undone, from the last to the first.
+   function Decrypt (Schedule : Key_Schedule; Cipher : Block) return Block is
+      State : Block := Add_Round_Key (Cipher, Schedule, Schedule.Rounds);
+   begin
+      for Round in reverse 1 .. Schedule.Rounds - 1 loop
+         State := Inverse_Mix_Columns
+           (Add_Round_Key
+              (Inverse_Sub_Bytes (Inverse_Shift_Rows (State)),
+               Schedule, Round));
+      end loop;
+      return Add_Round_Key
+        (Inverse_Sub_Bytes (Inverse_Shift_Rows (State)), Schedule, 0);
+   end Decrypt;
 
 end SMB.AES;

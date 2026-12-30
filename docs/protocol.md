@@ -227,10 +227,10 @@ MS-NLMP 2.2.2.1 は名前を NUL 終端しないと定めていますが、DNS �
 
 ## 暗号と入力制限
 
-MD4、MD5、SHA-256、SHA-512、HMAC-MD5、HMAC-SHA256、AES-128 と AES-256
-（暗号化方向のみ）、AES-128-CMAC、AES-CCM、AES-GCM（GMAC を含む）、SMB 3.1.1 の鍵導出
-（SP 800-108）、SHA-1、HMAC-SHA1、PBKDF2（この 3 つは今後の Kerberos 用で、
-まだ使っていない）は
+MD4、MD5、SHA-256、SHA-512、HMAC-MD5、HMAC-SHA256、AES-128 と AES-256、
+AES-128-CMAC、AES-CCM、AES-GCM（GMAC を含む）、SMB 3.1.1 の鍵導出
+（SP 800-108）、SHA-1、HMAC-SHA1、PBKDF2、Kerberos の AES 暗号化（RFC 3962。
+この 4 つは今後の Kerberos 用で、まだ使っていない）は
 Ada の整数演算だけで実装しています。既定エントロピーはUnixで `/dev/urandom`、Windowsで
 `BCryptGenRandom(NULL, buffer, length, BCRYPT_USE_SYSTEM_PREFERRED_RNG)`です。
 短い読み取りやOS API失敗を成功扱いにせず、疑似乱数にフォールバックしません。UTF-8 の overlong、surrogate、範囲外 scalar、

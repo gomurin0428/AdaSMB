@@ -1,9 +1,15 @@
 with Ada.Text_IO;
 with Ada.Unchecked_Deallocation;
+with SMB.AES;
+with SMB.Kerberos_Crypto;
 with SMB.SHA1;
 
 package body Kerberos_Crypto_Tests is
+   use type SMB.Byte;
    use type SMB.Bytes;
+
+   package Kerberos renames SMB.Kerberos_Crypto;
+   use type Kerberos.Encryption_Type;
 
    Checks : Natural := 0;
 
@@ -198,13 +204,275 @@ package body Kerberos_Crypto_Tests is
          & "e7fe37a0c41e02c281ff3069e1e94f52", "RFC 3962, a G clef");
    end Test_PBKDF2;
 
+   --  RFC 3961 A.1.
+   procedure Test_N_Fold is
+      procedure Check_Fold (Data : SMB.Bytes; Expected, Name : String) is
+         Result : SMB.Bytes (1 .. Expected'Length / 2);
+      begin
+         Kerberos.N_Fold (Data, Result);
+         Check (Result, Hex (Expected), "n-fold of " & Name);
+      end Check_Fold;
+   begin
+      Check_Fold (ASCII ("012345"), "be072631276b1955", "012345");
+      Check_Fold (ASCII ("password"), "78a07b6caf85fa", "password, 56 bits");
+      Check_Fold
+        (ASCII ("Rough Consensus, and Running Code"), "bb6ed30870b7f0e0",
+         "33 bytes");
+      Check_Fold
+        (ASCII ("password"), "59e4a8ca7c0385c3c37b3f6d2000247cb6e6bd5b3e",
+         "password, 168 bits");
+      Check_Fold
+        (ASCII ("MASSACHVSETTS INSTITVTE OF TECHNOLOGY"),
+         "db3b0d8f0b061e603282b308a50841229ad798fab9540c1b", "37 bytes");
+      Check_Fold
+        (ASCII ("Q"), "518a54a215a8452a518a54a215a8452a518a54a215", "Q");
+      Check_Fold
+        (ASCII ("ba"), "fb25d531ae8974499f52fd92ea9857c4ba24cf297e", "ba");
+      Check_Fold (ASCII ("kerberos"), "6b65726265726f73", "64 bits");
+      Check_Fold
+        (ASCII ("kerberos"), "6b65726265726f737b9b5b2b93132b93", "128 bits");
+      Check_Fold
+        (ASCII ("kerberos"), "8372c236344e5f1550cd0747e15d62ca7a5a3bcea4",
+         "168 bits");
+      Check_Fold
+        (ASCII ("kerberos"),
+         "6b65726265726f737b9b5b2b93132b935c9bdcdad95c9899c4cae4dee6d6cae4",
+         "256 bits");
+      --  In ones' complement zero has two forms. This sum carries out of the
+      --  first byte: ff + ff is ff, not fe.
+      Check_Fold ((1 .. 4 => 16#FF#), "ffff", "ones");
+      Check_Fold ((1 .. 4 => 0), "0000", "zeros");
+   end Test_N_Fold;
+
+   --  The AES keys of RFC 3962 appendix B.
+   procedure Test_String_To_Key is
+      procedure Check_Keys
+        (Password, Salt : SMB.Bytes;
+         Iterations : Positive;
+         Expected_128, Expected_256 : String;
+         Name : String)
+      is
+         Key : Kerberos.Protocol_Key;
+      begin
+         Key := Kerberos.String_To_Key
+           (Kerberos.AES_128, Password, Salt, Iterations);
+         Check (Key.Value (0 .. 15), Hex (Expected_128), Name & ", AES-128");
+         Key := Kerberos.String_To_Key
+           (Kerberos.AES_256, Password, Salt, Iterations);
+         Check (Key.Value, Hex (Expected_256), Name & ", AES-256");
+      end Check_Keys;
+
+      Password : constant SMB.Bytes := ASCII ("password");
+      Raeburn : constant SMB.Bytes := ASCII ("ATHENA.MIT.EDUraeburn");
+   begin
+      Check_Keys
+        (Password, Raeburn, 1, "42263c6e89f4fc28b8df68ee09799f15",
+         "fe697b52bc0d3ce14432ba036a92e65bbb52280990a2fa27883998d72af30161",
+         "1 iteration");
+      Check_Keys
+        (Password, Raeburn, 2, "c651bf29e2300ac27fa469d693bdda13",
+         "a2e16d16b36069c135d5e9d2e25f896102685618b95914b467c67622225824ff",
+         "2 iterations");
+      Check_Keys
+        (Password, Raeburn, 1200, "4c01cd46d632d01e6dbe230a01ed642a",
+         "55a6ac740ad17b4846941051e1e8b0a7548d93b0ab30a8bc3ff16280382b8c2a",
+         "1,200 iterations");
+      Check_Keys
+        (Password, Hex ("1234567878563412"), 5,
+         "e9b23d52273747dd5c35cb55be619d8e",
+         "97a4e786be20d81a382d5ebc96d5909cabcdadc87ca48f574504159f16c36e31",
+         "binary salt");
+      Check_Keys
+        ((1 .. 64 => SMB.Byte (Character'Pos ('X'))),
+         ASCII ("pass phrase equals block size"), 1200,
+         "59d1bb789a828b1aa54ef9c2883f69ed",
+         "89adee3608db8bc71f1bfbfe459486b05618b70cbae22092534e56c553ba4b34",
+         "64 characters");
+      Check_Keys
+        ((1 .. 65 => SMB.Byte (Character'Pos ('X'))),
+         ASCII ("pass phrase exceeds block size"), 1200,
+         "cb8005dc5f90179a7f02104c0018751d",
+         "d78c5c9cb872a8c9dad4697f0bb5b2d21496c82beb2caeda2112fceea057401b",
+         "65 characters");
+      Check_Keys
+        (Hex ("f09d849e"), ASCII ("EXAMPLE.COMpianist"), 50,
+         "f149c1f2e154a73452d43e7fe62a56e5",
+         "4b6d9839f84406df1f09cc166db4b83c571848b784a3d6bdc346589a3e393f9e",
+         "a G clef");
+   end Test_String_To_Key;
+
+   --  The ciphertext stealing vectors of RFC 3962 appendix B, which take the
+   --  first bytes of one text, both ways; and one block, which the RFC gives
+   --  none for: there is nothing to steal, so it is plain AES.
+   procedure Test_CTS is
+      Key : Kerberos.Protocol_Key :=
+        (Kind => Kerberos.AES_128, Value => (others => 16#A5#));
+      Text : constant SMB.Bytes := ASCII
+        ("I would like the General Gau's Chicken, please, and wonton soup.");
+
+      procedure Check_Text (Length : Positive; Expected : String) is
+         Data : SMB.Bytes (1 .. Length) := Text (0 .. Length - 1);
+      begin
+         Kerberos.Encrypt_CTS (Key, Data);
+         Check (Data, Hex (Expected), "CTS of" & Length'Image & " bytes");
+         Kerberos.Decrypt_CTS (Key, Data);
+         Check
+           (Data, Text (0 .. Length - 1),
+            "CTS back from" & Length'Image & " bytes");
+      end Check_Text;
+
+      First : constant String := "97687268d6ecccc0c07b25e25ecfe584";
+      Second : constant String := "39312523a78662d5be7fcbcc98ebf5a8";
+      Third : constant String := "9dad8bbb96c4cdc03bc103e1a194bbd8";
+   begin
+      Key.Value (0 .. 15) := ASCII ("chicken teriyaki");
+      Check_Text (16, First);
+      Check_Text (17, "c6353568f2bf8cb4d8a580362da7ff7f97");
+      Check_Text
+        (31, "fc00783e0efdb2c1d445d4c8eff7ed22"
+         & First (First'First .. First'Last - 2));
+      Check_Text (32, Second & First);
+      Check_Text
+        (47, First & "b3fffd940c16a18c1b5549d2f838029e"
+         & Second (Second'First .. Second'Last - 2));
+      Check_Text (48, First & Third & Second);
+      Check_Text (64, First & Second & "4807efe836ee89a526730dbc2f7bc840"
+                  & Third);
+   end Test_CTS;
+
+   --  A sealed message opens with its key and usage and nothing else, and a
+   --  message that does not open leaves only zeros.
+   procedure Test_Encryption is
+      Random : constant Kerberos.Confounder :=
+        Hex ("000102030405060708090a0b0c0d0e0f");
+      Plain : constant SMB.Bytes := ASCII ("twenty bytes of text");
+      subtype Message is SMB.Bytes (0 .. Kerberos.Overhead + Plain'Length - 1);
+      subtype Text_Range is Natural range 16 .. 16 + Plain'Length - 1;
+
+      procedure Check_Rejected
+        (Key : Kerberos.Protocol_Key;
+         Usage : Kerberos.Key_Usage;
+         Sealed : SMB.Bytes;
+         Name : String)
+      is
+         Data : SMB.Bytes := Sealed;
+         Authentic : Boolean;
+      begin
+         Kerberos.Open (Key, Usage, Data, Authentic);
+         Checks := Checks + 1;
+         if Authentic or else (for some B of Data => B /= 0) then
+            raise Program_Error with "accepted " & Name;
+         end if;
+      end Check_Rejected;
+   begin
+      for Kind in Kerberos.Encryption_Type loop
+         declare
+            Key : constant Kerberos.Protocol_Key := Kerberos.String_To_Key
+              (Kind, ASCII ("password"), ASCII ("ATHENA.MIT.EDUraeburn"), 1);
+            Other : Kerberos.Protocol_Key := Key;
+            Sealed, Data : Message := (others => 0);
+            Authentic : Boolean;
+         begin
+            Sealed (Text_Range) := Plain;
+            Kerberos.Seal (Key, 7, Random, Sealed);
+            Data := Sealed;
+            Kerberos.Open (Key, 7, Data, Authentic);
+            Checks := Checks + 1;
+            if not Authentic then
+               raise Program_Error with "a sealed message does not open";
+            end if;
+            Check (Data (Text_Range), Plain, "opened text");
+            Check (Data (0 .. 15), Random, "opened confounder");
+
+            for I in Message'Range loop
+               Data := Sealed;
+               Data (I) := Data (I) xor 16#01#;
+               Check_Rejected (Key, 7, Data, "a changed byte" & I'Image);
+            end loop;
+            Check_Rejected
+              (Key, 7, Sealed (0 .. Sealed'Last - 1), "a shorter message");
+            Check_Rejected (Key, 8, Sealed, "another usage");
+            Other.Value (0) := Other.Value (0) xor 16#80#;
+            Check_Rejected (Other, 7, Sealed, "another key");
+            Other := Key;
+            Other.Kind :=
+              (if Kind = Kerberos.AES_128 then Kerberos.AES_256
+               else Kerberos.AES_128);
+            Check_Rejected (Other, 7, Sealed, "another encryption type");
+            Check_Rejected
+              (Key, 7, (0 .. Kerberos.Overhead - 1 => 0), "zeros");
+         end;
+      end loop;
+      --  The bytes after an AES-128 key are not part of it.
+      declare
+         Key : constant Kerberos.Protocol_Key :=
+           (Kind => Kerberos.AES_128, Value => (0 .. 15 => 1, others => 2));
+         Same : constant Kerberos.Protocol_Key :=
+           (Kind => Kerberos.AES_128, Value => (0 .. 15 => 1, others => 3));
+         Left, Right : Message := (others => 0);
+      begin
+         Kerberos.Seal (Key, 1, Random, Left);
+         Kerberos.Seal (Same, 1, Random, Right);
+         Check (Left, Right, "bytes after an AES-128 key");
+         Check
+           (Kerberos.Checksum (Key, 6, Plain),
+            Kerberos.Checksum (Same, 6, Plain),
+            "bytes after an AES-128 checksum key");
+      end;
+   end Test_Encryption;
+
+   --  FIPS 197 appendix B and C, backwards; then 1,000 blocks each way under
+   --  keys that change with every block.
+   procedure Test_AES_Decryption is
+      Schedule : SMB.AES.Key_Schedule;
+   begin
+      SMB.AES.Expand_Key (Hex ("2b7e151628aed2a6abf7158809cf4f3c"), Schedule);
+      Check
+        (SMB.AES.Decrypt (Schedule, Hex ("3925841d02dc09fbdc118597196a0b32")),
+         Hex ("3243f6a8885a308d313198a2e0370734"), "AES-128 B backwards");
+      SMB.AES.Expand_Key (Hex ("000102030405060708090a0b0c0d0e0f"), Schedule);
+      Check
+        (SMB.AES.Decrypt (Schedule, Hex ("69c4e0d86a7b0430d8cdb78070b4c55a")),
+         Hex ("00112233445566778899aabbccddeeff"), "AES-128 C.1 backwards");
+      SMB.AES.Expand_Key
+        (Hex ("000102030405060708090a0b0c0d0e0f"
+              & "101112131415161718191a1b1c1d1e1f"), Schedule);
+      Check
+        (SMB.AES.Decrypt (Schedule, Hex ("8ea2b7ca516745bfeafc49904b496089")),
+         Hex ("00112233445566778899aabbccddeeff"), "AES-256 C.3 backwards");
+      declare
+         Key : SMB.Bytes (0 .. 31) := (others => 0);
+         Text, Cipher : SMB.AES.Block := (others => 0);
+      begin
+         for Round in 1 .. 1_000 loop
+            SMB.AES.Expand_Key
+              ((if Round mod 2 = 0 then Key else Key (0 .. 15)), Schedule);
+            Cipher := SMB.AES.Encrypt (Schedule, Text);
+            if SMB.AES.Decrypt (Schedule, Cipher) /= Text then
+               raise Program_Error with "AES does not come back";
+            end if;
+            for I in Text'Range loop
+               Key (I) := Key (I) xor Text (I);
+               Key (16 + I) := Key (16 + I) xor Cipher (I);
+            end loop;
+            Text := Cipher;
+         end loop;
+         Checks := Checks + 1;
+      end;
+   end Test_AES_Decryption;
+
    procedure Run is
    begin
       Checks := 0;
       Test_Hash;
       Test_HMAC;
       Test_PBKDF2;
+      Test_AES_Decryption;
+      Test_N_Fold;
+      Test_String_To_Key;
+      Test_CTS;
+      Test_Encryption;
       Ada.Text_IO.Put_Line
-        ("Kerberos primitives:" & Checks'Image & " known answers passed");
+        ("Kerberos encryption:" & Checks'Image & " checks passed");
    end Run;
 end Kerberos_Crypto_Tests;

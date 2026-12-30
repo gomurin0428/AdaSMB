@@ -8,10 +8,11 @@ replace a successful GNATprove run.
 
 ## Executable proof scope
 
-`proof.gpr` explicitly includes twenty-five units (twenty-four bodies plus
+`proof.gpr` explicitly includes twenty-six units (twenty-five bodies plus
 `SMB`'s types). These are the implementations called by `SMB.Client` and
-`SMB.Transport`, not a parallel model (`SMB.SHA1` is not called yet: it is
-for the Kerberos logon of [kerberos-design.md](kerberos-design.md)). It also includes the specification
+`SMB.Transport`, not a parallel model (`SMB.SHA1` and
+`SMB.Kerberos_Crypto` are not called yet: they are for the Kerberos logon of
+[kerberos-design.md](kerberos-design.md)). It also includes the specification
 packages (`SMB.Spec` and its children, ghost code; see "Complete functional
 specifications" below), proved free of run-time errors like the rest.
 
@@ -19,12 +20,13 @@ specifications" below), proved free of run-time errors like the rest.
 | --- | --- |
 | `SMB` | Fixed-width integers, bytes, frame limit and statuses |
 | `SMB.Crypto` | MD4, MD5, SHA-256, SHA-512, HMACs and digest comparison; the four hashes against RFC 1320, RFC 1321 and FIPS 180-4 (`SMB.Spec.MD4`, `SMB.Spec.MD5`, `SMB.Spec.SHA2`), the HMACs run-time safety; not cryptographic hardness |
-| `SMB.AES` | AES-128 and AES-256 encryption with a computed S-box, for SMB 3.1.1; run-time safety, not cryptographic hardness or timing |
+| `SMB.AES` | AES-128 and AES-256 with a computed S-box, for SMB 3.1.1 (encryption) and Kerberos (both directions); run-time safety, not cryptographic hardness or timing |
 | `SMB.AES.CMAC` | AES-128-CMAC, one-shot and incremental, for SMB 3.1.1 signing; run-time safety, the `Ready`/`Length` contracts and a wiped context after `Finish`, not cryptographic hardness or timing |
 | `SMB.AES.CCM` | AES-CCM with a 16- or 32-byte key and SMB's 11-byte nonce and 16-byte tag, in place, for SMB 3.x encryption; run-time safety and all-zero data after a rejected tag, not cryptographic hardness or timing |
 | `SMB.AES.GCM` | AES-GCM with a 16- or 32-byte key and SMB's 12-byte nonce and 16-byte tag, in place, for SMB 3.1.1 encryption, and GMAC (GCM with no data), one-shot and incremental, for SMB 3.1.1 AES-GMAC signing; run-time safety, all-zero data after a rejected tag, and for GMAC the `Ready`/`Length` contracts and a wiped context after `Finish`, not cryptographic hardness or timing |
 | `SMB.KDF` | SMB 3.1.1 signing, encryption and decryption key derivation (SP 800-108, HMAC-SHA256), 128- or 256-bit, with every length fixed by its types; run-time safety, not cryptographic hardness |
 | `SMB.SHA1` | SHA-1, HMAC-SHA1 and PBKDF2 with it, for Kerberos' AES encryption types; run-time safety, not cryptographic hardness |
+| `SMB.Kerberos_Crypto` | Kerberos' encryption types 17 and 18 (RFC 3961 and RFC 3962), in place: the password's key, encryption and checksums under the keys of a usage; run-time safety and all-zero data after a rejected checksum, not cryptographic hardness or timing |
 | `SMB.Core_Text` | Strict UTF-8/UTF-16 conversion, NTLM ASCII username uppercase; exact lexical path/share acceptance, byte-preserving slash normalization, and zeroed invalid-path output |
 | `SMB.Core_NTLM` | Strict DER/SPNEGO challenge extraction, directional mechanism-list MIC and final-token validation |
 | `SMB.Core_Auth` | Bounded credential preflight, Type 2/security-buffer/AV validation, NTLMv2 proof, Type 3 and its MIC, session key and SPNEGO output |
@@ -373,7 +375,8 @@ Where each unit stands, from the survey at 0.4.0 and the phases since:
   context's states and the preauth step against the specification on
   604 and 34,793 calls.
 * **Outputs not stated:** every MAC, cipher and derived key (`Crypto`'s
-  HMACs, `AES` and its modes, `KDF`, `SHA1`), the signatures (`Core_Wire`'s `Sign`,
+  HMACs, `AES` and its modes, `KDF`, `SHA1`,
+  `Kerberos_Crypto`), the signatures (`Core_Wire`'s `Sign`,
   `Compute_Signature` and `Verify_Signature` and their SMB 3.1.1 forms,
   `Core_Request.Sign_Packet`) and `Core_Wire.GMAC_Nonce`,
   and `Core_Auth`'s NTLMv2 response, Type 3 message
