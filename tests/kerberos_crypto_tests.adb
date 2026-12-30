@@ -405,6 +405,113 @@ package body Kerberos_Crypto_Tests is
       end;
    end Test_Encryption;
 
+   --  Whole messages and checksums from the tests of MIT krb5
+   --  (src/lib/crypto/crypto_tests, t_decrypt.c and t_cksums.c): the RFCs give
+   --  none, nor any key of a usage. Random is the confounder that the
+   --  published message decrypts to.
+   procedure Test_Published_Messages is
+      function Protocol_Key (Value : String) return Kerberos.Protocol_Key is
+         Key : constant SMB.Bytes := Hex (Value);
+         Result : Kerberos.Protocol_Key :=
+           (Kind => (if Key'Length = 16 then Kerberos.AES_128
+                     else Kerberos.AES_256),
+            Value => (others => 16#A5#));
+      begin
+         Result.Value (Key'Range) := Key;
+         return Result;
+      end Protocol_Key;
+
+      procedure Check_Message
+        (Key : String;
+         Usage : Kerberos.Key_Usage;
+         Plain, Random, Sealed : String)
+      is
+         Data : SMB.Bytes := Hex (Sealed);
+         Authentic : Boolean;
+      begin
+         Kerberos.Open (Protocol_Key (Key), Usage, Data, Authentic);
+         Checks := Checks + 1;
+         if not Authentic then
+            raise Program_Error with "a published message does not open";
+         end if;
+         Check (Data (0 .. Data'Last - 12), Hex (Random) & ASCII (Plain),
+                "published message opened");
+         Kerberos.Seal (Protocol_Key (Key), Usage, Hex (Random), Data);
+         Check (Data, Hex (Sealed), "published message sealed");
+      end Check_Message;
+   begin
+      Check_Message
+        ("98450e3f3baa13f5c99beb936981b06f", 1, "1",
+         "ad7323404be6a6050419afeea869e71d",
+         "f86742f537b35dc2174a4dbaa920faf9042090b065e1ebb1cad9a65394");
+      Check_Message
+        ("9062430c8cda3388922e6d6a509f5b7a", 2, "9 bytesss",
+         "94b491f481485b9a0678cd3c4ea386ad",
+         "68fb9679601f45c78857b2bf820fd6e53eca8d42fd4b1d7024a09205abb7cd2e"
+         & "c26c355d2f");
+      Check_Message
+        ("033ee6502c54fd23e27791e987983827", 3, "13 bytes byte",
+         "0f3cd5bca51793d06cf4cbf968ff4c09",
+         "ec366d0327a933bf49330e650e49bc6b974637fe80bf532fe51795b4809718e6"
+         & "194724db948d1fd637");
+      Check_Message
+        ("dceeb70b3de76562e689226c76429148", 4,
+         "30 bytes bytes bytes bytes byt", "bd251a0c5c1da48d996e66536ed9d8b8",
+         "c96081032d5d8eeb7e32b4089f789d0faa481dea74c0f97cbf3146ddfcf8e800"
+         & "156ecb532fc203e30ff600b63b350939fece510f02d7ff1e7bac");
+      Check_Message
+        ("b9477e1ff0329c0050e20ce6c72d2dff27e8fe541ab0954429a9cb5b4f7b1e2a",
+         1, "1", "f0ad2bfa4f8793778c7c696984f26cdf",
+         "406150b97aeb76d43b36b62cc1ecdfbe6f40e95755e0beb5c27825f3a4");
+      Check_Message
+        ("b1ae4cd8462aff1677053cc9279aac30b796fb81ce21474dd3ddbcfea4ec76d7",
+         2, "9 bytesss", "99201e21f348a16c5a0b13a70e7ce5b2",
+         "09957aa25fcaf88f7b39e4406e633012d5fea21853f6478da7065caef41fd454"
+         & "a40824eec5");
+      Check_Message
+        ("e5a72be9b7926c1225bafef9c1872e7ba4cdb2b17893d84abd90acdd8764d966",
+         3, "13 bytes byte", "303c559dca743b6a2e4482adf2c4a86c",
+         "d8f1aafeec84587cc3e700a774e56651a6d693e174ec4473b5e6d96f80297a65"
+         & "3fb818ad893e719f96");
+      Check_Message
+        ("f1c795e9248a09338d82c3f8d5b567040b0110736845041347235b1404231398",
+         4, "30 bytes bytes bytes bytes byt",
+         "e45ca518b42e266ad98e165e706ffb60",
+         "d1137a4d634cfece924dbc3bf6790648bd5cff7de0e7b99460211d0daef3d79a"
+         & "295c688858f3b34b9cbd6eebae81daf6b734d4d498b6714f1c1d");
+      Check
+        (Kerberos.Checksum
+           (Protocol_Key ("9062430c8cda3388922e6d6a509f5b7a"), 3,
+            ASCII ("eight nine ten eleven twelve thirteen")),
+         Hex ("01a4b088d45628f6946614e3"), "published AES-128 checksum");
+      Check
+        (Kerberos.Checksum
+           (Protocol_Key
+              ("b1ae4cd8462aff1677053cc9279aac30"
+               & "b796fb81ce21474dd3ddbcfea4ec76d7"), 4, ASCII ("fourteen")),
+         Hex ("e08739e3279e2903ec8e3836"), "published AES-256 checksum");
+   end Test_Published_Messages;
+
+   --  A message without text: only the confounder, as one block, and the
+   --  checksum. The longest message is left to the comparison with Python.
+   procedure Test_Empty_Text is
+      Key : Kerberos.Protocol_Key;
+      Data : SMB.Bytes (1 .. Kerberos.Overhead);
+      Authentic : Boolean;
+   begin
+      for Kind in Kerberos.Encryption_Type loop
+         Key := (Kind => Kind, Value => (others => 1));
+         Data := (others => 0);
+         Kerberos.Seal (Key, 1, (others => 16#C3#), Data);
+         Kerberos.Open (Key, 1, Data, Authentic);
+         Checks := Checks + 1;
+         if not Authentic then
+            raise Program_Error with "an empty message does not open";
+         end if;
+         Check (Data (1 .. 16), (1 .. 16 => 16#C3#), "empty text");
+      end loop;
+   end Test_Empty_Text;
+
    --  FIPS 197 appendix B and C, backwards; then 1,000 blocks each way under
    --  keys that change with every block.
    procedure Test_AES_Decryption is
@@ -456,6 +563,8 @@ package body Kerberos_Crypto_Tests is
       Test_String_To_Key;
       Test_CTS;
       Test_Encryption;
+      Test_Published_Messages;
+      Test_Empty_Text;
       Ada.Text_IO.Put_Line
         ("Kerberos encryption:" & Checks'Image & " checks passed");
    end Run;
