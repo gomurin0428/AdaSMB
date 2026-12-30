@@ -132,11 +132,12 @@ Rules:
   alone does not tell that from a request that somebody changed on its way.
   With the password's key it opens for every account that has the same
   password: for the user's other account, or for one in another realm, where
-  somebody else may own the server's name (RFC 6806 13.1). So a KDC that says
-  in the ticket's flags that it can confirm the request must have done so,
-  and only then its names count. From any other KDC the client accepts the
-  names that it asked for, in any letter case of A to Z, but neither the DNS
-  name of the realm for its NetBIOS name nor the account's name for an alias.
+  somebody else may own the server's name (RFC 6806 13.1). So the KDC's names
+  count only if it has confirmed the request, and one that says in the
+  ticket's flags that it can do so must have done it. From any other KDC the
+  client accepts the names that it asked for, in any letter case of A to Z,
+  but neither the DNS name of the realm for its NetBIOS name nor the account's
+  name for an alias.
 * The encryption type of that part and of the session key must be ones that
   were offered. The KDC chooses the ticket's own type by the server's key,
   and the client never looks at it.
@@ -281,7 +282,8 @@ function Last_Kerberos_Error (Client : Connection) return Natural;
 ```
 
 * `Realm` is the domain's DNS name, in any letter case. The NetBIOS name
-  will do with a `KDC` that confirms requests.
+  will do with a `KDC` that confirms requests, but is weaker: see the security
+  notes.
 * `KDC` is a domain controller's name or address, by default `Realm`.
 * `Service_Host` is the server's name in the ticket, by default the `Host`
   given to `Connect`.
@@ -306,9 +308,14 @@ Existing calls do not change.
   controller. NTLMv2 has the same weakness, and only the server's
   administrator can prevent it.
 * Somebody who changes an AS-REQ on its way is found out if the KDC confirms
-  requests. With any other KDC the client only notices changed names.
-  Somebody can take type 18 out of the request then, or shorten the ticket's
-  life.
+  requests. With any other KDC the client only notices names that differ in
+  more than the letter case of A to Z. Somebody can take type 18 out of the
+  request then, shorten the ticket's life or, where the KDC's names are
+  case-sensitive, change Alice into alice.
+* A confirmation says that this KDC has received this request, not which
+  domain it serves. Somebody can pass on a request for a NetBIOS name to
+  another domain with that name. If the user has the same password there, the
+  logon ends there. A DNS name belongs to one domain.
 * What the KDC and the server send is parsed with bounds: 128 KiB for a
   message from the KDC, 65,535 bytes for a token.
 * The password, the keys and the plain text of tickets are wiped, as the
