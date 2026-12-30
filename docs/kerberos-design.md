@@ -1,0 +1,317 @@
+# Kerberos design
+
+This is the plan for logging on with Kerberos. It is a design target, not
+evidence that anything below is implemented or proved. The maintainer
+approved it on 2026-12-30.
+
+## Why
+
+* AdaSMB logs on with NTLMv2 only, and NTLM is on its way out. Microsoft's
+  current target for turning network NTLM off by default is the next major
+  release of Windows Server and Windows, "subject to change"
+  ([FAQ](https://techcommunity.microsoft.com/blog/windows-itpro-blog/retiring-ntlm-frequently-asked-questions/4550522)).
+  The same FAQ says that third-party SMB clients go on working if they can
+  negotiate Kerberos.
+* Some logons fail today: to a server whose administrator blocks NTLM, to a
+  Samba with `ntlm auth = disabled`, and for every member of
+  [Protected Users](https://learn.microsoft.com/en-us/windows-server/security/credentials-protection-and-management/protected-users-security-group).
+* With Kerberos the client knows which server answers, because only the
+  holder of the service's key can open the ticket. NTLM cannot tell. The
+  session key is a random number, not something derived from the password.
+* The NTLMv2 logon takes ASCII user names only. Kerberos takes any.
+
+The maintainer's articles describe both protocols, when Windows falls back
+from one to the other, and how a company moves off NTLM:
+[NTLM vs Kerberos](https://comcomponent.com/en/blog/ntlm-kerberos-explained/)
+and
+[NTLM Deprecation](https://comcomponent.com/en/blog/ntlm-deprecation-audit-migration/).
+
+## Decisions
+
+1. **A user name and a password, in one realm.** Realm means the Active
+   Directory domain. No keytab, no ticket cache, no trust between domains
+   yet.
+2. **A call of its own, and no fallback in either direction.** The caller
+   chooses `Authenticate` (NTLMv2) or `Authenticate_Kerberos`. A failed
+   Kerberos logon is an error that says why. Windows falls back to NTLM
+   without showing it to the user, which is why so much NTLM is left. The
+   client offers the server nothing but Kerberos, so no server can steer
+   it to NTLM.
+3. **Written in Ada and SPARK, like the rest of the library**, so it runs
+   wherever the library runs. The other way is to let the system do it:
+   SSPI on Windows, GSS-API elsewhere. That is much less code and can log
+   on as the current user, the computer or a gMSA without a password. But
+   it exists only where the system has it, and nothing about it can be
+   proved here. It can come later as a second source of the same token.
+4. **AES only**: encryption types 18 (AES-256) and 17 (AES-128). No RC4 and
+   no DES. An account without AES keys gets the KDC's error 14.
+5. **The KDC by name, over TCP.** The caller may name it. The default is the
+   realm's DNS name, which in Active Directory resolves to the domain
+   controllers. Like `Connect`, the client uses the name's first address.
+   GNAT's run-time has no SRV lookups.
+6. **The KDC's clock counts, not the client's.** Windows and MIT krb5 make up
+   for a client clock that is wrong, so nobody expects a logon to fail on
+   it. A device without a battery-backed clock depends on it.
+7. **Proof at today's level**: no run-time errors, and the stated length and
+   initialization contracts. The functional specifications of the new
+   hash and cipher code join phases 5 and 6 of
+   [platinum-design.md](platinum-design.md).
+
+## What was checked
+
+On 2026-12-30, with a Python prototype that takes only AES, HMAC, PBKDF2,
+CMAC and the AEAD modes from a library:
+
+* **Samba 4.19.5 as an Active Directory domain controller**: password, ticket
+  for the realm, ticket for the server, one SESSION_SETUP, encrypted
+  TREE_CONNECT. It also works with `ntlm auth = disabled`, where NTLM gets
+  STATUS_NTLM_BLOCKED.
+* **Windows 11 Enterprise 24H2 (build 26100.9974) as the SMB server**, in
+  Windows Sandbox, with a ticket that the prototype made itself. The server
+  belongs to no domain; see [Testing](#testing).
+
+| Fact | Samba | Windows |
+| --- | --- | --- |
+| One SESSION_SETUP is enough: accept-completed, mechanism MS-KRB5, no mechListMIC | yes | yes |
+| The AP-REP brings a subkey, and that is the session key | yes | yes |
+| Without mutual authentication the client's subkey is the session key | yes | yes |
+| Signing key and AES-128 cipher keys come from its first 16 bytes | yes | yes |
+| AES-256 cipher keys come from all 32 bytes, and 16 are refused | yes | yes |
+| A client clock that is wrong (90 minutes, a day, ten years) works when corrected as below | yes | not tried |
+| A clock that differs by ten minutes gets error 37, in a response with STATUS_MORE_PROCESSING_REQUIRED | yes | yes |
+| A ticket that the server cannot open | STATUS_LOGON_FAILURE | error 41, in the same way |
+| The session ends when the ticket does, with STATUS_NETWORK_SESSION_EXPIRED | yes | yes |
+
+* Names, against Samba: a user with a Japanese or German name and a
+  Japanese password, another letter case of the user, the realm in lower
+  case, and the server's name in upper case or without its domain all work.
+  An IP address gives error 7.
+* **Not checked**: SMB 2.1, a Windows domain controller, Windows Server,
+  other vendors' servers.
+
+## The exchange with the KDC
+
+RFC 4120 over TCP port 88, one connection per request. A message has a
+4-byte length in front, the same bytes as an SMB frame's header, so
+`SMB.Transport` can carry it.
+
+1. AS-REQ without preauthentication, for `krbtgt/<realm>`. Options:
+   `canonicalize` only. `till` is 19700101000000Z, which asks for the
+   longest lifetime the KDC allows (5.4.1).
+2. KRB-ERROR 25 (preauthentication required). Its ETYPE-INFO2 names the
+   encryption type, the salt and the iteration count, and its `stime` the
+   KDC's time. An account that needs no preauthentication gets its AS-REP
+   here, and that names them instead.
+3. AS-REQ with the time encrypted under the password's key (key usage 1).
+4. AS-REP (key usage 3): the ticket for the realm and its session key.
+5. TGS-REQ for `cifs/<server>`, with an authenticator (key usage 7) that
+   covers the request (key usage 6).
+6. TGS-REP (key usage 8): the ticket for the server and its session key.
+
+Rules:
+
+* The nonce, the message type and the service name of each answer must be
+  the request's (the name in any letter case), and the encryption type one
+  that was offered. A KDC that answers with a ticket for another realm (a
+  referral) is an error that names the realm.
+* The user name and realm of the AS-REP are used from then on. The KDC
+  corrects their letter case, and the server compares.
+* The iteration count must be 4,096 to 100,000. It comes unauthenticated,
+  and a low one would make the password cheaper to guess, a high one block
+  the client.
+* **Time.** The encrypted time in step 3 is the local clock plus the
+  difference to `stime`, which nobody has authenticated. Afterwards the
+  difference comes from `authtime` in the AS-REP, which only the holder of
+  the password's key can write (3.1.5). The system's clock is never set.
+* The name in `cifs/<server>` is the `Host` given to `Connect`, or
+  `Service_Host`. Active Directory treats `HOST/<server>`, which every
+  member has, as covering `cifs`. An alias or an IP address works only if
+  the administrator has registered it; otherwise the caller connects to
+  the alias or address and passes the server's real name as
+  `Service_Host`.
+
+## The logon on the SMB server
+
+* The token is a NegTokenInit that offers MS-KRB5 (1.2.840.48018.1.2.2) and
+  KRB5 (1.2.840.113554.1.2.2), with the AP-REQ inside. A ticket carries the
+  user's groups, so the token can be large. The limit stays at the 65,535
+  bytes that SESSION_SETUP can hold.
+* The AP-REQ asks for mutual authentication. Its authenticator (key usage
+  11) has the checksum of RFC 4121 4.1.1 (no delegation, no channel
+  binding), a subkey and a sequence number.
+* The response must be STATUS_SUCCESS, with accept-completed and an AP-REP
+  (key usage 12) that returns the authenticator's time, or the logon fails.
+  A mechListMIC would be ignored: it protects the choice of mechanism, only
+  one is offered, and the response's signature covers it.
+* The session key is the AP-REP's subkey or, without one, the client's.
+* An error leaves the connection closed, as a failed NTLMv2 logon does.
+
+### Keys (MS-SMB2 3.2.5.3.1)
+
+* SessionKey is the first 16 bytes of the session key. The signing key and
+  the AES-128 ciphers' keys come from it, and SMB 2.1 signs with it.
+* FullSessionKey is all of it. The AES-256 ciphers' keys come from that.
+* For NTLMv2 the two are the same 16 bytes, so nothing changes there.
+
+### When the ticket ends
+
+Active Directory's tickets last ten hours by default, and four for members
+of Protected Users. From then on the server refuses requests with
+STATUS_NETWORK_SESSION_EXPIRED. The first version reports that, and the
+caller connects again. An NTLMv2 session has no such end, so a program that
+keeps a connection open for days must be ready for it; the README will say
+so. Logging on again on the same connection, which keeps the files open, is
+the first thing to add afterwards.
+
+## Errors
+
+A Kerberos error says what to repair, so the exception's message gives its
+number and meaning, and `Last_Kerberos_Error` the number. Nobody has
+authenticated these errors, so they only make a logon fail. The one other
+use is the time in step 3 above.
+
+| Error | From | Meaning |
+| --- | --- | --- |
+| 6 | KDC | unknown user |
+| 7 | KDC | no account has the name `cifs/<server>`: an alias, an address |
+| 14 | KDC | the user's or the server's account has no AES key |
+| 18 | KDC | the account is disabled, locked or expired |
+| 23 | KDC | the password has expired or must be changed |
+| 24 | KDC | wrong password |
+| 37 | server | its clock differs from the KDC's by more than five minutes |
+| 41 | server | it cannot open the ticket: the name belongs to another account |
+
+A server need not say so much: for a ticket it cannot open, Samba only
+refuses the logon. Windows clients answer error 37 with a second try under
+the server's time (MS-KILE 3.2.5.8). The first version only reports it.
+
+## New cryptography
+
+| Primitive | Used for | Vectors |
+| --- | --- | --- |
+| SHA-1, HMAC-SHA1 | integrity of every encrypted part (12 bytes), PBKDF2 | FIPS 180-4, RFC 2202 |
+| PBKDF2-HMAC-SHA1 | the password's key | RFC 6070, RFC 3962 B |
+| n-fold, DR and DK | the password's key and the keys per usage | RFC 3961 A.1, RFC 3962 B |
+| AES decryption | reading what the KDC and the server encrypted | FIPS 197 |
+| CBC with ciphertext stealing | the encryption itself | RFC 3962 B |
+
+Each also gets a comparison with Python's `cryptography`, as the other
+primitives have. The inverse S-box is computed, not looked up. SHA-1 is
+broken for signatures but not in HMAC; the encryption types that use SHA-2
+instead (RFC 8009) can come later.
+
+## Units
+
+New, all in SPARK:
+
+* `SMB.SHA1`, `SMB.Kerberos_Crypto`: the table above.
+* `SMB.Core_DER`: a bounded reader and a writer that fills its buffer from
+  the end, so that no length is needed in advance.
+* `SMB.Core_Kerberos`: the messages.
+* `SMB.Core_KDC`: the exchange with the KDC as a state machine without
+  input or output.
+
+Extended:
+
+* `SMB.AES` (decryption), `SMB.KDF` (a 32-byte key).
+* `SMB.Core_Client` and `SMB.Engine`: a logon in one round. With NTLMv2 the
+  key is known before the last request is sent. With Kerberos it arrives in
+  the very response whose signature it verifies, so the new transition
+  reads the token, checks the AP-REP, installs the key, verifies the
+  signature, and only then is the session authenticated.
+* `SMB.Client`: the connection to the KDC, the new call, wiping the password
+  and the keys.
+
+## Public API
+
+```ada
+procedure Authenticate_Kerberos
+  (Client : in out Connection;
+   User, Password : String;
+   Realm : String;
+   KDC : String := "";
+   KDC_Port : Positive := 88;
+   Service_Host : String := "");
+
+function Last_Kerberos_Error (Client : Connection) return Natural;
+```
+
+* `Realm` is the domain's DNS name, in any letter case.
+* `KDC` is a domain controller's name or address, by default `Realm`.
+* `Service_Host` is the server's name in the ticket, by default the `Host`
+  given to `Connect`.
+
+Existing calls do not change.
+
+## Security notes
+
+* Someone who records the exchange with the KDC can guess the password
+  offline, as with NTLMv2. Here each guess costs at least 4,096 iterations.
+  Only FAST or a certificate prevents it.
+* Someone who replays a recorded logon does not get the session key, so the
+  session is of no use to them.
+* What the KDC and the server send is parsed with bounds: 128 KiB for a
+  message from the KDC, 65,535 bytes for a token.
+* The password, the keys and the plain text of tickets are wiped, as the
+  NTLMv2 secrets are.
+
+## Testing
+
+* The vectors and comparisons above, and unit tests on recorded and on
+  hostile messages.
+* **A small KDC in Python** for the tests. It can also misbehave: another
+  nonce, another service, a referral, a bad iteration count, a wrong clock,
+  no preauthentication (Samba 4.19.5 asks every account for it).
+* **Samba as a domain controller on the Linux runner**, with NTLM disabled:
+  every cipher, SMB 3.1.1 and 2.1, the errors above.
+* **Windows Server on the Windows runner**, without a domain. A stand-alone
+  Windows takes tickets under a key made from a password, and it needs no
+  restart for that, which a runner could not do:
+
+  ```
+  ksetup /setmachpassword <password>
+  ksetup /addkdc ADASMB.TEST 127.0.0.1
+  ksetup /setrealm ADASMB.TEST
+  ksetup /mapuser * *
+  Restart-Service LanmanServer
+  ```
+
+  The test KDC encrypts its tickets with that key: the password's, under the
+  salt `WORKGROUPhost<computer name in lower case>.workgroup` until the next
+  restart. This worked in Windows Sandbox with Windows 11. That it works on
+  the runner's Windows Server 2025 is an assumption until phase 6.
+* Windows Sandbox runs the same test on a developer's PC, unattended, with
+  the `wsb` command. The sandbox needs a network adapter, or its SMB server
+  does not listen.
+
+## Phases
+
+Each phase is one or more pull requests, each with its proofs passing.
+
+1. This document.
+2. SHA-1, HMAC-SHA1 and PBKDF2.
+3. AES decryption, ciphertext stealing and the Kerberos key derivation.
+4. DER and the messages.
+5. The exchange with the KDC, tested with the Python KDC and with Samba.
+6. The logon, tested against Samba without NTLM and against Windows.
+7. README, protocol.md and assurance.md. A release when the maintainer
+   asks for one.
+
+## Later
+
+* Logging on again on the same connection when the ticket ends.
+* The second try after error 37.
+* Accounts in another domain of the same forest (referrals).
+* A keytab, a ticket shared by several connections, the current Windows user
+  through SSPI.
+* IAKerb and LocalKDC, Microsoft's Kerberos for clients that cannot reach a
+  domain controller and for local accounts. Both are in preview
+  (FAQ above). `SMB.Core_KDC` has no input or output so that it can also
+  run through the SMB server, as IAKerb does.
+
+## Open question
+
+* **A Windows domain controller.** Samba and the test's own KDC are the only
+  ones covered. Trying a Windows one needs a virtual machine with an
+  evaluation copy of Windows Server, or somebody's domain. Proposed: say so
+  in the README until somebody has tried it.
