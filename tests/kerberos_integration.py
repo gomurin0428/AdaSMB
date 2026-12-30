@@ -262,16 +262,12 @@ def says(message: bytes):
     return serve
 
 
-def nobody() -> str:
-    """The number of a port where nobody listens"""
-    with socket.create_server((HOST, 0)) as listener:
-        return str(listener.getsockname()[1])
-
-
 def user(**options) -> Account:
     return new_user(USER.encode(), PASSWORD.encode(), REALM.encode(), **options)
 
 
+SILENT = socket.socket()  # It keeps its port, but does not listen.
+SILENT.bind((HOST, 0))
 SOUND = {"logged on": "signed", "share": "share"}
 KDC_ERROR, SERVER_ERROR = "Kerberos error {} from the KDC", "Kerberos error {} from the server"
 MORE = unsigned(status=MORE_PROCESSING)
@@ -348,7 +344,7 @@ CASES = (
      {"kdc_side": says((200_000).to_bytes(4, "big") + bytes(200_000))}),
     ("2 MiB", malformed(f"KDC {HOST}: SMB response frame length is outside the limit"),
      {"kdc_side": says(b"\0\x20\0\0")}),
-    ("no KDC", unreachable(HOST), {"KDC_PORT": nobody()}),
+    ("no KDC", unreachable(HOST), {"KDC_PORT": str(SILENT.getsockname()[1])}),
     ("no such KDC", unreachable("kdc.invalid"), {"KDC": "kdc.invalid"}),
     ("the KDC hangs up", unreachable(HOST, "peer closed SMB connection"),
      {"kdc_side": receive}),
