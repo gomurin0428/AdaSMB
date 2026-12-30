@@ -206,6 +206,7 @@ make ccm-test               # AES-CCM (128- and 256-bit keys) against Python's c
 make gcm-test               # AES-GCM (128- and 256-bit keys) against Python's cryptography package
 make kdf-test               # SMB 3.1.1 key derivation against Python's cryptography
 make sha1-test              # SHA-1, HMAC-SHA1 and PBKDF2 (for Kerberos) against Python's hashlib
+make kerberos-crypto-test   # Kerberos' AES encryption against Python's cryptography package
 make signing-test           # SMB 2.1 and 3.1.1 (CMAC and GMAC) signing and tamper rejection against Python
 make clock-test             # FILETIME for every day, second and 100 ns fraction
 make check                  # warnings as errors and dependency checks (with stack-check)
@@ -247,7 +248,7 @@ mutant the tests do not notice then goes to GNATprove, which proves the
 mutated unit ([`tests/mutant_prove.py`](tests/mutant_prove.py)). A change that
 neither notices is a surviving mutant. When `test_suite` misses a mutant of a
 unit that a comparison test covers (NTLM, hashes, PBKDF2, AES, AES-CMAC, AES-CCM,
-AES-GCM, the key derivation and signing, UTF conversion, the clock),
+AES-GCM, the key derivation and signing, Kerberos' encryption, UTF conversion, the clock),
 [`tests/mutant_tests.py`](tests/mutant_tests.py) also runs that comparison test, so only the mutants that every applicable test
 misses survive. The unmutated baseline runs every comparison test, so
 `make mutation` and `make mutation-diff` need what those tests need, including
@@ -299,11 +300,11 @@ test does not prove cryptographic strength or constant-time behavior, and
 MD4/MD5 are not recommended for new designs beyond NTLM compatibility.
 
 `make aes-test` needs Python's `cryptography` package, also test-only. It
-compares AES-128 and AES-256 encryption (for the SMB 3.1.1 work) on the FIPS
-197 examples and SP 800-38A's AES-256 example, and for each key length on
-every single-bit key and plaintext, every S-box input and seeded random
-blocks. The S-box is computed rather than looked up, so no table index depends
-on secret data; that is a coding rule, not a tested or proved property.
+compares AES-128 and AES-256 encryption and decryption on the FIPS 197
+examples and SP 800-38A's AES-256 example, and for each key length on every
+single-bit key and plaintext, every S-box input and seeded random blocks. The
+S-box is computed rather than looked up, so no table index depends on secret
+data; that is a coding rule, not a tested or proved property.
 
 `make cmac-test` compares AES-128-CMAC, the SMB 3.1.1 signing MAC, with the
 same package: the RFC 4493 and NIST examples; every length up to five blocks
@@ -349,9 +350,15 @@ three labels, as 16-byte keys and as the 32-byte keys AES-256 needs.
 and `hmac`: the vectors of RFC 2202 and RFC 6070, every message length up to
 200 bytes and the lengths around larger block boundaries up to the frame
 limit, every length of a derived key, and seeded random passwords and salts.
-They are there for the Kerberos logon that
-[docs/kerberos-design.md](docs/kerberos-design.md) plans; nothing in the
-library uses them yet.
+
+`make kerberos-crypto-test` compares Kerberos' AES encryption (types 17 and
+18, RFC 3962) with AES-CBC from the same `cryptography` package and with
+`hashlib`: every key usage, every length of plain text up to 100 bytes and the
+lengths around larger block boundaries up to the frame limit, the keys of
+seeded random passwords, and n-fold (RFC 3961) for pairs of lengths. A changed
+message must be rejected with the data zeroed. These primitives are for the
+Kerberos logon that [docs/kerberos-design.md](docs/kerberos-design.md) plans;
+the library does not use them yet.
 
 The example takes the host, share and path as arguments, but not the
 password. It reads the `SMB_USER`, `SMB_DOMAIN` and `SMB_PASSWORD` environment

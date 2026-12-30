@@ -7,6 +7,7 @@ with SMB.AES.CMAC;
 with SMB.AES.GCM;
 with SMB.Crypto;
 with SMB.KDF;
+with SMB.Kerberos_Crypto;
 with SMB.SHA1;
 with SMB.Core_NTLM;
 with SMB.Core_Negotiate;
@@ -119,8 +120,8 @@ procedure Crypto_Probe is
 
    --  A 16-byte key is AES-128 and a 32-byte key AES-256. The key is
    --  expanded with the bounds Hex gives it (1 ..) and again from zero, and
-   --  each schedule is used twice, to check that encrypting leaves it
-   --  intact.
+   --  each schedule is used twice in each direction, to check that using it
+   --  leaves it intact.
    procedure Check_AES (Key, Plain, Cipher : SMB.Bytes) is
       Schedule : SMB.AES.Key_Schedule;
       Zero_Based : constant SMB.Bytes (0 .. Key'Length - 1) := Key;
@@ -142,6 +143,9 @@ procedure Crypto_Probe is
          for Repeat in 1 .. 2 loop
             if SMB.AES.Encrypt (Schedule, Plain_Block) /= Cipher_Block then
                raise Program_Error with "AES mismatch";
+            end if;
+            if SMB.AES.Decrypt (Schedule, Cipher_Block) /= Plain_Block then
+               raise Program_Error with "AES decryption mismatch";
             end if;
          end loop;
       end loop;
@@ -635,6 +639,129 @@ procedure Crypto_Probe is
       end if;
    end Check_PBKDF2;
 
+   --  A 16-byte key is AES-128 (encryption type 17) and a 32-byte key
+   --  AES-256 (18). What the unused half of an AES-128 key holds must not
+   --  matter.
+   function Protocol_Key
+     (Key : SMB.Bytes) return SMB.Kerberos_Crypto.Protocol_Key is
+   begin
+      if Key'Length = 16 then
+         return Result : SMB.Kerberos_Crypto.Protocol_Key :=
+           (SMB.Kerberos_Crypto.AES_128, (others => 16#A5#))
+         do
+            Result.Value (0 .. 15) := Key;
+         end return;
+      elsif Key'Length = 32 then
+         return (SMB.Kerberos_Crypto.AES_256, Key);
+      end if;
+      raise Program_Error with "invalid Kerberos key";
+   end Protocol_Key;
+
+   procedure Check_String_To_Key
+     (Password, Salt : SMB.Bytes; Iterations : Positive; Expected : SMB.Bytes)
+   is
+      Key : constant SMB.Kerberos_Crypto.Protocol_Key :=
+        SMB.Kerberos_Crypto.String_To_Key
+          ((if Expected'Length = 16 then SMB.Kerberos_Crypto.AES_128
+            else SMB.Kerberos_Crypto.AES_256),
+           Password, Salt, Iterations);
+   begin
+      if Key.Value (0 .. Expected'Length - 1) /= Expected then
+         raise Program_Error with "string-to-key mismatch";
+      end if;
+   end Check_String_To_Key;
+
+   --  Seals Plain and opens it, ending at Natural'Last and, up to 4,096
+   --  bytes, at the lower bounds 0 and 7. There Open must also reject the
+   --  message with its first, its last encrypted and its last byte changed,
+   --  and leave only zeros. Usage_Random is one byte of key usage and then
+   --  the confounder.
+   procedure Check_Kerberos
+     (Key, Usage_Random, Plain, Sealed : SMB.Bytes)
+   is
+      package Kerberos renames SMB.Kerberos_Crypto;
+      Usage : constant Kerberos.Key_Usage :=
+        Kerberos.Key_Usage (Usage_Random (Usage_Random'First));
+      Random : constant Kerberos.Confounder :=
+        Usage_Random (Usage_Random'First + 1 .. Usage_Random'Last);
+      Length : constant Positive := Plain'Length + Kerberos.Overhead;
+      Data : Bytes_Access := null;
+      Authentic : Boolean;
+   begin
+      if Sealed'Length /= Length then
+         raise Program_Error with "invalid Kerberos fixture";
+      end if;
+      for Base in (if Length <= 4096 then 0 else 2) .. 2 loop
+         declare
+            First : constant Natural :=
+              (case Base is
+                  when 0 => 0,
+                  when 1 => 7,
+                  when others => Natural'Last - (Length - 1));
+            subtype Text is Natural range
+              First + 16 .. First + 16 + (Plain'Length - 1);
+
+            procedure Reject (Offset : Natural) is
+            begin
+               Data.all := Sealed;
+               Data (First + Offset) := Data (First + Offset) xor 16#01#;
+               Kerberos.Open (Protocol_Key (Key), Usage, Data.all, Authentic);
+               if Authentic or else (for some B of Data.all => B /= 0) then
+                  raise Program_Error with "accepted a changed message";
+               end if;
+            end Reject;
+         begin
+            Data := new SMB.Bytes (First .. First + (Length - 1));
+            Data.all := (others => 16#5A#);
+            Data (Text) := Plain;
+            Kerberos.Seal (Protocol_Key (Key), Usage, Random, Data.all);
+            if Data.all /= Sealed then
+               raise Program_Error with "Kerberos encryption mismatch";
+            end if;
+            Kerberos.Open (Protocol_Key (Key), Usage, Data.all, Authentic);
+            if not Authentic or else Data (Text) /= Plain then
+               raise Program_Error with "Kerberos decryption mismatch";
+            end if;
+            if Length <= 4096 then
+               Reject (0);
+               Reject (Length - 13);
+               Reject (Length - 1);
+            end if;
+            Free_Bytes (Data);
+         exception
+            when others =>
+               Free_Bytes (Data);
+               raise;
+         end;
+      end loop;
+   end Check_Kerberos;
+
+   procedure Check_Checksum (Key, Usage, Message, Expected : SMB.Bytes) is
+   begin
+      if SMB.Kerberos_Crypto.Checksum
+        (Protocol_Key (Key),
+         SMB.Kerberos_Crypto.Key_Usage (Usage (Usage'First)), Message)
+        /= Expected
+      then
+         raise Program_Error with "Kerberos checksum mismatch";
+      end if;
+   end Check_Checksum;
+
+   procedure Check_Fold (Data, Expected : SMB.Bytes) is
+      Result : SMB.Bytes (1 .. Expected'Length);
+      subtype High is Positive range
+        Natural'Last - (Expected'Length - 1) .. Natural'Last;
+      High_Result : SMB.Bytes (High);
+      High_Data : constant SMB.Bytes
+        (Natural'Last - (Data'Length - 1) .. Natural'Last) := Data;
+   begin
+      SMB.Kerberos_Crypto.N_Fold (Data, Result);
+      SMB.Kerberos_Crypto.N_Fold (High_Data, High_Result);
+      if Result /= Expected or else High_Result /= Expected then
+         raise Program_Error with "n-fold mismatch";
+      end if;
+   end Check_Fold;
+
    procedure Check_MIC (Key : SMB.Bytes; From_Server : Boolean;
                         Expected : SMB.Bytes) is
    begin
@@ -811,6 +938,23 @@ begin
                Check_PBKDF2
                  (Hex (Field (2)), Hex (Field (3)),
                   Positive'Value (Field (4)), Hex (Field (5)));
+            elsif Field (1) = "KS" then
+               Check_String_To_Key
+                 (Hex (Field (2)), Hex (Field (3)),
+                  Positive'Value (Field (4)), Hex (Field (5)));
+            elsif Field (1) = "KE" then
+               Check_Kerberos
+                 (Hex (Field (2)), Hex (Field (3)),
+                  Hex (Field (4)), Hex (Field (5)));
+            elsif Field (1) = "KC" then
+               Check_Checksum
+                 (Hex (Field (2)), Hex (Field (3)),
+                  Hex (Field (4)), Hex (Field (5)));
+            elsif Field (1) = "KF" then
+               if Field (4) /= "-" or else Field (5) /= "-" then
+                  raise Program_Error with "invalid n-fold fixture";
+               end if;
+               Check_Fold (Hex (Field (2)), Hex (Field (3)));
             elsif Field (1) = "M" then
                if Field (5) /= "-" then
                   raise Program_Error with "invalid MIC fixture";

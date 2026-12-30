@@ -1,8 +1,8 @@
---  AES-128 and AES-256 in the encryption direction only (FIPS 197), the
---  block cipher under SMB 3.1.1's AES-CMAC signing and AES-CCM/AES-GCM
---  encryption. Those modes never run the cipher backwards.
+--  AES-128 and AES-256 (FIPS 197), the block cipher under SMB 3.1.1's
+--  AES-CMAC signing and AES-CCM/AES-GCM encryption, which never run it
+--  backwards, and under Kerberos' encryption, whose CBC mode does.
 --
---  The S-box is computed with GF(2^8) arithmetic on bit planes, and
+--  The S-boxes are computed with GF(2^8) arithmetic on bit planes, and
 --  MixColumns doubles a byte by multiplying the reduction constant by the
 --  byte's top bit, so no table index or branch depends on the key or the
 --  data. That is a coding rule, not a proved
@@ -28,6 +28,9 @@ package SMB.AES is
      Post => Ready (Schedule);
 
    function Encrypt (Schedule : Key_Schedule; Plain : Block) return Block
+   with Pre => Ready (Schedule);
+
+   function Decrypt (Schedule : Key_Schedule; Cipher : Block) return Block
    with Pre => Ready (Schedule);
 
 private
