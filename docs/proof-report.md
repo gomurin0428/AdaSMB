@@ -4576,12 +4576,19 @@ tests:
   SMB 3.1.1 with encryption and over SMB 2.1 with signing, 14 logons with other
   names, wrong clocks and errors (one of them the refusal of NTLM), and one
   logon with each cipher and without one.
+* `windows_integration.py` passed on Windows Server 2025 (the CI runner) and on
+  Windows 11 Enterprise 24H2 (build 26100.9974, in Windows Sandbox), neither in
+  a domain, with tickets that the test makes: all file operations of the
+  integration client under AES-256-CCM, one logon with each of the other ciphers
+  and one over SMB 2.1, a ticket under another key (error 41), a clock that is
+  ten minutes ahead (error 37), and a ticket that has ended, after which the
+  first request gets STATUS_NETWORK_SESSION_EXPIRED. With NTLM the server
+  required signing (`ServerRequireNtlmSign` = 1) in all runs but the first.
 * `make stack-check`: 72,048 bytes for the call in the library build and 101,808
   with every contract checked, below the 262,144 allowed. The messages of up to
   128 KiB are on the heap.
 
-Not tried: a Windows domain controller, and a Windows server with this code (the
-prototype before it logged on to one).
+Not tried: a Windows domain controller.
 
 ## GNATprove 16.1.0
 

@@ -503,9 +503,9 @@ does not make the above bodies formally verified.
   `make prove` uses checks-as-errors. GitHub Actions runs the builds, unit,
   conformance and transport tests (Linux and Windows), the Samba
   integration test (Linux) and the same integration client against the
-  Windows runner's own SMB server (SMB 3.1.1, encryption required under
-  each of the four ciphers) on pushes to `main` and pull requests, and the full
-  proof weekly and on demand; see `.github/workflows`.
+  Windows runner's own SMB server (SMB 3.1.1 with encryption required under
+  each of the four ciphers, SMB 2.1, and Kerberos) on pushes to `main` and pull
+  requests, and the full proof weekly and on demand; see `.github/workflows`.
 * Mutation testing (AdaMutant, configured in `adamutant.toml`) measures how
   much of the executable library code the unit and conformance tests
   constrain. It mutates only executable code, not contracts or ghost code, and

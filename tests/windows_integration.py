@@ -20,7 +20,8 @@ kerberos_client logs on under the other ciphers, over SMB 2.1 and in the ways
 that the server refuses.
 
 At the end the harness puts the server's settings back as they were and
-removes the share and the account. The realm and the computer's password stay.
+removes the share and the account. The realm and the computer's password stay,
+so it works only once on a machine.
 
 It refuses to run anywhere but Windows, on a member of a domain, and without
 ADASMB_WINDOWS_SERVER=1, so that it never changes a developer's own machine by
@@ -202,8 +203,8 @@ def main() -> int:
     if sys.platform != "win32" or os.environ.get("ADASMB_WINDOWS_SERVER") != "1":
         print("windows_integration: set ADASMB_WINDOWS_SERVER=1 on a disposable "
               "Windows machine; this test adds a local account and a share and "
-              "changes the SMB server's encryption settings while it runs",
-              file=sys.stderr)
+              "changes the SMB server's settings while it runs, and it changes the "
+              "machine's Kerberos realm and password for good", file=sys.stderr)
         return 2
     if not CLIENT.exists() or not kerberos.CLIENT.exists():
         print(f"windows_integration: build {CLIENT} and {kerberos.CLIENT} first", file=sys.stderr)

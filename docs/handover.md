@@ -114,6 +114,7 @@ of date.
 | after 0.5.0 | Kerberos phase 5: the exchange with the KDC (`SMB.Core_KDC`) | merged (#179) |
 | after 0.5.0 | Kerberos phase 6, first part: the SESSION_SETUP (`SMB.Core_Logon`) | merged (#180) |
 | after 0.5.0 | Kerberos phase 6, second part: `SMB.Client.Authenticate_Kerberos`, tested against a Samba domain controller | merged (#181) |
+| after 0.5.0 | Kerberos phase 6, last part: Kerberos, SMB 2.1 and required NTLM signing against a Windows server | merged (#182) |
 
 * Mutation testing: [AdaMutant](https://github.com/gomurin0428/AdaMutant)
   came in with #103. The first full run over `src/*.adb` was triaged in
@@ -343,6 +344,31 @@ whose message says what to repair (`Require_Progress`, `Meaning`).
   with NTLM.
 * `faketime` shifts the client's clock in the test against Samba. The KDC and
   the server there share the machine's clock.
+
+## Kerberos against a Windows server without a domain (#182)
+
+`tests/windows_integration.py` gives the machine it runs on a Kerberos realm
+with `ksetup`, and the KDC in Python makes tickets for it. What that needs, all
+of it found by trying (Windows 11 Enterprise 24H2 in Windows Sandbox):
+
+* `/setmachpassword` and `/setrealm` ask for a restart, but restarting the
+  server service is enough: tickets under the new password's key work at once.
+* The salt of that key is `WORKGROUPhost<name>.workgroup`, with the
+  computer's NetBIOS name in lower case, until the machine restarts.
+  `/setrealm` changes the workgroup's name at once (to `ADASMB` here), so the
+  test reads it before.
+* After `/setrealm` an NTLM logon that names no domain fails with
+  STATUS_NO_LOGON_SERVERS. So Kerberos comes last.
+* `Set-SmbServerConfiguration -Smb2DialectMax None` refuses even SMB 3.1.1.
+  `SMB311` lifts the limit, and `Reset-SmbServerConfiguration -Smb2DialectMax`
+  puts the default back.
+* A ticket that has ended less than five minutes ago still logs on, and the
+  next request gets STATUS_NETWORK_SESSION_EXPIRED.
+
+To try a change without the runner: Windows Sandbox, with the tree, Python and
+its packages mapped as read-only folders, runs the script as SYSTEM (`wsb exec
+-r System`) in two and a half minutes. The sandbox sees no files that are added
+to a mapped folder later; `wsb share` maps another one.
 
 ## AES-128-CCM (#118)
 
@@ -605,12 +631,12 @@ opens a received one. It is a stateless SPARK unit, like
   NEGOTIATE without NETNAME.
 * With its default settings, a Windows server negotiates a cipher whenever
   a 3.1.1 client offers one, so the signing-only 3.1.1 path is tested
-  against Samba only, as is 2.1.
+  against Samba only. SMB 2.1 is tested against Windows too since #182.
 
 ## Next steps
 
-* Kerberos: what is left of [kerberos-design.md](kerberos-design.md) are the
-  tests against Windows in phase 6. "Later" there lists what could follow.
+* Kerberos is done as [kerberos-design.md](kerberos-design.md) planned it.
+  "Later" there lists what could follow.
 * The features after it, in the maintainer's order of 2026-11-18: several
   requests in flight, several shares per connection, DFS, share listing
   (DCE/RPC), then the remaining file operations (times and attributes,
@@ -727,10 +753,9 @@ opens a received one. It is a stateless SPARK unit, like
   So the server logs its logons as event 4023, a warning, with "Session Key
   Status: Missing" and the flags 0x20888215. The KB's table wants that flag
   too, but the server does not ask for it today.
-* CI does not cover the setting yet. Phase 6 of the Kerberos design changes
-  `tests/windows_integration.py`; let it also run NTLM with the setting at
-  1. The runner's image gets the monthly updates, so the Windows job will
-  show it if a server begins to ask for more.
+* `tests/windows_integration.py` runs NTLM with the setting at 1 since #182.
+  The runner's image gets the monthly updates, so the Windows job will show it
+  if a server begins to ask for more.
 
 ## AES-GMAC only when the caller allows it (#172)
 
