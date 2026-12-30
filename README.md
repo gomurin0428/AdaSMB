@@ -404,16 +404,16 @@ server in Python ([`tests/kerberos_kdc.py`](tests/kerberos_kdc.py)), which
 check the requests as real ones do. It compares every request, the state
 after every answer and the session key with a client in Python that follows
 the same rules: sound logons, with clocks that are years apart and every kind
-of account; one logon for each way in which an answer can be wrong; requests
-that somebody changes on their way to the KDC; and seeded random damage.
+of account; logons in which one thing in an answer is wrong; requests that
+somebody changes on their way to the KDC; and seeded random damage.
 
 `make kerberos-logon-test` goes on to the SMB server. It compares the
 SESSION_SETUP request with one that Python builds, byte for byte. The response
 is signed with the key that it brings, and after it the session must have the
 same keys as Python's: random logons under SMB 2.1 and 3.1.1 with every cipher
-and signing algorithm and with session keys of both lengths. It also takes one
-response for each way in which a response can be wrong, and responses with one
-damaged byte, which must never lead to a session.
+and signing algorithm and with session keys of both lengths. It also takes
+responses in which one thing is wrong, and responses with one damaged byte,
+which must never lead to a session.
 
 `make kerberos-client-test` puts the same KDC and server behind ports of this
 machine and calls `SMB.Client.Authenticate_Kerberos`

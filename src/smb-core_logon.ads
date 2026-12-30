@@ -5,6 +5,8 @@ with SMB.Core_Negotiate;
 with SMB.Core_Preauth;
 with SMB.Core_Wire;
 with SMB.Engine;
+with SMB.KDF;
+with SMB.Kerberos_Crypto;
 with SMB.Spec.SMB2;
 
 --  The SESSION_SETUP of a Kerberos logon: one request, which brings the
@@ -22,6 +24,7 @@ package SMB.Core_Logon is
    use type SMB.Core_KDC.Stage;
    use type SMB.Core_Negotiate.Cipher_Id;
    use type SMB.Core_Wire.Command_Code;
+   use type SMB.Engine.Engine_State;
    use type SMB.Engine.Phase;
    pragma Unevaluated_Use_Of_Old (Allow);
 
@@ -33,8 +36,10 @@ package SMB.Core_Logon is
      SMB.Bytes (0 .. Token_Offset + Maximum_Token - 1);
 
    --  Writes the request: Packet (0 .. Used - 1). Random must be new each
-   --  time. Clock is the client's time, which may be wrong. Preauth is the
-   --  session's preauth integrity hash, for Take_Response.
+   --  time, and the caller wipes it: it can become the key of the session.
+   --  Clock is the client's time, which may be wrong. Preauth is the
+   --  session's preauth integrity hash, for Take_Response. Status is
+   --  Resource_Limit if the ticket is too large.
    procedure Put_Request
      (Exchange : in out KDC.Exchange;
       State : in out SMB.Engine.Engine_State;
@@ -52,32 +57,52 @@ package SMB.Core_Logon is
        and then Clock < SMB.Core_Clock.Filetime_Limit,
      Post => KDC.Is_Sound (Exchange)
        and then KDC.Stage_Of (Exchange) = KDC.Logon
-       and then SMB.Engine.Current_Phase (State) =
-         SMB.Engine.Current_Phase (State)'Old
-       and then SMB.Engine.Current_Owner_Id (State) =
-         SMB.Engine.Current_Owner_Id (State)'Old
-       and then SMB.Engine.Current_Epoch (State) =
-         SMB.Engine.Current_Epoch (State)'Old
        and then
          (if Status = SMB.Ok then
             KDC.Is_Waiting (Exchange)
+            and then SMB.Engine.Connection_Context_Equivalent
+              (State'Old, State)
             and then SMB.Engine.Has_Pending_Request (State)
             and then SMB.Engine.Pending_Command (State) = 1
             and then Used in Token_Offset .. Packet'Length
-            and then SMB.Core_Wire.Encoded_U16 (Packet, 12) = 1
-            and then SMB.Core_Wire.Encoded_U32 (Packet, 16) = 0
-            and then SMB.Core_Wire.Encoded_U64 (Packet, 24) =
-              SMB.Engine.Next_Request_Id (State)'Old
-            and then SMB.Core_Wire.Encoded_U64 (Packet, 40) =
-              SMB.Engine.Current_Session_Id (State)
+            --  Every byte but the token's is as the specification says.
+            and then SMB.Spec.SMB2.Is_Sync_Header
+              (Packet,
+               SMB.Spec.SMB2.Request_Header
+                 (Command => SMB.Spec.SMB2.Session_Setup,
+                  Credit_Charge => 1,
+                  Credit_Request =>
+                    SMB.Engine.Credit_Request_For
+                      (SMB.Engine.Has_Large_MTU (State),
+                       SMB.Engine.Current_Credits (State), 1),
+                  Flags => 0,
+                  Message_Id => SMB.Engine.Next_Request_Id (State)'Old,
+                  Tree_Id => SMB.Engine.Current_Tree_Id (State),
+                  Session_Id => SMB.Engine.Current_Session_Id (State)))
             and then SMB.Spec.SMB2.Is_Session_Setup_Request
               (Packet (SMB.Core_Wire.Header_Size .. Packet'Last),
                SMB.Spec.SMB2.Client_Session_Setup
                  (SMB.Word (Used - Token_Offset)),
                Packet (Token_Offset .. Used - 1))
+            and then
+              (if SMB.Engine.Current_Dialect (State) = SMB.SMB2_Dialect_0311
+               then Preauth = SMB.Core_Preauth.Updated
+                 (SMB.Engine.Current_Preauth (State)'Old,
+                  Packet (0 .. Used - 1)))
           else
-            Used = 0
-            and then (for all B of Packet => B = 0));
+            State = State'Old
+            and then Used = 0
+            and then (for all B of Packet => B = 0))
+       and then
+         (if KDC.Failure_Of (Exchange) /= KDC.None then
+            Status = SMB.Resource_Limit);
+
+   --  All of the session key of a finished exchange
+   function Whole_Key (Exchange : KDC.Exchange) return SMB.Bytes is
+     (KDC.Session_Key (Exchange).Value
+        (0 .. SMB.Kerberos_Crypto.Key_Length
+                (KDC.Session_Key (Exchange).Kind) - 1))
+   with Ghost, Pre => KDC.Stage_Of (Exchange) = KDC.Finished;
 
    --  The logon has succeeded if Status is Ok and Nt_Status is Success. In
    --  any other case the connection's state is gone, and the reason is the
@@ -106,26 +131,41 @@ package SMB.Core_Logon is
               SMB.Engine.Negotiated
             and then SMB.Engine.Current_Phase (State) =
               SMB.Engine.Authenticated
-            and then SMB.Engine.Current_Owner_Id (State) =
-              SMB.Engine.Current_Owner_Id (State)'Old
-            and then SMB.Engine.Current_Epoch (State) =
-              SMB.Engine.Current_Epoch (State)'Old
+            and then SMB.Engine.Same_Connection (State'Old, State)
+            and then SMB.Engine.Current_Session_Id (State) =
+              SMB.Core_Wire.Encoded_U64 (Packet, 40)
             and then SMB.Engine.Current_Session_Id (State) /= 0
-            and then SMB.Engine.Has_Signing_Key (State)
-            and then SMB.Engine.Current_Signing_Key (State) =
-              KDC.Session_Key (Exchange).Value (0 .. 15)
+            and then SMB.Engine.Current_Tree_Id (State) =
+              SMB.Engine.Current_Tree_Id (State)'Old
             and then not SMB.Engine.Has_Pending_Request (State)
             and then not SMB.Engine.Has_Validated_Response (State)
+            --  Every key comes from the exchange's, and nonces start again.
+            and then SMB.Engine.Has_Signing_Key (State)
+            and then SMB.Engine.Current_Signing_Key (State) =
+              SMB.Engine.Short_Key (Whole_Key (Exchange))
+            and then SMB.Engine.Has_SMB3_Signing_Key (State) =
+              (SMB.Engine.Current_Dialect (State) = SMB.SMB2_Dialect_0311)
+            and then
+              (if SMB.Engine.Has_SMB3_Signing_Key (State) then
+                 SMB.Engine.Current_SMB3_Signing_Key (State) =
+                   SMB.KDF.Derive
+                     (SMB.Engine.Short_Key (Whole_Key (Exchange)),
+                      SMB.KDF.Signing, Preauth))
             --  With a cipher, everything after this is encrypted.
             and then SMB.Engine.Is_Encrypting (State) =
               (SMB.Engine.Current_Dialect (State) = SMB.SMB2_Dialect_0311
                and then SMB.Engine.Current_Cipher (State) /=
                  SMB.Core_Negotiate.No_Cipher)
-          else
-            SMB.Engine.Current_Phase (State) = SMB.Engine.Disconnected
-            and then not SMB.Engine.Has_Signing_Key (State)
-            and then SMB.Engine.Signing_Key_Is_Zero (State)
-            and then SMB.Engine.Current_Session_Id (State) = 0
-            and then not SMB.Engine.Has_Pending_Request (State)
-            and then not SMB.Engine.Has_Validated_Response (State));
+            and then
+              (if SMB.Engine.Is_Encrypting (State) then
+                 SMB.Engine.Current_Encryption_Key (State) =
+                   SMB.Engine.Cipher_Key
+                     (Whole_Key (Exchange), SMB.KDF.Encryption, Preauth,
+                      SMB.Engine.Current_Cipher (State))
+                 and then SMB.Engine.Current_Decryption_Key (State) =
+                   SMB.Engine.Cipher_Key
+                     (Whole_Key (Exchange), SMB.KDF.Decryption, Preauth,
+                      SMB.Engine.Current_Cipher (State))
+                 and then SMB.Engine.Next_Nonce (State) = 1)
+          else SMB.Engine.Is_Invalid (State));
 end SMB.Core_Logon;

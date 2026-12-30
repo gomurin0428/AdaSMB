@@ -1,6 +1,5 @@
 with SMB.Core_Protocol;
 with SMB.Core_Request;
-with SMB.Kerberos_Crypto;
 
 package body SMB.Core_Logon is
    pragma SPARK_Mode (On);
@@ -63,19 +62,14 @@ package body SMB.Core_Logon is
       Used := SMB.Core_Wire.Header_Size + Used;
       --  The final response is not part of the hash (MS-SMB2 3.2.5.3.1).
       if SMB.Engine.Current_Dialect (State) = SMB.SMB2_Dialect_0311 then
-         SMB.Core_Preauth.Update (Preauth, Packet (0 .. Used - 1));
+         Preauth :=
+           SMB.Core_Preauth.Updated (Preauth, Packet (0 .. Used - 1));
       end if;
    end Put_Request;
 
    --  Ends the session for good, whatever the reason.
    procedure Give_Up (State : in out SMB.Engine.Engine_State)
-   with Post =>
-     SMB.Engine.Current_Phase (State) = SMB.Engine.Disconnected
-     and then not SMB.Engine.Has_Signing_Key (State)
-     and then SMB.Engine.Signing_Key_Is_Zero (State)
-     and then SMB.Engine.Current_Session_Id (State) = 0
-     and then not SMB.Engine.Has_Pending_Request (State)
-     and then not SMB.Engine.Has_Validated_Response (State)
+   with Post => SMB.Engine.Is_Invalid (State)
    is
       Ignored : SMB.Core_Status;
    begin
@@ -136,8 +130,5 @@ package body SMB.Core_Logon is
          Key.Value (0 .. SMB.Kerberos_Crypto.Key_Length (Key.Kind) - 1),
          Preauth, Status);
       Erase (Key.Value);
-      if Status /= SMB.Ok then
-         Nt_Status := 0;
-      end if;
    end Take_Response;
 end SMB.Core_Logon;
