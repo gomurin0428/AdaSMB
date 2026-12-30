@@ -31,7 +31,7 @@ from signing_conformance import cmac_signed, signed as hmac_signed
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CLIENT = ROOT / "build" / "bin" / ("kerberos_client" + (".exe" if os.name == "nt" else ""))
 NEGOTIATE, SESSION_SETUP, LOGOFF, TREE_CONNECT, TREE_DISCONNECT, CREATE = range(6)
-SESSION_EXPIRED = 0xC000035C
+SESSION_EXPIRED, ACCESS_DENIED = 0xC000035C, 0xC0000022
 USER, PASSWORD, REALM, HOST = "alice", "test-only", "LOCALHOST", "127.0.0.1"
 
 
@@ -107,11 +107,12 @@ def answer_kdc_requests(kdc: KDC):
 
 
 class SMBServer:
-    """change gets the parts of the SESSION_SETUP response."""
+    """change gets the parts of the SESSION_SETUP response. refusals has the
+    status for each command that the server refuses."""
 
-    def __init__(self, logon: Server, dialect: int, change=None):
+    def __init__(self, logon: Server, dialect: int, change, refusals: dict[int, int]):
         self.logon, self.dialect, self.change = logon, dialect, change
-        self.expired = False
+        self.refusals = refusals
 
     def serve(self, connection: socket.socket) -> None:
         keys, session_id, messages = None, 0, []
@@ -168,8 +169,9 @@ class SMBServer:
         if command == TREE_CONNECT:
             request = request[:36] + b"\1\0\0\0" + request[40:]
             return self.response(request, SUCCESS, struct.pack("<HBBIII", 16, 1, 0, 0, 0, 1))
-        if self.expired and command in (LOGOFF, TREE_DISCONNECT, CREATE):
-            return self.response(request, SESSION_EXPIRED, struct.pack("<HHIB", 9, 0, 0, 0))
+        if command in self.refusals:
+            return self.response(request, self.refusals[command],
+                                 struct.pack("<HHIB", 9, 0, 0, 0))
         if command not in (LOGOFF, TREE_DISCONNECT):
             raise RuntimeError(f"unexpected command {command}")
         return self.response(request, SUCCESS, struct.pack("<HH", 4, 0))
@@ -205,18 +207,19 @@ def compare(name: str, found: dict[str, str], wanted: dict[str, str]) -> None:
     for key, value in wanted.items():
         if not (value(found.get(key, "")) if callable(value) else found.get(key) == value):
             raise RuntimeError(f"{name}: another {key} than {value}: {found}")
-    if ("exception" in found) != ("exception" in wanted):
-        raise RuntimeError(f"{name}: {found}")
+    for key in ("exception", "disconnect"):
+        if (key in found) != (key in wanted):
+            raise RuntimeError(f"{name}: {found}")
 
 
 def play(name: str, wanted: dict[str, str], *, connections: int | None = None, at: str = "",
          change=None, response=None, account: Account | None = None, kdc_side=None,
-         confirms: bool = True, expires: bool = False, dialect: int = SMB_311, clock=now,
-         **variables: str) -> None:
+         confirms: bool = True, refusals: dict[int, int] | None = None,
+         dialect: int = SMB_311, clock=now, **variables: str) -> None:
     """One logon. change alters the answer `at` (see kerberos_kdc.py), and response
     the parts of the SESSION_SETUP response; without a token the server hangs
-    up. kdc_side stands in for the KDC. If the session expires, it does so
-    when the share is connected."""
+    up. kdc_side stands in for the KDC. If the server refuses CREATE, the
+    client lists the share."""
     hooks = {at: change}
 
     def alter(kind: str, parts: dict) -> None:
@@ -242,9 +245,9 @@ def play(name: str, wanted: dict[str, str], *, connections: int | None = None, a
         kdc.services[service.name] = service
     kdc_port = Port(kdc_side or answer_kdc_requests(kdc))
     server = SMBServer(Server(REALM.encode(), service.key, clock, change=alter), dialect,
-                       response)
-    if expires:
-        variables["later"] = lambda: setattr(server, "expired", True)
+                       response, refusals or {})
+    if CREATE in server.refusals:
+        variables["later"] = lambda: None
     smb_port = Port(serve)
     started = time.monotonic()
     found = run_client(**{
@@ -321,7 +324,12 @@ CASES = (
     ("the server's real name", SOUND, {"SERVICE_HOST": "SERVER.test"}),
     ("no subkey from the server", SOUND,
      {"at": "logon answer", "change": set_parts(subkey=None)}),
-    ("the ticket has ended", EXPIRED | {"logged on again": "signed"}, {"expires": True}),
+    ("the ticket has ended", EXPIRED | {"logged on again": "signed"},
+     {"refusals": dict.fromkeys((CREATE, TREE_DISCONNECT, LOGOFF), SESSION_EXPIRED)}),
+    ("the share is not disconnected", SOUND | {"disconnect": f" {ACCESS_DENIED}"},
+     {"refusals": {TREE_DISCONNECT: ACCESS_DENIED}}),
+    ("the session is not ended", SOUND | {"disconnect": f" {ACCESS_DENIED}"},
+     {"refusals": {LOGOFF: ACCESS_DENIED}}),
 
     ("unknown user", refused(6, "unknown user or realm"), {"USER": "nobody"}),
     ("unknown server", refused(7, "no account has the name cifs/alias.test"),

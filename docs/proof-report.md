@@ -4552,7 +4552,7 @@ GNATprove 16.1.0 on Windows proved all **527 checks** of the four units in
 657 seconds, with nothing justified and no `pragma Assume`. The units that
 use the engine were proved again with it: all 2,223 checks of
 `SMB.Core_Client`, `SMB.Core_Connection`, `SMB.Core_Query` and
-`SMB.Core_Resize`, in 1,644 seconds.
+`SMB.Core_Resize`, in 2,046 seconds on a machine that ran tests as well.
 
 `test_suite` checks the keys of a session for both dialects, every cipher and
 signing algorithm and both lengths of the session key, and that a response
@@ -4568,13 +4568,14 @@ byte. It has 11 sensitivity checks.
 `Authenticate_Kerberos` is facade code outside SPARK, so the evidence for it is
 tests:
 
-* `kerberos_integration.py` logs on 57 times over sockets, with the KDC and the
+* `kerberos_integration.py` logs on 59 times over sockets, with the KDC and the
   server of `kerberos_kdc.py`: nine sound logons that go on to a share, one
-  whose ticket then ends, and one for each way in which the KDC, the server,
-  the network or the entropy source fails, with the exact exception, message,
-  error number and state of the connection. After each one the client connects
-  again, and the KDC checks that it has kept no connection open and that its
-  random numbers differ. It passes on Windows and Linux.
+  whose ticket then ends, two whose server refuses TREE_DISCONNECT or LOGOFF,
+  and one for each way in which the KDC, the server, the network or the entropy
+  source fails, with the exact exception, message, error number and state of the
+  connection. After each one the client connects again, and the KDC checks that
+  it has kept no connection open and that its random numbers differ. It passes
+  on Windows and Linux.
 * `samba_dc_integration.py` passed with Samba 4.19.5 as the domain controller of
   a domain that refuses NTLM: all file operations of the integration client over
   SMB 3.1.1 with encryption and over SMB 2.1 with signing, 14 logons with other

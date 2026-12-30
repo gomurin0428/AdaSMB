@@ -138,7 +138,14 @@ procedure Kerberos_Client is
       if SMB.Client.Is_Connected (Client)
         or else SMB.Client.Last_Kerberos_Error (Client) mod 2 = 0
       then
-         SMB.Client.Disconnect (Client);
+         begin
+            SMB.Client.Disconnect (Client);
+         exception
+            when SMB.NT_Status_Error =>
+               Print
+                 ("disconnect",
+                  SMB.DWord'Image (SMB.Client.Last_NT_Status (Client)));
+         end;
          Check_No_Failure;
       end if;
       Connect;
