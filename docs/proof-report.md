@@ -4519,9 +4519,9 @@ GNATprove 16.1.0 on Windows proved all **805 checks** of the three units in
 its first request into buffers of every size, changes one part of an answer at
 a time and encrypts it again, and looks for the password and the keys in the
 memory of an erased exchange. `kerberos_exchange_conformance.py` compares
-1,819 cases with a client in Python: 202 logons with one fault, for 101 ways
+1,867 cases with a client in Python: 268 logons with one fault, for 101 ways
 in which an answer can be wrong, 18 in which the KDC corrects a name or
-somebody changes the request on its way, 23 at the limits, 400 sound ones,
+somebody changes the request on its way, 5 at the limits, 400 sound ones,
 1,000 with random damage, and 176 names. It has 21 sensitivity checks. By
 hand, a small program sent the requests to a Samba 4.19.5 domain controller:
 it got its ticket for the file server, also with a clock ten years ahead, the
