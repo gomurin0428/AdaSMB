@@ -408,16 +408,20 @@ package body Kerberos_Exchange_Tests is
       Password : constant SMB.Bytes := ASCII (Kerberos_Recorded.Password);
       Subkey : constant SMB.Bytes (1 .. 32) := (others => 16#A5#);
 
+      --  Four letters of the password in UTF-16, to which it is converted to
+      --  see whether it is UTF-8
+      function Holds_UTF16 return Boolean is
+        (for some First in Password'First .. Password'Last - 3 =>
+           Holds ((Password (First), 0, Password (First + 1), 0,
+                   Password (First + 2), 0, Password (First + 3), 0)));
+
       function Holds_Names return Boolean is
         (Holds (ASCII (Kerberos_Recorded.User))
          or else Holds (ASCII (Kerberos_Recorded.Realm))
          or else Holds (ASCII (Kerberos_Recorded.Host)));
    begin
       Start (Item);
-      --  The second is the password in UTF-16, to which it is converted to
-      --  see whether it is UTF-8.
-      Check (Holds (Password) and then not Holds (Hex ("4100750066006e00")),
-             "password after Start");
+      Check (Holds (Password) and then not Holds_UTF16, "password after Start");
       KDC.Erase (Item);
       Check (not Holds (Password) and then not Holds_Names,
              "names after Erase");
