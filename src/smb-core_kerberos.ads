@@ -23,7 +23,7 @@ package SMB.Core_Kerberos is
    package DER renames SMB.Core_DER;
    package Crypto renames SMB.Kerberos_Crypto;
 
-   --  The error codes that this library looks at (RFC 4120 7.5.9).
+   --  The error that asks for the encrypted time (RFC 4120 7.5.9)
    Preauthentication_Required : constant := 25;
 
    --  Names are UTF-8 without a terminator. The longest realm and user fit
@@ -123,8 +123,11 @@ package SMB.Core_Kerberos is
 
    --  The first ETYPE-INFO2 entry for AES in a list of PA-DATA. Without a
    --  salt the key has the default one, realm and user name; without an
-   --  iteration count it is made with 4,096. Iterations is 0 for a count that
-   --  is not four bytes and for 2**32, which is written as four zeros.
+   --  iteration count it is made with the default one. Iterations is 0 for a
+   --  count that is not four bytes and for 2**32, which is written as four
+   --  zeros.
+   Default_Iterations : constant := 4_096;
+
    type Key_Description is record
       Present : Boolean := False;
       Kind : Crypto.Encryption_Type := Crypto.AES_256;
@@ -158,19 +161,24 @@ package SMB.Core_Kerberos is
    end record;
 
    --  EncKDCRepPart. Names is the content of the service's name-string.
+   --  Confirms says that the KDC knows how to confirm a request (RFC 6806
+   --  11), and Confirmation is the checksum with which it did.
    type Reply_Details is record
       Key : Optional_Key;
       Nonce : Integer := -1;
       Authentication_Time : SMB.QWord := 0;
       Realm : DER.Part := DER.Missing;
       Names : DER.Part := DER.Missing;
+      Confirms : Boolean := False;
+      Confirmation : DER.Part := DER.Missing;
    end record;
 
    function Read_Details
      (Data : SMB.Bytes; Plain : DER.Part) return Reply_Details
    with Pre => DER.Is_Message (Data) and then DER.Inside (Plain, Data),
      Post => DER.Inside (Read_Details'Result.Realm, Data)
-       and then DER.Inside (Read_Details'Result.Names, Data);
+       and then DER.Inside (Read_Details'Result.Names, Data)
+       and then DER.Inside (Read_Details'Result.Confirmation, Data);
 
    --  Whether the two are the same but for the case of the letters A to Z.
    function Same_Name (Left, Right : SMB.Bytes) return Boolean
@@ -183,8 +191,30 @@ package SMB.Core_Kerberos is
    with Pre => DER.Is_Message (Data) and then DER.Inside (Names, Data),
      Post => DER.Inside (Name'Result, Data);
 
-   --  The server's NegTokenResp, with an AP-REP or a KRB-ERROR inside.
+   --  The realm and the names of the client in a reply. They are not
+   --  encrypted.
+   function Client_Realm
+     (Data : SMB.Bytes; Reply : Reply_Message) return DER.Part
+   is
+     (DER.Element (Data, Reply.Client_Realm, DER.General_String_Tag))
+   with Pre => DER.Is_Message (Data) and then Inside (Reply, Data),
+     Post => DER.Inside (Client_Realm'Result, Data);
+
+   function Client_Names
+     (Data : SMB.Bytes; Reply : Reply_Message) return DER.Part
+   is
+     (DER.Field
+        (Data, DER.Element (Data, Reply.Client_Name, DER.Sequence_Tag), 1,
+         DER.Sequence_Tag))
+   with Pre => DER.Is_Message (Data) and then Inside (Reply, Data),
+     Post => DER.Inside (Client_Names'Result, Data);
+
+   --  The server's NegTokenResp, with an AP-REP or a KRB-ERROR inside, and
+   --  the values of its State
    Accept_Completed : constant := 0;
+   Accept_Incomplete : constant := 1;
+   Reject : constant := 2;
+   Request_MIC : constant := 3;
 
    type Logon_Answer is record
       State : Integer := -1;
@@ -211,7 +241,8 @@ package SMB.Core_Kerberos is
 
    --  Writing
 
-   --  AS-REQ for the realm's ticket. With_Time adds the encrypted Time.
+   --  AS-REQ for the realm's ticket, which asks the KDC to confirm it.
+   --  With_Time adds the encrypted Time.
    procedure Put_Realm_Request
      (Buffer : in out SMB.Bytes;
       Room : in out DER.Space;

@@ -20,6 +20,7 @@ TIME, STRING, SEQUENCE = 0x18, 0x1B, 0x30
 
 EPOCH = datetime.datetime(1601, 1, 1)
 CANONICALIZE, MUTUAL_REQUIRED = 1 << 16, 1 << 29
+CONFIRMATION = 149  # PA-REQ-ENC-PA-REP (RFC 6806 11)
 SPNEGO = bytes.fromhex("06062b0601050502")
 MICROSOFT_KERBEROS = bytes.fromhex("06092a864882f712010202")
 KERBEROS = bytes.fromhex("06092a864886f712010202")
@@ -108,11 +109,11 @@ def request_body(user: bytes, realm: bytes, service: tuple[bytes, bytes], drawn:
         context(8, sequence(integer(18), integer(17))))
 
 
-def request(kind: int, method: bytes, body: bytes) -> bytes:
+def request(kind: int, methods: bytes, body: bytes) -> bytes:
     return application(kind, sequence(
         context(1, integer(5)),
         context(2, integer(kind)),
-        context(3, sequence(method)) if method else b"",
+        context(3, sequence(methods)),
         context(4, body)))
 
 
@@ -123,13 +124,13 @@ def method(kind: int, value: bytes) -> bytes:
 
 def realm_request(user: bytes, realm: bytes, drawn: Drawn,
                   key: bytes | None = None, time: int = 0) -> bytes:
-    """AS-REQ, with the encrypted time if there is a key"""
-    stamp = b""
+    """AS-REQ, with the encrypted time if there is a key. The KDC is to confirm it."""
+    methods = method(CONFIRMATION, b"")
     if key:
-        stamp = method(2, encrypted(key, 1, drawn.confounder, sequence(
+        methods = method(2, encrypted(key, 1, drawn.confounder, sequence(
             context(0, element(TIME, time_text(time))),
-            context(1, integer(drawn.microseconds)))))
-    return request(10, stamp, request_body(user, realm, (b"krbtgt", realm), drawn))
+            context(1, integer(drawn.microseconds))))) + methods
+    return request(10, methods, request_body(user, realm, (b"krbtgt", realm), drawn))
 
 
 def service_request(client_realm: bytes, client_name: bytes, ticket: bytes, realm: bytes,
@@ -184,6 +185,11 @@ def logon_token(client_realm: bytes, client_name: bytes, ticket: bytes, key: byt
 def elements(data: bytes | None):
     """The elements in data up to the first malformed one, as (tag, content).
     Lengths may have more bytes than DER allows, but not the indefinite form."""
+    return ((tag, content) for tag, content, _ in elements_and_rest(data))
+
+
+def elements_and_rest(data: bytes | None):
+    """The same with what follows each element"""
     at, end = 0, len(data or b"")
     while end - at >= 2:
         tag, size = data[at], data[at + 1]
@@ -196,7 +202,7 @@ def elements(data: bytes | None):
             at += count
         if at + size > end:
             return
-        yield tag, data[at:at + size]
+        yield tag, data[at:at + size], data[at + size:]
         at += size
 
 
@@ -246,20 +252,38 @@ def read_key(data: bytes | None, field_number: int) -> bytes | None:
     return value if value is not None and len(value) == size else None
 
 
+def method_value(methods: bytes | None, kind: int) -> bytes | None:
+    """The value of the first PA-DATA of this kind"""
+    return next((field(item, 2, OCTET_STRING) for tag, item in elements(methods)
+                 if tag == SEQUENCE and number(field(item, 1, INTEGER)) == kind), None)
+
+
 def key_description(methods: bytes | None) -> tuple[int, bytes | None, int] | None:
     """The type, the salt and the iteration count for the password's key"""
-    for tag, item in elements(methods):
-        if tag == SEQUENCE and number(field(item, 1, INTEGER)) == 19:
-            for entry_tag, entry in elements(field(item, 2, OCTET_STRING, SEQUENCE)):
-                kind = number(field(entry, 0, INTEGER))
-                if entry_tag == SEQUENCE and kind in (17, 18):
-                    count = field(entry, 2, OCTET_STRING)
-                    iterations = (4_096 if count is None else 0 if len(count) != 4
-                                  else min(int.from_bytes(count, "big"), 2 ** 31 - 1))
-                    return kind, field(entry, 1, STRING), iterations
-            return None
+    for tag, entry in elements(find(method_value(methods, 19), SEQUENCE)):
+        kind = number(field(entry, 0, INTEGER))
+        if tag == SEQUENCE and kind in (17, 18):
+            count = field(entry, 2, OCTET_STRING)
+            iterations = (4_096 if count is None else 0 if len(count) != 4
+                          else min(int.from_bytes(count, "big"), 2 ** 31 - 1))
+            return kind, field(entry, 1, STRING), iterations
     return None
+
+
+def confirmation(part: bytes | None) -> tuple[bool, bytes | None]:
+    """Whether a reply's encrypted part has the flag enc-pa-rep, and the checksum
+    of the request in it"""
+    bits = (field(part, 4, BIT_STRING) or b"\0")[1:]
+    value = method_value(field(part, 12, SEQUENCE), CONFIRMATION)
+    return len(bits) > 1 and bits[1] & 1 == 1, field(find(value, SEQUENCE), 1, OCTET_STRING)
 
 
 def strings(names: bytes | None) -> list[bytes]:
     return [content for tag, content in elements(names) if tag == STRING]
+
+
+def server_message(token: bytes | None) -> bytes:
+    """What follows the mechanism and the two bytes for the kind of message in
+    the token of a NegTokenResp (RFC 4121 4.1)"""
+    rests = (rest for tag, _, rest in elements_and_rest(find(token, 0x60)) if tag == IDENTIFIER)
+    return next(rests, b"")[2:]

@@ -111,6 +111,7 @@ of date.
 | after 0.5.0 | Kerberos phase 2: SHA-1, HMAC-SHA1 and PBKDF2 (`SMB.SHA1`) | merged (#176) |
 | after 0.5.0 | Kerberos phase 3: AES decryption and Kerberos' encryption (`SMB.Kerberos_Crypto`) | merged (#177) |
 | after 0.5.0 | Kerberos phase 4: DER and the messages (`SMB.Core_DER`, `SMB.Core_Kerberos`) | merged (#178) |
+| after 0.5.0 | Kerberos phase 5: the exchange with the KDC (`SMB.Core_KDC`) | merged (#179) |
 
 * Mutation testing: [AdaMutant](https://github.com/gomurin0428/AdaMutant)
   came in with #103. The first full run over `src/*.adb` was triaged in
@@ -244,6 +245,51 @@ takes a buffer that already has room for the first and the last.
 * Tests: `test_suite kerberos-messages` and `make kerberos-message-test`.
   `tests/kerberos_recorded.ads` is a logon recorded against Samba 4.19.5 with
   its keys, and `tests/kerberos_reference.py` the same messages in Python.
+
+## The exchange with the KDC (#179)
+
+`SMB.Core_KDC` is phase 5 of [kerberos-design.md](kerberos-design.md): a state
+machine without input or output. The caller alternates `Put_Request` and
+`Take_Answer` until `Stage_Of` is `Finished` or `Failure_Of` is not `None`,
+sends the first two or three requests to the KDC and the last one to the SMB
+server.
+
+* An `Exchange` holds the last answer, because the next request takes the
+  ticket from it, and the last request, because the KDC confirms it. Each has
+  room for 128 KiB. So it belongs on the heap (`SMB.Client` keeps its other
+  large state there too), and `Erase` clears it.
+* The first request goes without the time, as Windows and MIT krb5 do it: only
+  the KDC knows the salt.
+* `Failure` says who is to blame in general terms. The same failure means
+  another thing at another stage: `Not_Decrypted` is a wrong password with the
+  KDC, unless somebody forged the answer, and a server that is not the one it
+  claims to be at the logon. So whoever writes the message for the user needs
+  both.
+* The first draft took over any name in the AS-REP. An independent review
+  showed that somebody between the client and the KDC could so turn a logon
+  into one of another account with the same password, or into one at another
+  server, in a realm where the user has the same password. `Name_Problem` is
+  the answer to that, and `NAMES` in the comparison plays both attacks.
+* A KDC that sets the flag enc-pa-rep but sends no checksum is refused, as
+  MIT krb5 refuses it. Only the AS-REP is checked: Windows sets the flag in a
+  TGS-REP without a checksum
+  ([MS-KILE, note 42](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-kile/1163bb03-7035-433e-b5a4-802247262d18)).
+* The AS-REP in `tests/kerberos_recorded.ads` confirms the bytes of its
+  AS-REQ. Whoever changes the AS-REQ has to record the logon again, with
+  `client` of `kerberos_exchange_conformance.py` and with the clock and the
+  random bytes of `Kerberos_Exchange_Tests`.
+* `Difference` is a modular number, so no clock makes it overflow. When the
+  corrected time would lie after the year 9999, the client's own is sent.
+* An error in the KDC's answer is looked for first. `Core_Kerberos.Read_Reply`
+  finds nothing in an error, and `Read_Error` nothing in a reply.
+* `tests/kerberos_kdc.py` is a KDC and an SMB server's half of the logon, both
+  strict about what they receive. Its hook `change` alters an answer before it
+  is encrypted, which is how the faults in
+  `tests/kerberos_exchange_conformance.py` are made. Phase 6 puts it behind a
+  socket.
+* The client in that script was written from the design, not from the Ada
+  code. It found two mistakes in the first draft: an empty realm in the AS-REP
+  was accepted, and an unknown SPNEGO state was taken for another round.
 
 ## AES-128-CCM (#118)
 

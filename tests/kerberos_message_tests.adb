@@ -263,7 +263,7 @@ package body Kerberos_Message_Tests is
            Kerberos.Read_Key_Description (Data, Error.Methods);
       begin
          Check (Error.Code = Kerberos.Preauthentication_Required, "error 25");
-         Check (Error.Server_Time = 134_431_140_450_000_000, "server's time");
+         Check (Error.Server_Time = 134_431_220_460_000_000, "server's time");
          Check
            (Holds
               (Data, Error.Client_Realm, ASCII (Kerberos_Recorded.Realm)),
@@ -290,7 +290,7 @@ package body Kerberos_Message_Tests is
          Kind : Kerberos.Reply_Kind;
          Usage : Crypto.Key_Usage;
          Nonce : Natural;
-         Service, Instance : String)
+         Service, Instance, Confirmation : String)
       is
          Data : SMB.Bytes := Hex (Message);
          Reply : constant Kerberos.Reply_Message :=
@@ -333,7 +333,7 @@ package body Kerberos_Message_Tests is
          Check (Is_Key (Details.Key, Session_Key), "session key");
          Check (Details.Nonce = Nonce, "nonce");
          Check
-           (Details.Authentication_Time = 134_431_140_450_000_000,
+           (Details.Authentication_Time = 134_431_220_460_000_000,
             "authentication time");
          Check
            (Holds (Data, Details.Realm, ASCII (Kerberos_Recorded.Realm)),
@@ -346,6 +346,10 @@ package body Kerberos_Message_Tests is
             and then not Kerberos.Name (Data, Details.Names, 2).Present
             and then not Kerberos.Name (Data, Details.Names, 9).Present,
             "service's name");
+         Check
+           (Details.Confirms = (Kind in Kerberos.Realm_Reply)
+            and then Test_Bytes.Content (Data, Details.Confirmation)
+              = Hex (Confirmation), "confirmation of the request");
       end Test_Reply;
 
       procedure Test_Logon is
@@ -389,11 +393,11 @@ package body Kerberos_Message_Tests is
       Test_Reply
         (Kerberos_Recorded.Realm_Answer, Kerberos_Recorded.Password_Key,
          Kerberos_Recorded.Realm_Key, Kerberos.Realm_Reply, 3, 16#1122_3344#,
-         "krbtgt", Kerberos_Recorded.Realm);
+         "krbtgt", Kerberos_Recorded.Realm, "5d66734a6b8c92e4b6ce7d1a");
       Test_Reply
         (Kerberos_Recorded.Service_Answer, Kerberos_Recorded.Realm_Key,
          Kerberos_Recorded.Service_Key, Kerberos.Service_Reply, 8,
-         16#5566_7788#, "cifs", Kerberos_Recorded.Host);
+         16#5566_7788#, "cifs", Kerberos_Recorded.Host, "");
       Test_Logon;
       Test_Logon_Error;
    end Test_Recorded_Logon;
@@ -714,26 +718,26 @@ package body Kerberos_Message_Tests is
         (Kerberos.Subkey_Of (Random, Crypto.AES_128).Value =
            Random (23 .. 38) & (1 .. 16 => 0), "subkey of 16 bytes");
       Check_Request
-        (First, Short_Key, 138,
-         "13bac768b84dd3dced8e17324f9370b10f07d054");
+        (First, Short_Key, 154,
+         "dad7d50ebccefec0259d47a0f8c7ca59fb3c2e6c");
       Check_Request
-        (Timed, Kerberos_Recorded.Password_Key, 220,
-         "abb8540f29ffe0d0cdc3e4808a576bdb720ded18");
+        (Timed, Kerberos_Recorded.Password_Key, 232,
+         "ae5e1341e26cbcc7c3444c3e12cf9c7406f4a888");
       Check_Request
-        (Timed, Short_Key, 220,
-         "c776ce30264afa5c2a21ea2c7868fe5e94db97b2");
+        (Timed, Short_Key, 232,
+         "dfc223bc8bb8876ed148d91d7198c51f5018d25d");
       Check_Request
         (Service, Kerberos_Recorded.Realm_Key, 1_487,
-         "60a7e473be175cde4992f2aa73a0d3a62a6f55a5");
+         "e78d37dfd8edf0db9dc86cc003b23e98d8ffaff6");
       Check_Request
         (Service, Short_Key, 1_487,
-         "11f1bc653b7b1066c9ae2dc2bb63f5cbdd857a18");
+         "acf6793fe9b92ef280bf2672ad936cbe240731ff");
       Check_Request
         (Logon, Kerberos_Recorded.Service_Key, 1_497,
-         "476495f582efbce7af4c4bfa9666e497aa7d930b");
+         "380809e09a6bc3ccc2e4772894bd31abe7b50a3c");
       Check_Request
         (Logon, Short_Key, 1_481,
-         "94196ce52eea0bb569d4b41d2dd36af8de512539");
+         "ff39c79d0c791eb032ac9877889882dfb8546d8e");
    end Test_Requests;
 
    procedure Run is
