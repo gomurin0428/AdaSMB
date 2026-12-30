@@ -10,10 +10,14 @@ with SMB.SHA1;
 --  message cannot pass for a part of another.
 --
 --  The proof covers run-time safety and all-zero data after a rejected
---  checksum. The vectors of the two RFCs and the comparison with Python's
---  cryptography cover the values. Nothing else is wiped: not the derived
---  keys in the body's frames, and not the copies the compiler leaves on the
---  stack.
+--  checksum. The vectors of the two RFCs cover n-fold, the password's key
+--  and ciphertext stealing. They have none for the keys of a usage, a whole
+--  message or a checksum: the vectors of MIT krb5's own tests cover those.
+--  The comparison with Python extends both to other lengths and values.
+--
+--  Nothing else is wiped: not the derived keys in the body's frames, and not
+--  the copies the compiler leaves on the stack. A rejected Open also leaves
+--  there the checksum that the forged message would have needed.
 package SMB.Kerberos_Crypto is
    pragma SPARK_Mode (On);
    use type SMB.Byte;
@@ -26,8 +30,8 @@ package SMB.Kerberos_Crypto is
    --  An AES-128 key is the first 16 bytes of Value, and the others are not
    --  used.
    type Protocol_Key is record
-      Kind : Encryption_Type := AES_256;
-      Value : SMB.AES.Key_256 := (others => 0);
+      Kind : Encryption_Type;
+      Value : SMB.AES.Key_256;
    end record;
 
    subtype Key_Usage is Positive range 1 .. 255;
@@ -44,7 +48,8 @@ package SMB.Kerberos_Crypto is
       Password, Salt : SMB.Bytes;
       Iterations : Positive) return Protocol_Key
    with Pre => Password'Length <= SMB.SHA1.Maximum_Input
-     and then Salt'Length <= SMB.SHA1.Maximum_Salt;
+     and then Salt'Length <= SMB.SHA1.Maximum_Salt,
+     Post => String_To_Key'Result.Kind = Kind;
 
    --  Encrypts in place. Data has room for the confounder, then the plain
    --  text, then room for the checksum.

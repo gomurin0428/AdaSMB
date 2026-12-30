@@ -59,14 +59,13 @@ package body SMB.Kerberos_Crypto is
             Sum := Interfaces.Shift_Right (Sum, 8);
          end;
       end loop;
-      --  The first piece's carry. It can carry out of the first byte once
-      --  more, and then every byte is zero and the next pass ends at once.
-      for Pass in 1 .. 2 loop
-         for I in reverse Result'Range loop
-            Sum := Sum + SMB.Word (Result (I));
-            Result (I) := SMB.Byte (Sum and 16#FF#);
-            Sum := Interfaces.Shift_Right (Sum, 8);
-         end loop;
+      --  The first piece's carry. It cannot carry out of the first byte once
+      --  more: that takes a sum of all ones and a carry, which every piece
+      --  before would have had to leave too, and the start is zeros.
+      for I in reverse Result'Range loop
+         Sum := Sum + SMB.Word (Result (I));
+         Result (I) := SMB.Byte (Sum and 16#FF#);
+         Sum := Interfaces.Shift_Right (Sum, 8);
       end loop;
    end N_Fold;
 

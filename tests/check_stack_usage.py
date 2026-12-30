@@ -69,6 +69,7 @@ STATIC_REQUIRED = {
     ("smb-sha1.adb", "HASH"),
     ("smb-sha1.adb", "HMAC"),
     ("smb-sha1.adb", "PBKDF2"),
+    ("smb-kerberos_crypto.adb", "STRING_TO_KEY"),
     ("smb-kerberos_crypto.adb", "CHECKSUM"),
     ("smb-kerberos_crypto.adb", "ENCRYPT_CTS"),
     ("smb-kerberos_crypto.adb", "DECRYPT_CTS"),

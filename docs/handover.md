@@ -201,13 +201,16 @@ in `Kerberos_Crypto_Tests`, which `test_suite kerberos-crypto` runs alone.
 is 16 bytes of confounder, the plain text and 12 bytes of checksum, so `Seal`
 takes a buffer that already has room for the first and the last.
 
-* Every use of a key derives two others (n-fold and AES), so sealing a short
-  message takes more AES blocks for the keys than for the message. A logon
-  has fewer than ten such parts, and nothing is cached.
+* Every use of a key derives two others (n-fold and AES). A logon has fewer
+  than ten such parts, so nothing is cached.
 * `N_Fold`, `Encrypt_CTS` and `Decrypt_CTS` are visible only because the RFCs'
   vectors are about them.
+* The RFCs have no vector for the keys of a usage, a whole message or a
+  checksum, and the comparison shares the client's reading of RFC 3961 5.3.
+  Exchanging two of its constants in both went unnoticed. The vectors of MIT
+  krb5's own tests (`Test_Published_Messages`) are the evidence for them.
 * The comparison (`make kerberos-crypto-test`) runs messages above 4,096 bytes
-  at one array bound instead of two, which took it from 27 seconds to 5.
+  at one array bound instead of three, which took it from 27 seconds to 5.
 
 ## AES-128-CCM (#118)
 

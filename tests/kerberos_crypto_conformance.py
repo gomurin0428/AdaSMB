@@ -6,7 +6,9 @@ RFC 3962). The reference here takes AES in CBC mode from cryptography, a
 test-only dependency, and HMAC-SHA1 and PBKDF2 from Python's standard library.
 What those do not have, n-fold, the derived keys and ciphertext stealing, is
 written out below in another way than in Ada, and the RFCs' vectors check it
-first.
+first. They have none for the keys of a usage, a whole message or a checksum.
+There this shares the client's reading of RFC 3961 5.3, and the evidence is
+the vectors of MIT krb5 in Kerberos_Crypto_Tests.
 
 The fixtures cover every key usage in both encryption types; every length of
 plain text up to 100 bytes, the lengths around larger block boundaries and the
