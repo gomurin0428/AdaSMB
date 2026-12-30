@@ -1,4 +1,5 @@
 with Test_Dialects;
+with Test_Logon;
 with Ada.Calendar;
 with Ada.Environment_Variables;
 with Ada.Strings.Unbounded;
@@ -66,7 +67,7 @@ begin
          Dialects => Test_Dialects.Policy,
          Signing => Test_Dialects.Signing);
       begin
-         SMB.Client.Authenticate (Wrong, User, "definitely-wrong-password");
+         Test_Logon.Log_On (Wrong, User, "definitely-wrong-password");
       exception
          when others =>
             Rejected := True;
@@ -85,7 +86,7 @@ begin
          Dialects => Test_Dialects.Policy,
          Signing => Test_Dialects.Signing);
       begin
-         SMB.Client.Authenticate (Client, User, Password);
+         Test_Logon.Log_On (Client, User, Password);
          raise Program_Error with "injected authentication unexpectedly succeeded";
       exception
          when SMB.Invalid_State => null;
@@ -262,14 +263,14 @@ begin
          = (SMB.Client.Negotiated_Dialect (Client) /= SMB.SMB2_Dialect_0311),
          "HMAC-SHA256 signing exactly under 2.1");
       Check_Invalid_Credentials;
-      SMB.Client.Authenticate (Client, User, Password);
+      Test_Logon.Log_On (Client, User, Password);
       --  Everything after authentication, the share included, is
       --  encrypted exactly when the server negotiated a cipher, which the
       --  encrypting run requires.
       Assert (SMB.Client.Is_Encrypted (Client) = Test_Dialects.Encrypted,
               "encryption after authentication");
       begin
-         SMB.Client.Authenticate (Client, User, Password);
+         Test_Logon.Log_On (Client, User, Password);
          raise Program_Error with
            "repeat authentication on authenticated connection succeeded";
       exception
@@ -569,7 +570,7 @@ begin
             SMB.Client.Connect (Other, Host, Port,
          Dialects => Test_Dialects.Policy,
          Signing => Test_Dialects.Signing);
-            SMB.Client.Authenticate (Other, User, Password);
+            Test_Logon.Log_On (Other, User, Password);
             SMB.Client.Connect_Share (Other, Share);
             begin
                declare
@@ -790,7 +791,7 @@ begin
       SMB.Client.Connect (Client, Host, Port,
          Dialects => Test_Dialects.Policy,
          Signing => Test_Dialects.Signing);
-      SMB.Client.Authenticate (Client, User, Password);
+      Test_Logon.Log_On (Client, User, Password);
       SMB.Client.Connect_Share (Client, Share);
          declare
             Rejected : Boolean := False;

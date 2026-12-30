@@ -19,7 +19,7 @@ project SMB_Tests is
       "auth_diagnostic_client.adb", "response_mutation_client.adb",
       "security_buffer_client.adb", "async_client.adb", "ntlm_av_probe.adb",
       "crypto_probe.adb", "kerberos_probe.adb", "clock_probe.adb",
-      "entropy_failure_client.adb", "spec_test.adb");
+      "entropy_failure_client.adb", "kerberos_client.adb", "spec_test.adb");
    for Languages use ("Ada");
 
    --  Every scalar the code leaves unset starts invalid, and every use is

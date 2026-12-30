@@ -4,8 +4,8 @@ English | [日本語](README.ja.md)
 
 AdaSMB is a synchronous SMB 3.1.1 (dialect `0x0311`) and SMB 2.1 (`0x0210`)
 client library implemented with only GNAT's regular Ada runtime. It is not a sample that merely builds SMB
-packets: it implements NTLMv2 authentication, signed sessions, file I/O and
-directory operations.
+packets: it implements logons with NTLMv2 and Kerberos, signed and encrypted
+sessions, file I/O and directory operations.
 
 ## Scope
 
@@ -30,10 +30,36 @@ directory operations.
   own SMB server (Windows Server 2025) with each of the four ciphers in turn
   as the only one allowed. `Negotiated_Cipher` reports the cipher. The
   signing key is AES-128 under every cipher.
-* NTLMv2 inside SPNEGO only. User names are limited to ASCII, because the
-  library does not carry the complete Windows upper-case table for Unicode
-  user names. Passwords, domains and file names are converted strictly from
-  UTF-8 to UTF-16LE, including surrogate pairs for non-BMP characters.
+* NTLMv2 (`Authenticate`) or Kerberos (`Authenticate_Kerberos`), both inside
+  SPNEGO. The caller chooses, and neither falls back to the other. NTLMv2 takes
+  only ASCII user names, because the library does not carry the complete
+  Windows upper-case table for Unicode; Kerberos takes any. All strings are
+  UTF-8. File names, and with NTLMv2 the password and the domain, are converted
+  strictly to UTF-16LE, including surrogate pairs for non-BMP characters.
+* Kerberos logs on accounts of an Active Directory domain, with a user name
+  and a password. The library gets the tickets itself, over TCP port 88, from
+  the domain controller that the caller names or from the first address of the
+  domain's DNS name.
+  * Only AES is used (encryption types 17 and 18). Both the user's account and
+    the server's need an AES key.
+  * The ticket is for `cifs/` and the host given to `Connect`, and the server
+    has to prove that it can open it. If the domain does not know that name,
+    because it is an address or an alias, `Service_Host` gives the server's
+    real one.
+  * The client's clock need not be right.
+  * The session ends with the ticket: by default after ten hours, and after
+    four for members of Protected Users. From then on operations raise
+    `SMB.NT_Status_Error`, and `Last_NT_Status` is
+    `SMB.Status_Network_Session_Expired`. The caller then has to call
+    `Disconnect`, connect again and log on again.
+  * Someone who can record the logon can try to guess the password offline, as
+    with NTLMv2. The design's
+    [security notes](docs/kerberos-design.md#security-notes) say what else
+    somebody on the network can do.
+  * Keytabs, ticket caches, certificates, and servers in another domain than
+    the user's are not supported.
+  * CI logs on to a Samba domain controller that refuses NTLM. The library has
+    not been tried with a Windows domain controller.
 * SMB signing is required for the final Session Setup response and for all
   traffic after authentication. SMB 3.1.1 signs with AES-128-CMAC under a
   key derived (SP 800-108) from the session key and the session's preauth
@@ -71,8 +97,8 @@ directory operations.
   bounds sending each whole request and the wait for each whole response,
   either of which may be 960 KiB, so on a link slower than about 1 Mbit/s
   raise it.
-  Received offsets, lengths and their sums are range-checked. SMB1, SMB 3.0 and 3.0.2, compression, compound requests,
-  Kerberos and guest/null fallback are not implemented.
+  Received offsets, lengths and their sums are range-checked. SMB1, SMB 3.0 and 3.0.2, compression, compound requests
+  and guest/null fallback are not implemented.
 * Stack usage is outside the proofs. Frame, transfer, request and directory
   listing buffers live on the heap, and the socket is read 16 KiB at a time.
   Response signature verification and NTLM authentication compute
@@ -113,7 +139,7 @@ property `pragma Pure`. The library depends on GNAT.Sockets, GNAT.OS_Lib and
 GNAT's regular runtime. The default entropy source is `/dev/urandom` on Unix
 and `BCryptGenRandom` (the OS standard CSPRNG) on Windows. Only the Windows
 build links `bcrypt`, to obtain OS random numbers, and calls it directly from
-an Ada OS adapter. Hashes, HMAC, NTLM and SMB signing remain pure Ada. The
+an Ada OS adapter. Hashes, HMAC, NTLM, Kerberos and SMB signing remain pure Ada. The
 existing entropy callback of `Connect` can still be used. When the CSPRNG
 fails, the library fails closed and does not fall back to another source. The
 project is experimental.
@@ -130,12 +156,18 @@ message. This is a **claim by an unauthenticated peer**. It is kept apart from
 to retry automatically. The value 0 means no diagnosis; `Connect` and
 `Disconnect` clear it.
 
+After `Authenticate_Kerberos`, `Last_Kerberos_Error` has the number of the
+error with which the domain controller or the server refused the logon, and
+the exception's message says what it means: 24 is a wrong password, and 7 a
+server that the domain does not know under that name. These errors are not
+authenticated either.
+
 ## What SPARK covers
 
-The crypto computations, UTF conversions, NTLMv2/SPNEGO authentication,
-parsing and building of SMB headers, operation bodies and frames, transfer
-progress, and state and handle management that the public API actually uses
-are in the SPARK core. The proofs are not about a separate model. What is
+The crypto computations, UTF conversions, authentication (NTLMv2, Kerberos,
+SPNEGO), parsing and building of SMB headers, operation bodies and frames,
+transfer progress, and state and handle management that the public API actually
+uses are in the SPARK core. The proofs are not about a separate model. What is
 proved is the absence of run-time errors and the stated boundary and state
 contracts.
 
@@ -153,8 +185,9 @@ or an invalid response, the Engine is invalidated without a retry and the
 facade closes the Channel. Socket I/O, transfer of the returned slices,
 allocation, exception handling and container lifetime are trust boundaries.
 Authentication, directory enumeration and DISPOSITION/RENAME also go through
-typed cores, as do QUERY_INFO in `SMB.Core_Query` and setting a file's size
-in `SMB.Core_Resize`, and
+typed cores, as do QUERY_INFO in `SMB.Core_Query`, setting a file's size
+in `SMB.Core_Resize` and the Kerberos logon in `SMB.Core_KDC` and
+`SMB.Core_Logon`, and
 `SMB.Core_Connection` manages the state updates of connect, share connect and
 disconnect from requests and responses.
 
@@ -184,11 +217,12 @@ assumption is listed in [`docs/assurance.md`](docs/assurance.md).
 
 ## API and build
 
-The main API of `SMB.Client` is `Connect`, `Authenticate`, `Connect_Share`,
-`Open_File`, `Read`, `Write`, `Close`, `Query_Information`, `Set_Size`,
-`List_Directory`, `Make_Directory`, `Remove_File`, `Remove_Directory`,
-`Rename` and `Disconnect`. Paths are relative to the share; absolute paths,
-`..` escapes and embedded NULs are rejected.
+The main API of `SMB.Client` is `Connect`, `Authenticate` or
+`Authenticate_Kerberos`, `Connect_Share`, `Open_File`, `Read`, `Write`,
+`Close`, `Query_Information`, `Set_Size`, `List_Directory`, `Make_Directory`,
+`Remove_File`, `Remove_Directory`, `Rename` and `Disconnect`. Paths are
+relative to the share; absolute paths, `..` escapes and embedded NULs are
+rejected.
 
 You need GNAT, GPRbuild and GNU Make. Time conversion requires GNAT's
 `Duration` with a 1 ns step, and a runtime with a different precision is
@@ -210,6 +244,7 @@ make kerberos-crypto-test   # Kerberos' AES encryption against Python's cryptogr
 make kerberos-message-test  # the messages of a Kerberos logon against an implementation in Python
 make kerberos-exchange-test # whole Kerberos logons with a KDC in Python against a client in Python
 make kerberos-logon-test    # the SESSION_SETUP of a Kerberos logon and its keys against Python
+make kerberos-client-test   # Authenticate_Kerberos over sockets, with a KDC and a server in Python
 make signing-test           # SMB 2.1 and 3.1.1 (CMAC and GMAC) signing and tamper rejection against Python
 make clock-test             # FILETIME for every day, second and 100 ns fraction
 make check                  # warnings as errors and dependency checks (with stack-check)
@@ -264,8 +299,8 @@ Before the mutants, AdaMutant proves the units to mutate once more with
 GNATprove's proof warnings, and lists where the proof proves anything (a
 precondition that is always False, code that is never reached).
 `src/smb-client.adb` and `src/smb-transport.adb` are left out:
-they need a live server, so only the integration tests (Samba and Windows)
-and the transport tests exercise them, and those are too slow to run once per mutant. The settings are
+they need a live server or peer, so only the integration, transport and
+Kerberos client tests exercise them, and those are too slow to run once per mutant. The settings are
 in [`adamutant.toml`](adamutant.toml), and the HTML and JSON reports go to
 `.adamutant/reports`. [`tests/mutation_survivors.py`](tests/mutation_survivors.py)
 lists, for a person to judge, the mutants that neither the tests nor the proof
@@ -383,18 +418,26 @@ is signed with the key that it brings, and after it the session must have the
 same keys as Python's: random logons under SMB 2.1 and 3.1.1 with every cipher
 and signing algorithm and with session keys of both lengths. It also takes
 responses in which one thing is wrong, and responses with one damaged byte,
-which must never lead to a session. All of this is for the
-Kerberos logon that [docs/kerberos-design.md](docs/kerberos-design.md) plans;
-the library does not use it yet.
+which must never lead to a session.
+
+`make kerberos-client-test` puts the same KDC and server behind ports of this
+machine and calls `SMB.Client.Authenticate_Kerberos`
+([`tests/kerberos_integration.py`](tests/kerberos_integration.py)): sound
+logons that go on to a share, and one for each way in which the KDC, the
+server or the network can fail, with the message that the caller gets.
 
 The example takes the host, share and path as arguments, but not the
 password. It reads the `SMB_USER`, `SMB_DOMAIN` and `SMB_PASSWORD` environment
-variables. Environment variables may be readable through the process
-environment, so take care on shared hosts.
+variables. With `SMB_REALM`, the DNS name of an Active Directory domain, it logs
+on with Kerberos instead of NTLMv2; `SMB_KDC` can name the domain controller.
+Environment variables may be readable through the process environment, so take
+care on shared hosts.
 
 ```sh
 SMB_USER=alice SMB_PASSWORD='...' SMB_DOMAIN=WORKGROUP \
   build/bin/smb_example 127.0.0.1 public README.txt
+SMB_USER=alice SMB_PASSWORD='...' SMB_REALM=example.com \
+  build/bin/smb_example files.example.com public README.txt
 ```
 
 Run `make integration` only on a local Linux machine with root privileges. It
@@ -411,6 +454,16 @@ encrypts, opens and encrypts again with its keys (which needs Python's
 `ADASMB_SMB311_ONLY=1 ADASMB_SMB_SIGNING=AES-128-GMAC` limits the server to
 it and tests a client that allows it. CI's Samba no longer has it, so CI
 does not run this.
+
+`make integration` ends with
+[`tests/samba_dc_integration.py`](tests/samba_dc_integration.py), which makes
+an Active Directory domain with Samba and logs on to its domain controller with
+Kerberos: file operations over SMB 3.1.1 and 2.1, every cipher, other names of
+the user and the server, wrong clocks and the errors of the KDC. The domain
+lives in network, mount and process namespaces of its own, so nothing of it is
+left, and the machine's own Samba is not touched. On Ubuntu it needs the
+packages `samba-ad-dc`, `samba-ad-provision`, `samba-dsdb-modules`,
+`samba-vfs-modules`, `winbind` and `faketime` as well.
 
 [`tests/windows_integration.py`](tests/windows_integration.py) runs the same
 integration client against the Windows SMB server of the machine it runs on.
@@ -431,14 +484,15 @@ cached).
 * `ci.yml` (pushes to main, pull requests and manual runs; not run for
   documentation-only changes)
   * Linux: `make check` (including `stack-check`), `make test`, the comparison
-    tests, `make transport-test` and the Samba integration test on the
-    disposable VM
+    tests, `make transport-test`, `make kerberos-client-test`, and on the
+    disposable VM the Samba integration test and the Kerberos logons to a Samba
+    domain controller
   * Windows: build with warnings as errors, source and stack checks, unit
     tests, the integration client against the runner's own SMB server
     (SMB 3.1.1 with a cipher negotiated, the same with AES-GMAC signing
     allowed, then with encryption required under each of AES-128-GCM,
     AES-128-CCM, AES-256-GCM and AES-256-CCM as the only cipher allowed),
-    the comparison tests and the TCP transport test
+    the comparison tests, the TCP transport test and the Kerberos client test
   * macOS (ARM64): build with warnings as errors
   * Pull requests only: the full proof into the proof cache, which must pass,
     then mutation testing of the `src/*.adb` lines the pull request changes,
@@ -465,8 +519,12 @@ NTLMv2 NTOWFv2, response and session base key follow
 [MS-NLMP NTOWFv2](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-nlmp/5e550938-91d4-459f-b67d-75d70009e3f3),
 and the timestamp, zero LM response and MIC/AV flags follow
 [MS-NLMP timestamp and MIC](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-nlmp/c0250a97-2940-40c7-82fb-20d208c71e96).
-These links do not widen the implemented scope; the SMB 2.1/NTLMv2-only
-profile above still applies.
+Kerberos follows [RFC 4120](https://www.rfc-editor.org/rfc/rfc4120), its AES
+encryption [RFC 3962](https://www.rfc-editor.org/rfc/rfc3962), the token
+[RFC 4121](https://www.rfc-editor.org/rfc/rfc4121) and
+[RFC 4178](https://www.rfc-editor.org/rfc/rfc4178), and the session's keys
+[MS-SMB2 3.2.5.3.1](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/7fd079ca-17e6-4f02-8449-46b606ea289c).
+These links do not widen the implemented scope above.
 
 See [`docs/protocol.md`](docs/protocol.md) (in Japanese) for the detailed state
 transitions, rejected inputs and limitations, and

@@ -1,18 +1,19 @@
 # Kerberos design
 
-This is the plan for logging on with Kerberos. It is a design target, not
-evidence that anything below is implemented or proved. The maintainer
-approved it on 2026-12-30.
+This is the design of the logon with Kerberos, which the maintainer approved
+on 2026-12-30. `SMB.Client.Authenticate_Kerberos` implements it, but for the
+parts under [Later](#later); the tests against Windows are still to come. What
+is proved is in [assurance.md](assurance.md), not here.
 
 ## Why
 
-* AdaSMB logs on with NTLMv2 only, and NTLM is on its way out. Microsoft's
+* AdaSMB logged on with NTLMv2 only, and NTLM is on its way out. Microsoft's
   current target for turning network NTLM off by default is the next major
   release of Windows Server and Windows, "subject to change"
   ([FAQ](https://techcommunity.microsoft.com/blog/windows-itpro-blog/retiring-ntlm-frequently-asked-questions/4550522)).
   The same FAQ says that third-party SMB clients go on working if they can
   negotiate Kerberos.
-* Some logons fail today: to a server whose administrator blocks NTLM, to a
+* Some logons failed: to a server whose administrator blocks NTLM, to a
   Samba with `ntlm auth = disabled`, and for every member of
   [Protected Users](https://learn.microsoft.com/en-us/windows-server/security/credentials-protection-and-management/protected-users-security-group).
 * With Kerberos the client knows which server answers, because only the
@@ -59,8 +60,13 @@ and
 
 ## What was checked
 
-On 2026-12-30, with a Python prototype that takes only AES, HMAC, PBKDF2,
-CMAC and the AEAD modes from a library:
+The library logs on to Samba 4.19.5 as an Active Directory domain controller
+that refuses NTLM, over SMB 3.1.1 with every cipher and without one, and over
+SMB 2.1. CI repeats that with other names, wrong clocks and the errors 6 to 24
+of the table under [Errors](#errors) (`tests/samba_dc_integration.py`).
+
+Before it was written, on 2026-12-30, a Python prototype that takes only AES,
+HMAC, PBKDF2, CMAC and the AEAD modes from a library was tried with:
 
 * **Samba 4.19.5 as an Active Directory domain controller**: password, ticket
   for the realm, ticket for the server, one SESSION_SETUP, encrypted
@@ -94,8 +100,8 @@ CMAC and the AEAD modes from a library:
   ([KrbKdcRep.java](https://github.com/openjdk/jdk8u/blob/jdk8u242-ga/jdk/src/share/classes/sun/security/krb5/KrbKdcRep.java)),
   and it took over Active Directory's
   ([report](https://bugzilla.redhat.com/show_bug.cgi?id=1816772)).
-* **Not checked**: SMB 2.1, a Windows domain controller, Windows Server,
-  other vendors' servers.
+* **Not checked**: a Windows domain controller, Windows Server, other
+  vendors' servers.
 
 ## The exchange with the KDC
 
@@ -197,10 +203,10 @@ Rules:
 Active Directory's tickets last ten hours by default, and four for members
 of Protected Users. From then on the server refuses requests with
 STATUS_NETWORK_SESSION_EXPIRED. The first version reports that, and the
-caller connects again. An NTLMv2 session has no such end, so a program that
-keeps a connection open for days must be ready for it; the README will say
-so. Logging on again on the same connection, which keeps the files open, is
-the first thing to add afterwards.
+caller disconnects and connects again. An NTLMv2 session has no such end, so
+a program that keeps a connection open for days must be ready for it; the
+README says so. Logging on again on the same connection, which keeps the
+files open, is the first thing to add afterwards.
 
 ## Errors
 
@@ -218,13 +224,25 @@ security notes.
 | 6 | KDC | unknown user or realm |
 | 7 | KDC | no account has the name `cifs/<server>`: an alias, an address |
 | 14 | KDC | the user's or the server's account has no AES key |
-| 18 | KDC | the account is disabled, locked or expired |
+| 18 | KDC | the account is disabled, locked, expired or outside its logon hours |
 | 23 | KDC | the password has expired or must be changed |
 | 24 | KDC | wrong password |
 | 37 | KDC | two domain controllers' clocks differ, or somebody changed the time |
 | 37 | server | its clock differs from the KDC's by more than five minutes |
 | 41 | server | it cannot open the ticket: the name belongs to another account |
 | 68 | KDC | the user belongs to another realm, which the message names |
+
+Other failures have no number, only a message:
+
+* The KDC offers no AES encryption for the account, or its iteration count is
+  outside the limits.
+* The KDC answers for another realm or another user than was asked for, without
+  a confirmation of the request.
+* The KDC's answer is not for the request that was sent.
+* The server belongs to another realm, which the message names if the KDC does.
+* The server did not prove its identity: its AP-REP is not encrypted under the
+  ticket's session key, or returns another time.
+* The server asks for another round of SPNEGO.
 
 A server need not say so much: for a ticket it cannot open, Samba only
 refuses the logon. Windows clients answer error 37 with a second try under
@@ -333,7 +351,7 @@ Existing calls do not change.
   no preauthentication (Samba 4.19.5 asks every account for it). A request
   can be changed on its way to it.
 * **Samba as a domain controller on the Linux runner**, with NTLM disabled:
-  every cipher, SMB 3.1.1 and 2.1, the errors above.
+  every cipher, SMB 3.1.1 and 2.1, the errors 6 to 24.
 * **Windows Server on the Windows runner**, without a domain. A stand-alone
   Windows takes tickets under a key made from a password, and it needs no
   restart for that, which a runner could not do:

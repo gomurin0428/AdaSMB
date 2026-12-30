@@ -21,7 +21,7 @@ PROOF_REPORT ?= all
 # Source files to prove alone (gnatprove -u); the whole project when empty.
 PROOF_UNITS ?=
 
-.PHONY: all build test integration transport-test unicode-test ntlm-test crypto-test aes-test cmac-test ccm-test gcm-test kdf-test sha1-test kerberos-crypto-test kerberos-message-test kerberos-exchange-test kerberos-logon-test signing-test clock-test check stack-check clean example prove mutation mutation-diff
+.PHONY: all build test integration transport-test unicode-test ntlm-test crypto-test aes-test cmac-test ccm-test gcm-test kdf-test sha1-test kerberos-crypto-test kerberos-message-test kerberos-exchange-test kerberos-logon-test kerberos-client-test signing-test clock-test check stack-check clean example prove mutation mutation-diff
 
 all: build
 
@@ -42,6 +42,7 @@ integration: test
 	ADASMB_SMB311_ONLY=1 $(PYTHON) tests/samba_integration.py
 	ADASMB_SMB311_ONLY=1 ADASMB_SMB_ENCRYPT=default $(PYTHON) tests/samba_integration.py
 	ADASMB_SMB311_ONLY=1 ADASMB_SMB_ENCRYPT=required $(PYTHON) tests/samba_integration.py
+	$(PYTHON) tests/samba_dc_integration.py
 
 unicode-test:
 	$(GPRBUILD) -p -P smb_tests.gpr unicode_probe.adb
@@ -95,6 +96,10 @@ kerberos-exchange-test:
 kerberos-logon-test:
 	$(GPRBUILD) -p -P smb_tests.gpr kerberos_probe.adb
 	$(PYTHON) tests/kerberos_logon_conformance.py
+
+kerberos-client-test:
+	$(GPRBUILD) -p -P smb_tests.gpr kerberos_client.adb
+	$(PYTHON) tests/kerberos_integration.py
 
 signing-test:
 	$(GPRBUILD) -p -P smb_tests.gpr crypto_probe.adb

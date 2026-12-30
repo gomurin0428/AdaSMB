@@ -28,6 +28,8 @@ procedure SMB_Example is
    User : constant String := Environment ("SMB_USER");
    Domain : constant String := Environment ("SMB_DOMAIN", "WORKGROUP");
    Password : constant String := Environment ("SMB_PASSWORD");
+   --  With a realm, the logon is with Kerberos.
+   Realm : constant String := Environment ("SMB_REALM");
 begin
    if User'Length = 0 or else Password'Length = 0 then
       raise Program_Error with "SMB_USER and SMB_PASSWORD must be set";
@@ -37,8 +39,12 @@ begin
       Client : SMB.Client.Connection;
    begin
       SMB.Client.Connect (Client, Host);
-      SMB.Client.Authenticate
-        (Client, User, Password, Domain);
+      if Realm = "" then
+         SMB.Client.Authenticate (Client, User, Password, Domain);
+      else
+         SMB.Client.Authenticate_Kerberos
+           (Client, User, Password, Realm, KDC => Environment ("SMB_KDC"));
+      end if;
       SMB.Client.Connect_Share (Client, Share);
       declare
          File : SMB.Client.Handle :=
