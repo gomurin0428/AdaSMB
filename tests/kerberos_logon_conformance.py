@@ -9,8 +9,9 @@ cryptography package. kerberos_probe goes through each logon with
 SMB.Core_KDC, SMB.Core_Logon and SMB.Engine, which must write the same
 request, byte for byte, and end with the same status and the same keys.
 
-* Random logons with both dialects, every cipher and signing algorithm, and
-  session keys of both lengths.
+* Random logons with both dialects, every cipher and signing algorithm,
+  session keys of both lengths, any number of credits, and more in the
+  response than its token.
 * FAULTS is a table of responses in which one thing is wrong, with the outcome
   that the design wants for it.
 * In others a random byte of the response is damaged, which must never lead to
@@ -43,10 +44,10 @@ generator = random.Random(4178)
 draw = generator.randbytes
 
 
-def header(charge: int, credit: int, status: int, flags: int, message_id: int,
+def header(charge: int, credits_: int, status: int, flags: int, message_id: int,
            session_id: int) -> bytes:
     """MS-SMB2 2.2.1.2, for a SESSION_SETUP, with a signature of zeros"""
-    return struct.pack("<4sHHIHHIIQIIQ16x", b"\xfeSMB", 64, charge, status, 1, credit, flags, 0,
+    return struct.pack("<4sHHIHHIIQIIQ16x", b"\xfeSMB", 64, charge, status, 1, credits_, flags, 0,
                        message_id, 0, 0, session_id)
 
 
@@ -64,14 +65,17 @@ def preauth_hash(connection: bytes, messages: list[bytes]) -> bytes:
 
 
 def response_with(parts: dict) -> bytes:
-    """MS-SMB2 2.2.6, or 2.2.2 for an error"""
+    """MS-SMB2 2.2.6, or 2.2.2 for an error. Other bytes may be before and after
+    the token."""
     if parts["status"] in (SUCCESS, MORE_PROCESSING):
-        content = struct.pack("<HHHH", 9, parts["session_flags"], 72, len(parts["token"])
-                              ) + parts["token"]
+        before = parts.get("before", b"")
+        content = struct.pack("<HHHH", 9, parts["session_flags"], 72 + len(before),
+                              len(parts["token"])) + before + parts["token"]
+        content += parts.get("after", b"")
     else:
         content = struct.pack("<HHIB", 9, 0, 0, 0)
-    packet = header(0, 1, parts["status"], parts["flags"], parts["message_id"],
-                    parts["session_id"]) + content
+    packet = header(0, parts.get("credits", 1), parts["status"], parts["flags"],
+                    parts["message_id"], parts["session_id"]) + content
     if not parts["flags"] & SIGNED:
         return packet
     short = parts["key"][:16]
@@ -100,9 +104,9 @@ def session_keys(dialect: int, cipher: str, key: bytes, context: bytes) -> list[
 def play(logon: exchanges.Logon, dialect: int, cipher: str, signing: str, change=None,
          damage: bool = False) -> tuple[list[str], tuple, list[str]]:
     """The start of a logon's record for kerberos_probe, what the client makes of
-    the server's token (the failure and the error's code), and the session's id
-    and keys. change gets the parts of the response, and damage then changes one
-    of its bytes."""
+    the server's token (the failure and the error's code), and the session: its
+    id, its keys and the credits. change gets the parts of the response, and
+    damage then changes one of its bytes."""
     connection = draw(64)
     fields = ["S", str(dialect), cipher, signing, connection.hex(),
               *map(text, (logon.user, logon.password, logon.realm, logon.host))]
@@ -132,6 +136,8 @@ def play(logon: exchanges.Logon, dialect: int, cipher: str, signing: str, change
         dialect, cipher, parts["key"], preauth_hash(connection, [request])))]
     if change:
         change(parts)
+    # The request took the only credit, and the client never counts more than 8,192.
+    keys.append(str(min(8_192, parts.get("credits", 1))))
     try:
         exchange.send((parts["token"], clock.clients()))
     except exchanges.Failed as failure:
@@ -163,7 +169,9 @@ def whole_records():
             for signing in SIGNERS]
     for way in [*ways * 2, *(random_way() for _ in range(260))]:
         flags = 0 if way[0] == SMB_210 or way[1] == "No_Cipher" else generator.choice((0, ENCRYPT))
-        fields, outcome, keys = play(random_logon(), *way, set_parts(session_flags=flags))
+        fields, outcome, keys = play(random_logon(), *way, set_parts(
+            session_flags=flags, credits=generator.choice((1, 31, 8_192, 8_193, 65_535)),
+            before=draw(generator.choice((0, 0, 1, 8))), after=draw(generator.choice((0, 0, 7)))))
         if outcome != ("None", 0):
             raise RuntimeError(f"a logon that nothing disturbs ends with {outcome}")
         yield [*fields, "Ok", "0", "None", "0", *keys]
@@ -176,6 +184,11 @@ def damaged_records():
 
 def unsigned(**parts):
     return set_parts(flags=FROM_SERVER, **parts)
+
+
+def cut(parts: dict) -> None:
+    """The token's last byte is there, but does not belong to it."""
+    parts.update(token=parts["token"][:-1], after=parts["token"][-1:])
 
 
 def other_dialect(parts: dict) -> None:
@@ -211,6 +224,7 @@ FAULTS = (
     (set_parts(microseconds=None), None, BOTH, "Invalid_Protocol", 0, "Mismatched", 0),
     (set_parts(token=None), None, BOTH, "Invalid_Protocol", 0, "Malformed", 0),
     (None, set_parts(token=b""), BOTH, "Invalid_Protocol", 0, "Malformed", 0),
+    (None, cut, BOTH, "Invalid_Protocol", 0, "Malformed", 0),
 
     # Not signed, or not as this session signs
     (None, unsigned(), BOTH, "Signature_Error", 0, "None", 0),
@@ -229,6 +243,7 @@ FAULTS = (
     # Not the answer to this request
     (None, set_parts(message_id=0), BOTH, "Correlation_Error", 0, "None", 0),
     (None, set_parts(message_id=2), BOTH, "Correlation_Error", 0, "None", 0),
+    (None, set_parts(credits=0), BOTH, "Invalid_Protocol", 0, "None", 0),
     (None, set_parts(flags=SIGNED), BOTH, "Unsupported_Feature", 0, "None", 0),
     (None, set_parts(flags=FROM_SERVER | ASYNC | SIGNED), BOTH, "Unsupported_Feature", 0, "None",
      0),
@@ -252,7 +267,8 @@ def altered(record: list[str]):
     """A whole logon's record with one change of what it expects, and the check
     that this must fail"""
     names = ("request", None, "status", "nt status", "failure", "error code", "session id",
-             "signing key", "SMB 3.1.1 signing key", "encryption key", "decryption key")
+             "signing key", "SMB 3.1.1 signing key", "encryption key", "decryption key",
+             "credits")
     others = {"status": "Invalid_Value", "failure": "Refused"}
     for at, name in enumerate(names, len(record) - len(names)):
         if name:
@@ -264,7 +280,7 @@ def altered(record: list[str]):
 
 def main() -> None:
     whole = list(whole_records())
-    changes = list(altered(next(record for record in whole if "." not in record[-4:])))
+    changes = list(altered(next(record for record in whole if "." not in record[-5:])))
     cases = [" ".join(record) for record in [*whole, *fault_records(), *damaged_records()]]
     count = os.cpu_count() or 1
     with concurrent.futures.ThreadPoolExecutor(count) as pool:

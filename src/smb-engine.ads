@@ -1061,6 +1061,46 @@ is
                  and then Next_Nonce (State) = Next_Nonce (State)'Old));
    --  A failed wire/signature check invalidates the session and all handles.
 
+   --  Whether this is still the same connection with what its negotiation
+   --  settled.
+   function Same_Connection (Left, Right : Engine_State) return Boolean is
+     (Current_Owner_Id (Left) = Current_Owner_Id (Right)
+      and then Current_Epoch (Left) = Current_Epoch (Right)
+      and then Next_Request_Id (Left) = Next_Request_Id (Right)
+      and then Current_Dialect (Left) = Current_Dialect (Right)
+      and then Current_Cipher (Left) = Current_Cipher (Right)
+      and then Current_Signing (Left) = Current_Signing (Right)
+      and then Current_Preauth (Left) = Current_Preauth (Right)
+      and then Has_Large_MTU (Left) = Has_Large_MTU (Right)
+      and then Current_Max_Read (Left) = Current_Max_Read (Right)
+      and then Current_Max_Write (Left) = Current_Max_Write (Right))
+   with Ghost;
+
+   --  What Invalidate leaves of a connection: no session, no key, and
+   --  nothing that waits for an answer.
+   function Is_Invalid (State : Engine_State) return Boolean is
+     (Current_Phase (State) = Disconnected
+      and then Current_Session_Id (State) = 0
+      and then Current_Tree_Id (State) = 0
+      and then not Has_Open_Handles (State)
+      and then not Has_Pending_Request (State)
+      and then Current_Async_Id (State) = 0
+      and then not Has_Validated_Response (State)
+      and then not Holds_Decrypted_Response (State)
+      and then not Has_Signing_Key (State)
+      and then Signing_Key_Is_Zero (State)
+      and then not Has_SMB3_Signing_Key (State)
+      and then Current_SMB3_Signing_Key (State) =
+        SMB.AES.Key_128'(others => 0)
+      and then not Has_Cipher_Keys (State)
+      and then Current_Encryption_Key (State) =
+        SMB.AES.Key_256'(others => 0)
+      and then Current_Decryption_Key (State) =
+        SMB.AES.Key_256'(others => 0)
+      and then Next_Nonce (State) = 0
+      and then not Is_Encrypting (State))
+   with Ghost;
+
    --  What an answer to the pending SESSION_SETUP says, before anything in
    --  it can be verified: its status, and in Info where its token is. Status
    --  is Ok if it is a well-formed answer to that request, signed or not.
@@ -1105,18 +1145,26 @@ is
           and then Packet'Length >= SMB.Core_Wire.Header_Size
           and then SMB.Core_Wire.Header_Nt_Status (Packet) = SMB.Success
           and then (SMB.Core_Wire.Encoded_U32 (Packet, 16) and 8) /= 0
+          and then Same_Connection (State'Old, State)
+          and then Current_Credits (State) =
+            Natural'Min
+              (Maximum_Credits,
+               Current_Credits (State)'Old
+                 + Natural (SMB.Core_Wire.Encoded_U16 (Packet, 14)))
           and then Current_Phase (State) = Authenticated
-          and then Current_Owner_Id (State) = Current_Owner_Id (State)'Old
-          and then Current_Epoch (State) = Current_Epoch (State)'Old
           and then Current_Session_Id (State) =
             SMB.Core_Wire.Encoded_U64 (Packet, 40)
           and then Current_Session_Id (State) /= 0
+          and then Current_Tree_Id (State) = Current_Tree_Id (State)'Old
+          and then Last_Allocated_Handle_Ticket (State) =
+            Last_Allocated_Handle_Ticket (State)'Old
+          and then Handle_Table_Equivalent (State'Old, State)
           and then not Has_Pending_Request (State)
+          and then Current_Async_Id (State) = 0
           and then not Has_Validated_Response (State)
+          and then not Holds_Decrypted_Response (State)
           and then Has_Signing_Key (State)
           and then Current_Signing_Key (State) = Short_Key (Key)
-          and then Current_Dialect (State) = Current_Dialect (State)'Old
-          and then Current_Cipher (State) = Current_Cipher (State)'Old
           and then Has_SMB3_Signing_Key (State) =
             (Current_Dialect (State) = SMB.SMB2_Dialect_0311)
           and then
@@ -1137,14 +1185,7 @@ is
                and then Next_Nonce (State) = 1)
           --  Encryption starts with the first request after this.
           and then Is_Encrypting (State) = Has_Cipher_Keys (State)
-        else
-          Current_Phase (State) = Disconnected
-          and then not Has_Signing_Key (State)
-          and then Signing_Key_Is_Zero (State)
-          and then Current_Session_Id (State) = 0
-          and then not Has_Pending_Request (State)
-          and then not Has_Validated_Response (State)
-          and then not Has_Open_Handles (State));
+        else Is_Invalid (State));
 
    procedure Register_Handle
      (State : in out Engine_State;
@@ -1269,6 +1310,8 @@ is
        and not Has_Validated_Response (State)
        and Signing_Key_Is_Zero (State)
        and not Has_Signing_Key (State)
+       and not Has_SMB3_Signing_Key (State)
+       and Current_SMB3_Signing_Key (State) = SMB.AES.Key_128'(others => 0)
        and Current_Session_Id (State) = 0
        and Current_Tree_Id (State) = 0
        and Current_Async_Id (State) = 0

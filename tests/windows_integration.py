@@ -178,9 +178,8 @@ class Tickets:
             37, "its clock differs from the KDC's by more than five minutes",
             by=kerberos.SERVER_ERROR), clock=lambda: kerberos.now() + 10 * MINUTE)
         # The server still lets the user in for five minutes, but no further.
-        self.log_on("the ticket has ended", {
-            "exception": "SMB.NT_STATUS_ERROR", "connected": "TRUE",
-            "status": f" {kerberos.SESSION_EXPIRED}"}, life=-MINUTE)
+        self.log_on("the ticket has ended", kerberos.EXPIRED | {"logged on again": "encrypted"},
+                    life=-MINUTE)
 
 
 def configure(settings: str) -> None:

@@ -2,6 +2,7 @@ with Ada.Text_IO;
 with Ada.Unchecked_Deallocation;
 with Engine_Fixtures;
 with Kerberos_Recorded;
+with SMB.Core_DER;
 with SMB.Core_KDC;
 with SMB.Core_Kerberos;
 with SMB.Core_Logon;
@@ -26,6 +27,7 @@ package body Kerberos_Logon_Tests is
    use type SMB.Core_Negotiate.Cipher_Id;
    use type SMB.Engine.Phase;
 
+   package DER renames SMB.Core_DER;
    package KDC renames SMB.Core_KDC;
 
    function Hex (Value : String) return SMB.Bytes renames Test_Bytes.Hex;
@@ -65,8 +67,41 @@ package body Kerberos_Logon_Tests is
       20 => 16#0C#, 21 => 16#05#, 22 => 16#FC#,
       23 .. 54 => 16#A5#);
 
-   --  The recorded exchange until the client has the server's ticket
-   procedure Get_Ticket (Item : in out KDC.Exchange) is
+   --  The recorded answer with the server's ticket, which nobody but the
+   --  server can read, made longer
+   function Service_Answer (More : Natural) return SMB.Bytes is
+      Recorded : constant SMB.Bytes := Hex (Kerberos_Recorded.Service_Answer);
+      Fields : constant DER.Part :=
+        DER.Element
+          (Recorded,
+           DER.Element (Recorded, DER.Whole (Recorded), DER.Application (13)),
+           DER.Sequence_Tag);
+      Ticket : constant DER.Part :=
+        DER.Element (Recorded, Fields, DER.Context (5));
+      Buffer : SMB.Bytes (0 .. Recorded'Last + More + 8) := (others => 0);
+      Room : DER.Space := (Free => Buffer'Length, Enough => True);
+      Behind_Ticket : Natural;
+   begin
+      DER.Put
+        (Buffer, Room,
+         Recorded (Ticket.First + Ticket.Length .. Recorded'Last));
+      Behind_Ticket := Room.Free;
+      DER.Put (Buffer, Room, (1 .. More => 0));
+      DER.Put
+        (Buffer, Room,
+         Recorded (Ticket.First .. Ticket.First + Ticket.Length - 1));
+      DER.Wrap (Buffer, Room, DER.Context (5), Behind_Ticket);
+      --  What is in front of the ticket's header, which has four bytes
+      DER.Put (Buffer, Room, Recorded (Fields.First .. Ticket.First - 5));
+      DER.Wrap (Buffer, Room, DER.Sequence_Tag, Buffer'Length);
+      DER.Wrap (Buffer, Room, DER.Application (13), Buffer'Length);
+      Check (Room.Enough, "an answer with a longer ticket");
+      return Buffer (Room.Free .. Buffer'Last);
+   end Service_Answer;
+
+   --  The recorded exchange until the client has the server's ticket, or one
+   --  that is longer
+   procedure Get_Ticket (Item : in out KDC.Exchange; More : Natural := 0) is
       Buffer : SMB.Bytes (0 .. 3_999) := (others => 0);
       First : Natural;
    begin
@@ -77,12 +112,12 @@ package body Kerberos_Logon_Tests is
          KDC.Put_Request (Item, Random (Stage), Clock, Buffer, First);
          KDC.Take_Answer
            (Item,
-            Hex
-              (case Stage is
-                  when KDC.First_Request =>
-                    Kerberos_Recorded.Preauthentication_Error,
-                  when KDC.Timed_Request => Kerberos_Recorded.Realm_Answer,
-                  when others => Kerberos_Recorded.Service_Answer),
+            (case Stage is
+                when KDC.First_Request =>
+                  Hex (Kerberos_Recorded.Preauthentication_Error),
+                when KDC.Timed_Request =>
+                  Hex (Kerberos_Recorded.Realm_Answer),
+                when others => Service_Answer (More)),
             Clock);
       end loop;
       Check
@@ -324,6 +359,10 @@ package body Kerberos_Logon_Tests is
          Check_Refused
            (Response (Message_Id, Token, Signed => False),
             SMB.Signature_Error, "not marked as signed");
+         Begin_Logon (Dialect);
+         Check_Refused
+           (Response (Message_Id, Token, Logon_Failure), SMB.Signature_Error,
+            "refusal without a signature");
          Begin_Logon (Dialect);
          Check_Refused
            (Good (if Dialect = SMB.SMB2_Dialect_0311
@@ -605,6 +644,36 @@ package body Kerberos_Logon_Tests is
       Check_Failed
         (Response (2, Token), KDC.None, SMB.Correlation_Error, 0,
          "another message");
+
+      --  The request can say that its token has up to 65,535 bytes.
+      for Too_Many in 0 .. 1 loop
+         Get_Ticket (Item, More => 65_535 - 1_497 + Too_Many);
+         Negotiate (State, SMB.SMB2_Dialect_0311);
+         Packet := (others => 16#5A#);
+         SMB.Core_Logon.Put_Request
+           (Item, State, Random (KDC.Logon), Clock, Packet, Used, Preauth,
+            Status);
+         if Too_Many = 0 then
+            Check
+              (Status = SMB.Ok and then Used = Packet'Length,
+               "the longest token");
+            Take
+              (Signed
+                 (Response (1, Token), SMB.SMB2_Dialect_0311, Session_Key,
+                  Preauth));
+            Check
+              (Status = SMB.Ok and then Nt_Status = SMB.Success,
+               "logon with the longest token");
+         else
+            Check
+              (Status = SMB.Resource_Limit
+               and then KDC.Failure_Of (Item) = KDC.Too_Long
+               and then Used = 0
+               and then (for all B of Packet => B = 0)
+               and then not SMB.Engine.Has_Pending_Request (State),
+               "a token that is too long");
+         end if;
+      end loop;
 
       --  The engine does not take the request.
       Get_Ticket (Item);

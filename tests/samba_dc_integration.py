@@ -7,13 +7,14 @@ and directories that belong to the system, so everything runs in network,
 mount and process namespaces of its own (unshare): the machine keeps its own,
 and nothing is left at the end. It needs root, and on Ubuntu the packages
 samba, samba-ad-dc, samba-ad-provision, samba-dsdb-modules, samba-vfs-modules,
-winbind and faketime.
+winbind, faketime and python3-cryptography.
 
 The integration client logs on with Kerberos and goes through all its file
 operations, encrypted, and over SMB 2.1 signed. kerberos_client logs on and
 connects to the share with every cipher and without one, with other names of
 the user and the server, with wrong clocks, and in the ways that the KDC
-refuses.
+refuses. At last the domain controller's clock runs so fast that the ticket
+ends while the client is connected.
 """
 
 from __future__ import annotations
@@ -29,7 +30,8 @@ import sys
 import tempfile
 import time
 
-from kerberos_integration import CLIENT, compare, failed, refused, run_client
+from kerberos_integration import (
+    CLIENT, DISABLED, EXPIRED, compare, failed, refused, run_client)
 from windows_integration import populate
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -40,7 +42,7 @@ LOGS = pathlib.Path("/var/log/samba")
 # What Samba and faketime write to is empty and in memory here.
 PRIVATE = ("/dev/shm", "/etc/samba", "/run/samba", "/var/cache/samba", "/var/lib/samba",
            "/var/log/samba")
-INSIDE = "ADASMB_DC_NAMESPACE"
+WORK = "ADASMB_DC_DIRECTORY"
 NTLM_BLOCKED = 0xC0000418
 
 
@@ -98,9 +100,11 @@ accounts.modify_ldif(f"dn: {name}\\nchangetype: modify\\nreplace: msDS-Supported
 
 
 class DomainController:
-    """The running domain controller with these settings as well"""
+    """The running domain controller with these settings as well. before is what
+    comes before its command."""
 
-    def __init__(self, **settings: str):
+    def __init__(self, before: tuple[str, ...] = (), **settings: str):
+        self.before = before
         self.config = CONFIG.read_text(encoding="utf-8")
         self.settings = "".join(f"    {name.replace('_', ' ')} = {value}\n"
                                 for name, value in settings.items())
@@ -109,8 +113,9 @@ class DomainController:
         CONFIG.write_text(self.config + self.settings, encoding="utf-8")
         # samba ends when its standard input does.
         self.process = subprocess.Popen(
-            ["samba", "--foreground", "--no-process-group"], stdin=subprocess.PIPE,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            [*self.before, "samba", "--foreground", "--no-process-group"],
+            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True)
         self.wait(lambda: listens(88) and listens(445) or self.process.poll() is not None)
         if self.process.poll() is not None:
             raise RuntimeError("samba has ended")
@@ -181,8 +186,7 @@ def check_names_and_errors(password: str) -> None:
          {"HOST": "127.0.0.1"}),
         ("a server without AES", refused(14, "the server's account has no AES key"),
          {"SERVICE_HOST": "old.adasmb.test"}),
-        ("disabled", refused(18, "the account is disabled, locked or expired"),
-         {"USER": "disabled"}),
+        ("disabled", refused(18, DISABLED), {"USER": "disabled"}),
         ("a new password is due", refused(23, "the password has expired or must be changed"),
          {"USER": "newcomer"}),
         ("wrong password", refused(24, "wrong password"), {"PASSWORD": "wrong"}),
@@ -196,49 +200,61 @@ def check_names_and_errors(password: str) -> None:
         log_on(name, password, wanted, **changes)
 
 
-def main() -> int:
-    if sys.platform != "linux" or os.geteuid() != 0 or not shutil.which("samba-tool"):
-        print("samba_dc_integration: needs root, Linux and Samba's domain controller packages",
-              file=sys.stderr)
-        return 2
-    if os.environ.get(INSIDE) != "1":
-        os.environ[INSIDE] = "1"
-        os.execvp("unshare", ["unshare", "--net", "--mount", "--pid", "--fork", "--kill-child",
-                              "--mount-proc", sys.executable, __file__])
+def test(work: pathlib.Path) -> None:
+    """All of it, in namespaces of its own"""
     run("ip", "link", "set", "lo", "up")
-    with tempfile.TemporaryDirectory(prefix="adasmb-dc-") as directory:
-        work = pathlib.Path(directory)
-        work.chmod(0o755)
-        hosts = work / "hosts"
-        hosts.write_text(f"127.0.0.1 localhost\n127.0.0.1 {SERVER} dc1 {REALM.lower()}\n",
-                         encoding="utf-8")
-        run("mount", "--bind", str(hosts), "/etc/hosts")
-        share = work / "share"
-        share.mkdir()
-        share.chmod(0o777)
-        populate(share)
-        password = new_password()
-        make_domain(share, password)
-        print(f"domain {REALM} made, {run('samba', '--version').strip()}", flush=True)
-        try:
-            with DomainController():
-                run_file_operations(password, "311", "on")
-                check_names_and_errors(password)
-            with DomainController(server_max_protocol="SMB2_10"):
-                run_file_operations(password, "any", "off")
-            for cipher in ("AES-128-CCM", "AES-128-GCM", "AES-256-CCM", "AES-256-GCM"):
-                with DomainController(server_smb3_encryption_algorithms=cipher,
-                                      server_smb_encrypt="required"):
-                    log_on(cipher, password, {"logged on": "encrypted", "share": SHARE})
-            with DomainController(server_smb_encrypt="off"):
-                log_on("no cipher", password, {"logged on": "signed", "share": SHARE})
-        except (RuntimeError, subprocess.SubprocessError):
-            for log in sorted(LOGS.glob("log.*")):
-                text = log.read_text(encoding="utf-8", errors="replace").splitlines()
-                print(f"--- {log.name} ---", *text[-40:], sep="\n", file=sys.stderr)
-            raise
+    work.chmod(0o755)
+    hosts = work / "hosts"
+    hosts.write_text(f"127.0.0.1 localhost\n127.0.0.1 {SERVER} dc1 {REALM.lower()}\n",
+                     encoding="utf-8")
+    run("mount", "--bind", str(hosts), "/etc/hosts")
+    share = work / "share"
+    share.mkdir()
+    share.chmod(0o777)
+    populate(share)
+    password = new_password()
+    make_domain(share, password)
+    print(f"domain {REALM} made, {run('samba', '--version').strip()}", flush=True)
+    try:
+        with DomainController():
+            run_file_operations(password, "311", "on")
+            check_names_and_errors(password)
+        with DomainController(server_max_protocol="SMB2_10"):
+            run_file_operations(password, "any", "off")
+        for cipher in ("AES-128-CCM", "AES-128-GCM", "AES-256-CCM", "AES-256-GCM"):
+            with DomainController(server_smb3_encryption_algorithms=cipher,
+                                  server_smb_encrypt="required"):
+                log_on(cipher, password, {"logged on": "encrypted", "share": SHARE})
+        with DomainController(server_smb_encrypt="off"):
+            log_on("no cipher", password, {"logged on": "signed", "share": SHARE})
+        # The ticket's hour lasts ten seconds here.
+        with DomainController(("faketime", "-f", "+0 x360"),
+                              **{"kdc:service_ticket_lifetime": "1"}):
+            log_on("the ticket ends", password, EXPIRED | {"logged on again": "encrypted"},
+                   WAIT="12")
+    except (RuntimeError, subprocess.SubprocessError):
+        for log in sorted(LOGS.glob("log.*")):
+            text = log.read_text(encoding="utf-8", errors="replace").splitlines()
+            print(f"--- {log.name} ---", *text[-40:], sep="\n", file=sys.stderr)
+        raise
     print("Samba domain controller integration tests passed")
-    return 0
+
+
+def main() -> int:
+    if WORK in os.environ:
+        test(pathlib.Path(os.environ[WORK]))
+        return 0
+    if (sys.platform != "linux" or os.geteuid() != 0
+            or not all(map(shutil.which, ("samba", "samba-tool", "faketime")))):
+        print("samba_dc_integration: needs root, Linux, faketime and Samba's domain controller"
+              " packages", file=sys.stderr)
+        return 2
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit("samba_dc_integration: ended"))
+    # However this ends, the kernel ends all that runs in the namespaces.
+    with tempfile.TemporaryDirectory(prefix="adasmb-dc-", ignore_cleanup_errors=True) as work:
+        return subprocess.run(
+            ["unshare", "--net", "--mount", "--pid", "--fork", "--kill-child", "--mount-proc",
+             sys.executable, __file__], env=os.environ | {WORK: work}).returncode
 
 
 if __name__ == "__main__":

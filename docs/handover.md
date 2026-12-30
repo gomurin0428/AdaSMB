@@ -43,7 +43,7 @@ of date.
   * AES-128 only in 0.2.0; AES-256 is offered since #130.
   * Out of scope: compression and multichannel. AES-GMAC signing, READs and
     WRITEs above 64 KiB and Kerberos, first out of scope, came in with #132,
-    #137 and #138, and #175 to #181.
+    #137 and #138, and #175 to #180 and #183.
 * Phase status (the phases are listed in the design document):
 
 | Phase | Item | State |
@@ -113,8 +113,9 @@ of date.
 | after 0.5.0 | Kerberos phase 4: DER and the messages (`SMB.Core_DER`, `SMB.Core_Kerberos`) | merged (#178) |
 | after 0.5.0 | Kerberos phase 5: the exchange with the KDC (`SMB.Core_KDC`) | merged (#179) |
 | after 0.5.0 | Kerberos phase 6, first part: the SESSION_SETUP (`SMB.Core_Logon`) | merged (#180) |
-| after 0.5.0 | Kerberos phase 6, second part: `SMB.Client.Authenticate_Kerberos`, tested against a Samba domain controller | merged (#181) |
-| after 0.5.0 | Kerberos phase 6, last part: Kerberos, SMB 2.1 and required NTLM signing against a Windows server | merged (#182) |
+| after 0.5.0 | `Connect` to a numeric address that has no name in DNS | merged (#181) |
+| after 0.5.0 | Kerberos phase 6, second part: `SMB.Client.Authenticate_Kerberos`, tested against a Samba domain controller | merged (#183) |
+| after 0.5.0 | Kerberos phase 6, last part: Kerberos, SMB 2.1 and required NTLM signing against a Windows server | merged (#184) |
 
 * Mutation testing: [AdaMutant](https://github.com/gomurin0428/AdaMutant)
   came in with #103. The first full run over `src/*.adb` was triaged in
@@ -315,10 +316,14 @@ one has two rounds and knows the key before it sends the second.
   logon.
 * A status that contradicts the token is `Invalid_Protocol`: a success whose
   token is refused, or a request for more with a token that is complete.
+* `Core_Preauth.Updated` is `Update` as a function, for `Put_Request`'s
+  contract. That one cannot name `SMB.Spec.SHA2.SHA512` itself: it recurses,
+  contracts run in the test builds, and `make stack-check` accepts no
+  recursion below `SMB.Client`.
 * `Engine_Fixtures.Negotiate` puts an engine into the state after NEGOTIATE,
   for the unit tests and `kerberos_probe`.
 
-## `Authenticate_Kerberos` (#181)
+## `Authenticate_Kerberos` (#183)
 
 The call in `SMB.Client` is the second part of phase 6. It carries the messages
 of `SMB.Core_KDC` and `SMB.Core_Logon` and turns each failure into an exception
@@ -328,11 +333,16 @@ whose message says what to repair (`Require_Progress`, `Meaning`).
   Kerberos message over TCP has the same four bytes in front as an SMB frame.
 * Any failure closes the SMB connection, except names that cannot be right,
   which are refused before anything is sent.
+* `Disconnect` does not report STATUS_NETWORK_SESSION_EXPIRED: with it a
+  server refuses to disconnect the share once the ticket has ended, and the
+  caller wants to log on again.
 * `kerberos_client` logs on once and prints how that ended. Two scripts drive
   it.
   * `tests/kerberos_integration.py` (`make kerberos-client-test`, in CI on
     Linux and Windows) puts the KDC and the server of `tests/kerberos_kdc.py`
-    behind ports. Its table `CASES` has every message that a caller can get.
+    behind ports. Its table `CASES` has a case for every message about the
+    KDC, the server or the network. `kerberos_client` itself makes the calls
+    that are refused before anything is sent.
   * `tests/samba_dc_integration.py` (in CI on Linux) makes a domain with
     `samba-tool domain provision` and runs `samba` as its domain controller, in
     12 seconds. `unshare` gives it a network, mounts and processes of its own,
@@ -341,14 +351,15 @@ whose message says what to repair (`Require_Progress`, `Meaning`).
     option, so a second `[global]` section follows in `smb.conf`. Between two
     settings the test waits for every process of the old `samba`: one that was
     still starting took port 389 from the next one, once in 6 runs and once in
-    36. Since then 64 runs passed, eight at a time.
+    36. Since then 64 runs passed, eight at a time. For the end of a ticket
+    `faketime` lets the domain controller's clock run 360 times too fast.
 * The integration client logs on with Kerberos when `SMB_TEST_REALM` is set
   (`tests/test_logon.adb`), and then goes through the same file operations as
   with NTLM.
 * `faketime` shifts the client's clock in the test against Samba. The KDC and
   the server there share the machine's clock.
 
-## Kerberos against a Windows server without a domain (#182)
+## Kerberos against a Windows server without a domain (#184)
 
 `tests/windows_integration.py` gives the machine it runs on a Kerberos realm
 with `ksetup`, and the KDC in Python makes tickets for it. What that needs, all
@@ -573,8 +584,8 @@ opens a received one. It is a stateless SPARK unit, like
   SESSION_SETUP exchange is the last one in the clear.
 * `Seal_Request` seals with `Counter_Nonce (Next_Nonce)` and advances the
   counter; `Counter_Exhausted` at `QWord'Last`. The counter is assigned in
-  four places only (`Initialize`, `Invalidate`, `Derive_SMB3_Keys`,
-  `Seal_Request`).
+  five places only (`Initialize`, `Invalidate`, `Derive_SMB3_Keys`,
+  `Seal_Request` and, since #180, `Accept_Logon`).
 * `Unwrap_Response` decrypts a frame in place and sets
   `Holds_Decrypted_Response`. `Accept_Response` and
   `Inspect_Interim_Response` refuse anything else while encrypting, and
@@ -634,7 +645,7 @@ opens a received one. It is a stateless SPARK unit, like
   NEGOTIATE without NETNAME.
 * With its default settings, a Windows server negotiates a cipher whenever
   a 3.1.1 client offers one, so the signing-only 3.1.1 path is tested
-  against Samba only. SMB 2.1 is tested against Windows too since #182.
+  against Samba only. SMB 2.1 is tested against Windows too since #184.
 
 ## Next steps
 
@@ -756,7 +767,7 @@ opens a received one. It is a stateless SPARK unit, like
   So the server logs its logons as event 4023, a warning, with "Session Key
   Status: Missing" and the flags 0x20888215. The KB's table wants that flag
   too, but the server does not ask for it today.
-* `tests/windows_integration.py` runs NTLM with the setting at 1 since #182.
+* `tests/windows_integration.py` runs NTLM with the setting at 1 since #184.
   The runner's image gets the monthly updates, so the Windows job will show it
   if a server begins to ask for more.
 
@@ -877,6 +888,18 @@ opens a received one. It is a stateless SPARK unit, like
   specifications on every length up to 300 bytes and on 8,192 and 70,000
   bytes.
 * Next: HMAC (RFC 2104) over the models, then `KDF` and the signatures.
+
+## A numeric address without a name (#181)
+
+* `GNAT.Sockets.Get_Host_By_Name` takes a numeric address too, but asks the
+  name service for its name and fails if there is none. So `Connect` to
+  10.99.0.1 failed on a network without a reverse zone, on Windows after five
+  seconds. Active Directory does not make that zone by itself. The review of
+  the Kerberos logon found it, whose KDC may be given as an address.
+* `SMB.Transport.Address_Of` now takes such an address as it is. Names go to
+  `Get_Host_By_Name` as before, which uses the first address it gets.
+* `transport_integration.py` connects to 127.7.7.7 and to ::1. macOS has no
+  127.7.7.7 and says so in the output.
 
 ## An empty DNS name sent as one NUL (#173)
 

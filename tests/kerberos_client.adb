@@ -1,6 +1,7 @@
 with Ada.Environment_Variables;
 with Ada.Exceptions;
 with Ada.Text_IO;
+with Authentication_Test_Support;
 with SMB;
 with SMB.Client;
 with Test_Dialects;
@@ -9,8 +10,9 @@ with Test_Logon;
 --  Logs on with Kerberos and prints how that ended, for
 --  kerberos_integration.py and samba_dc_integration.py: "logged on", or the
 --  exception and what the connection says about it. It then goes on to
---  SMB_TEST_SHARE, if there is one. If the failure closed the connection, it
---  connects again, which must forget that failure.
+--  SMB_TEST_SHARE, if there is one, and lists it after SMB_TEST_WAIT seconds,
+--  if there are any. At the end it connects again, and logs on again if the
+--  session has expired.
 procedure Kerberos_Client is
    use type SMB.DWord;
 
@@ -28,6 +30,10 @@ procedure Kerberos_Client is
    User : constant String := Env ("SMB_TEST_USER");
    Password : constant String := Env ("SMB_TEST_PASSWORD");
    Share : constant String := Env ("SMB_TEST_SHARE");
+   Wait : constant String := Env ("SMB_TEST_WAIT");
+   --  Which call of the entropy source fails. Connect makes the first, and
+   --  each request of the logon the next.
+   Entropy_Call : constant String := Env ("SMB_TEST_ENTROPY_CALL");
 
    Client : SMB.Client.Connection;
 
@@ -37,6 +43,9 @@ procedure Kerberos_Client is
         (Client, Env ("SMB_TEST_HOST"),
          Positive'Value (Env ("SMB_TEST_PORT")),
          Timeout_Seconds => Duration'Value (Env ("SMB_TEST_TIMEOUT", "10.0")),
+         Entropy =>
+           (if Entropy_Call = "" then null
+            else Authentication_Test_Support.Generate'Access),
          Dialects => Test_Dialects.Policy);
    end Connect;
 
@@ -61,6 +70,14 @@ procedure Kerberos_Client is
         ("connected", Boolean'Image (SMB.Client.Is_Connected (Client)));
    end Print;
 
+   procedure Log_On (Label : String) is
+   begin
+      Test_Logon.Log_On (Client, User, Password);
+      Print
+        (Label,
+         (if SMB.Client.Is_Encrypted (Client) then "encrypted" else "signed"));
+   end Log_On;
+
    --  Names that cannot be right are refused before anything is sent.
    procedure Check_Refused_Names is
       procedure Refuse (User, Realm, Service_Host : String) is
@@ -70,9 +87,12 @@ procedure Kerberos_Client is
             Service_Host => Service_Host);
          raise Program_Error with "an unusable name was accepted";
       exception
-         when SMB.Authentication_Error =>
+         when E : SMB.Authentication_Error =>
             Assert
-              (SMB.Client.Is_Connected (Client)
+              (Ada.Exceptions.Exception_Message (E) =
+                 "the user, password, realm or service host is empty, too "
+                 & "long or not UTF-8"
+               and then SMB.Client.Is_Connected (Client)
                and then SMB.Client.Last_Kerberos_Error (Client) = 0,
                "an unusable name ended the connection");
       end Refuse;
@@ -85,42 +105,80 @@ procedure Kerberos_Client is
       Refuse ("user", "REALM", Not_UTF8);
    end Check_Refused_Names;
 
-   --  A second logon on the same connection is refused, and it goes on.
-   procedure Check_Repeated_Logon is
+   --  A logon is refused where none is due, and that changes nothing.
+   procedure Check_Misplaced_Logon is
+      Was_Connected : constant Boolean := SMB.Client.Is_Connected (Client);
    begin
       Test_Logon.Log_On (Client, User, Password);
-      raise Program_Error with "a second logon was accepted";
+      raise Program_Error with "a logon was accepted where none is due";
    exception
       when SMB.Invalid_State =>
          Assert
-           (SMB.Client.Is_Connected (Client),
-            "a second logon ended the connection");
-   end Check_Repeated_Logon;
+           (SMB.Client.Is_Connected (Client) = Was_Connected,
+            "a misplaced logon ended the connection");
+   end Check_Misplaced_Logon;
+
+   procedure List_Share is
+      Entries : constant SMB.Client.Directory_Entry_Array :=
+        SMB.Client.List_Directory (Client, "");
+   begin
+      Print ("entries", Natural'Image (Entries'Length));
+   end List_Share;
+
+   --  Disconnect must forget a failure, and so must Connect without it.
+   procedure Connect_Again is
+      procedure Check_No_Failure is
+      begin
+         Assert
+           (SMB.Client.Last_Kerberos_Error (Client) = 0
+            and then SMB.Client.Last_Unverified_Authentication_Status
+                       (Client) = 0,
+            "the connection kept the last failure");
+      end Check_No_Failure;
+   begin
+      if SMB.Client.Is_Connected (Client)
+        or else SMB.Client.Last_Kerberos_Error (Client) mod 2 = 0
+      then
+         SMB.Client.Disconnect (Client);
+         Check_No_Failure;
+      end if;
+      Connect;
+      Check_No_Failure;
+   end Connect_Again;
 begin
+   if Entropy_Call /= "" then
+      Authentication_Test_Support.Configure
+        (Positive'Value (Entropy_Call),
+         Authentication_Test_Support.Unexpected_Failure);
+   end if;
+   Check_Misplaced_Logon;
    Connect;
    Check_Refused_Names;
    begin
-      Test_Logon.Log_On (Client, User, Password);
-      Print
-        ("logged on",
-         (if SMB.Client.Is_Encrypted (Client) then "encrypted" else "signed"));
-      Check_Repeated_Logon;
+      Log_On ("logged on");
+      Check_Misplaced_Logon;
       if Share /= "" then
          SMB.Client.Connect_Share (Client, Share);
          Print ("share", Share);
+      end if;
+      if Wait /= "" then
+         delay Duration'Value (Wait);
+         List_Share;
       end if;
    exception
       when E : SMB.Authentication_Error | SMB.Protocol_Error
          | SMB.Transport_Error | SMB.NT_Status_Error | SMB.Invalid_State =>
          Print (E);
    end;
-   if not SMB.Client.Is_Connected (Client) then
-      Connect;
-      Assert
-        (SMB.Client.Last_Kerberos_Error (Client) = 0
-         and then SMB.Client.Last_Unverified_Authentication_Status (Client) =
-           0,
-         "the next connection kept the last failure");
-   end if;
+   declare
+      Expired : constant Boolean :=
+        SMB.Client.Last_NT_Status (Client) =
+          SMB.Status_Network_Session_Expired;
+   begin
+      Connect_Again;
+      if Expired then
+         Log_On ("logged on again");
+      end if;
+   end;
    SMB.Client.Disconnect (Client);
 end Kerberos_Client;

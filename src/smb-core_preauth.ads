@@ -33,4 +33,9 @@ package SMB.Core_Preauth is
    with Pre => Message'Length <= SMB.Maximum_Frame_Size,
      Post => Value = SMB.Spec.SHA2.SHA512 (Value'Old & Message);
 
+   --  The same, for contracts that are also checked at run time.
+   function Updated (Value : Hash_Value; Message : SMB.Bytes) return Hash_Value
+   with Pre => Message'Length <= SMB.Maximum_Frame_Size,
+     Post => Updated'Result = SMB.Spec.SHA2.SHA512 (Value & Message);
+
 end SMB.Core_Preauth;

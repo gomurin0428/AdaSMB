@@ -872,6 +872,9 @@ package body SMB.Client is
    function Another_Realm (Name : String) return String is
      ("another realm" & (if Name = "" then "" else ", " & Name));
 
+   Different_Clocks : constant String :=
+     ": the domain controllers' clocks differ";
+
    --  What a KRB-ERROR means to somebody who has to repair it, if that is
    --  known
    function Meaning
@@ -892,15 +895,18 @@ package body SMB.Client is
            (case Code is
                when 7 => ": no account has the name " & Service,
                when 14 => ": the server's account has no AES key",
+               when 37 => Different_Clocks,
                when others => ""),
          when others =>
            (case Code is
                when 6 => ": unknown user or realm",
                when 14 => ": the user's account has no AES key",
-               when 18 => ": the account is disabled, locked or expired",
+               when 18 =>
+                  ": the account is disabled, locked, expired or outside its "
+                  & "logon hours",
                when 23 => ": the password has expired or must be changed",
                when 24 => ": wrong password",
-               when 37 => ": the domain controllers' clocks differ",
+               when 37 => Different_Clocks,
                when 68 => ": the user belongs to " & Another_Realm (Realm),
                when others => ""));
 
@@ -918,7 +924,9 @@ package body SMB.Client is
          when SMB.Core_KDC.None =>
             null;
          when SMB.Core_KDC.Unusable_Name =>
-            raise SMB.Authentication_Error with "invalid Kerberos credentials";
+            raise SMB.Authentication_Error with
+              "the user, password, realm or service host is empty, too long "
+              & "or not UTF-8";
          when SMB.Core_KDC.Refused =>
             raise SMB.Authentication_Error with
               (if Code = 0 then Peer & " refused the logon"
@@ -1728,6 +1736,14 @@ package body SMB.Client is
       First_Status : SMB.DWord := SMB.Success;
       Tree_Operation : SMB.Core_Connection.Connection_Operation;
       Logoff_Operation : SMB.Core_Connection.Connection_Operation;
+
+      --  A session that has expired is over already.
+      procedure Require_End is
+      begin
+         if Client.Last_Status /= SMB.Status_Network_Session_Expired then
+            Require_Status (Client, Client.Last_Status);
+         end if;
+      end Require_End;
    begin
       if SMB.Engine.Current_Phase (Client.Engine_Core) = Share_Connected then
          begin
@@ -1738,7 +1754,7 @@ package body SMB.Client is
                  "cannot prepare tree disconnect request";
             end if;
             Execute_Connection (Client, Tree_Operation, Packet, Used);
-            Require_Status (Client, Client.Last_Status);
+            Require_End;
          exception
             when E : others =>
                if SMB.Core_Connection.Stage_Of (Tree_Operation) in
@@ -1771,7 +1787,7 @@ package body SMB.Client is
                raise SMB.Protocol_Error with "cannot prepare logoff request";
             end if;
             Execute_Connection (Client, Logoff_Operation, Packet, Used);
-            Require_Status (Client, Client.Last_Status);
+            Require_End;
          exception
             when E : others =>
                if SMB.Core_Connection.Stage_Of (Logoff_Operation) in

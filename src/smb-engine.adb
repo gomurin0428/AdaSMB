@@ -1059,8 +1059,8 @@ is
       if State.Current /= Negotiated
         or else not State.Pending
         or else State.Pending_Expected.Command /= 1
+        --  A logon in one round begins with nothing of a session.
         or else State.Has_Key
-        --  No state without a session key has these.
         or else State.Has_SMB3_Key
         or else State.Has_Cipher_Keys
         or else State.Session_Id /= 0

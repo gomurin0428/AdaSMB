@@ -30,7 +30,7 @@ from signing_conformance import cmac_signed, signed as hmac_signed
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CLIENT = ROOT / "build" / "bin" / ("kerberos_client" + (".exe" if os.name == "nt" else ""))
-NEGOTIATE, SESSION_SETUP, LOGOFF, TREE_CONNECT, TREE_DISCONNECT = range(5)
+NEGOTIATE, SESSION_SETUP, LOGOFF, TREE_CONNECT, TREE_DISCONNECT, CREATE = range(6)
 SESSION_EXPIRED = 0xC000035C
 USER, PASSWORD, REALM, HOST = "alice", "test-only", "LOCALHOST", "127.0.0.1"
 
@@ -70,6 +70,7 @@ class Port:
     def __init__(self, serve):
         self.serve = serve
         self.connections = 0
+        self.busy = False
         self.errors: list[Exception] = []
         self.listener = socket.create_server((HOST, 0))
         self.number = self.listener.getsockname()[1]
@@ -81,6 +82,7 @@ class Port:
                 connection, _ = self.listener.accept()
             except OSError:
                 return
+            self.busy = True
             self.connections += 1
             with connection:
                 connection.settimeout(20)
@@ -88,6 +90,7 @@ class Port:
                     self.serve(connection)
                 except Exception as error:  # the main thread reports it
                     self.errors.append(error)
+            self.busy = False
 
 
 def answer_kdc_requests(kdc: KDC):
@@ -104,11 +107,11 @@ def answer_kdc_requests(kdc: KDC):
 
 
 class SMBServer:
-    """change gets the parts of the SESSION_SETUP response, and share is the
-    status of a TREE_CONNECT."""
+    """change gets the parts of the SESSION_SETUP response. If the session expires,
+    it does so once the share is connected."""
 
-    def __init__(self, logon: Server, dialect: int, change=None, share: int = SUCCESS):
-        self.logon, self.dialect, self.change, self.share = logon, dialect, change, share
+    def __init__(self, logon: Server, dialect: int, change=None, expires: bool = False):
+        self.logon, self.dialect, self.change, self.expires = logon, dialect, change, expires
 
     def serve(self, connection: socket.socket) -> None:
         keys, session_id, messages = None, 0, []
@@ -162,11 +165,11 @@ class SMBServer:
                            128 if contexts else 0) + contexts
 
     def rest(self, command: int, request: bytes) -> bytes:
-        if command == TREE_CONNECT and self.share == SUCCESS:
+        if command == TREE_CONNECT:
             request = request[:36] + b"\1\0\0\0" + request[40:]
             return self.response(request, SUCCESS, struct.pack("<HBBIII", 16, 1, 0, 0, 0, 1))
-        if command == TREE_CONNECT:
-            return self.response(request, self.share, struct.pack("<HHIB", 9, 0, 0, 0))
+        if self.expires and command in (LOGOFF, TREE_DISCONNECT, CREATE):
+            return self.response(request, SESSION_EXPIRED, struct.pack("<HHIB", 9, 0, 0, 0))
         if command not in (LOGOFF, TREE_DISCONNECT):
             raise RuntimeError(f"unexpected command {command}")
         return self.response(request, SUCCESS, struct.pack("<HH", 4, 0))
@@ -195,16 +198,26 @@ def compare(name: str, found: dict[str, str], wanted: dict[str, str]) -> None:
 
 def play(name: str, wanted: dict[str, str], *, connections: int | None = None, at: str = "",
          change=None, response=None, account: Account | None = None, kdc_side=None,
-         confirms: bool = True,
-         share: int = SUCCESS, dialect: int = SMB_311, clock=now, **variables: str) -> None:
+         confirms: bool = True, expires: bool = False, dialect: int = SMB_311, clock=now,
+         **variables: str) -> None:
     """One logon. change alters the answer `at` (see kerberos_kdc.py), and response
     the parts of the SESSION_SETUP response; without a token the server hangs
     up. kdc_side stands in for the KDC."""
     hooks = {at: change}
 
     def alter(kind: str, parts: dict) -> None:
+        DRAWN.extend(parts[number] for number in ("nonce", "number") if number in parts)
         if hooks.get(kind):
             hooks[kind](parts)
+
+    def serve(connection: socket.socket) -> None:
+        """The client must have closed its connections to the KDC."""
+        deadline = time.monotonic() + 5
+        while smb_port.connections > 1 and kdc_port.busy:
+            if time.monotonic() > deadline:
+                raise RuntimeError("a connection to the KDC is still open")
+            time.sleep(0.01)
+        server.serve(connection)
 
     kdc = KDC(REALM.encode(), clock, change=alter)
     kdc.aliases.add(b"nt4name")
@@ -215,8 +228,8 @@ def play(name: str, wanted: dict[str, str], *, connections: int | None = None, a
         kdc.services[service.name] = service
     kdc_port = Port(kdc_side or answer_kdc_requests(kdc))
     server = SMBServer(Server(REALM.encode(), service.key, clock, change=alter), dialect,
-                       response, share)
-    smb_port = Port(server.serve)
+                       response, expires)
+    smb_port = Port(serve)
     started = time.monotonic()
     found = run_client(**{
         "HOST": HOST, "PORT": str(smb_port.number), "SHARE": "share", "USER": USER,
@@ -262,18 +275,18 @@ def says(message: bytes):
     return serve
 
 
-def nobody() -> str:
-    """The number of a port where nobody listens"""
-    with socket.create_server((HOST, 0)) as listener:
-        return str(listener.getsockname()[1])
-
-
 def user(**options) -> Account:
     return new_user(USER.encode(), PASSWORD.encode(), REALM.encode(), **options)
 
 
+SILENT = socket.socket()  # It keeps its port, but does not listen.
+SILENT.bind((HOST, 0))
+DRAWN: list[int] = []  # the random numbers of every client
 SOUND = {"logged on": "signed", "share": "share"}
+EXPIRED = {"exception": "SMB.NT_STATUS_ERROR", "connected": "TRUE",
+           "status": f" {SESSION_EXPIRED}"}
 KDC_ERROR, SERVER_ERROR = "Kerberos error {} from the KDC", "Kerberos error {} from the server"
+DISABLED = "the account is disabled, locked, expired or outside its logon hours"
 MORE = unsigned(status=MORE_PROCESSING)
 
 
@@ -292,8 +305,8 @@ CASES = (
     ("the server's real name", SOUND, {"SERVICE_HOST": "SERVER.test"}),
     ("no subkey from the server", SOUND,
      {"at": "logon answer", "change": set_parts(subkey=None)}),
-    ("the ticket has ended", {"exception": "SMB.NT_STATUS_ERROR", "connected": "TRUE",
-                              "status": f" {SESSION_EXPIRED}"}, {"share": SESSION_EXPIRED}),
+    ("the ticket has ended", EXPIRED | {"logged on again": "signed"},
+     {"expires": True, "WAIT": "0"}),
 
     ("unknown user", refused(6, "unknown user or realm"), {"USER": "nobody"}),
     ("unknown server", refused(7, "no account has the name cifs/alias.test"),
@@ -302,13 +315,14 @@ CASES = (
      {"at": "error", "change": set_parts(code=14)}),
     ("no AES key of the server", refused(14, "the server's account has no AES key"),
      {"at": "service reply", "change": refuse(14)}),
-    ("disabled", refused(18, "the account is disabled, locked or expired"),
-     {"at": "error", "change": set_parts(code=18)}),
+    ("disabled", refused(18, DISABLED), {"at": "error", "change": set_parts(code=18)}),
     ("expired password", refused(23, "the password has expired or must be changed"),
      {"at": "realm reply", "change": refuse(23)}),
     ("wrong password", refused(24, "wrong password"), {"PASSWORD": "wrong"}),
     ("KDCs with different clocks", refused(37, "the domain controllers' clocks differ"),
      {"at": "realm reply", "change": refuse(37)}),
+    ("KDCs with different clocks, later", refused(37, "the domain controllers' clocks differ"),
+     {"at": "service reply", "change": refuse(37)}),
     ("user of another realm", refused(68, "the user belongs to another realm, OTHER.TEST"),
      {"at": "error", "change": set_parts(code=68, client_realm=b"OTHER.TEST")}),
     ("user of an unknown realm", refused(68, "the user belongs to another realm"),
@@ -348,7 +362,7 @@ CASES = (
      {"kdc_side": says((200_000).to_bytes(4, "big") + bytes(200_000))}),
     ("2 MiB", malformed(f"KDC {HOST}: SMB response frame length is outside the limit"),
      {"kdc_side": says(b"\0\x20\0\0")}),
-    ("no KDC", unreachable(HOST), {"KDC_PORT": nobody()}),
+    ("no KDC", unreachable(HOST), {"KDC_PORT": str(SILENT.getsockname()[1])}),
     ("no such KDC", unreachable("kdc.invalid"), {"KDC": "kdc.invalid"}),
     ("the KDC hangs up", unreachable(HOST, "peer closed SMB connection"),
      {"kdc_side": receive}),
@@ -385,6 +399,9 @@ CASES = (
      {"response": set_parts(session_flags=GUEST)}),
     ("the server hangs up", failed("peer closed SMB connection", exception="TRANSPORT_ERROR"),
      {"response": set_parts(token=None)}),
+
+    ("no random bytes for the KDC", failed("injected entropy failure"), {"ENTROPY_CALL": "2"}),
+    ("no random bytes for the server", failed("injected entropy failure"), {"ENTROPY_CALL": "5"}),
 )
 
 
@@ -393,6 +410,8 @@ def main() -> None:
         for case in [pool.submit(play, name, wanted, **options)
                      for name, wanted, options in CASES]:
             case.result()
+    if 0 in DRAWN or len(set(DRAWN)) < len(DRAWN):
+        raise RuntimeError(f"random numbers that are not: {sorted(DRAWN)}")
     print(f"PASS: {len(CASES)} Kerberos logons over sockets")
 
 
