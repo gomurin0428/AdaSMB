@@ -280,7 +280,7 @@ def main() -> int:
                     tickets.log_on(cipher, {"logged on": "encrypted", "share": SHARE})
                 configure("-Smb2DialectMax SMB210 -EncryptData $false")
                 tickets.log_on("SMB 2.1", {"logged on": "signed", "share": SHARE}, "any")
-            except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            except Exception:
                 diagnostics()
                 raise
             finally:
