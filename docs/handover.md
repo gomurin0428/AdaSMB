@@ -24,8 +24,9 @@ of date.
   (#172) and can log on to an old Samba without a DNS domain (#173). It
   also has the rename fix for Windows Server (#153) and SPARK Platinum as
   far as the hashes (#149 to #171). It is tagged `v0.5.0` with a GitHub
-  release (#174), and its index submission follows. A project that has
-  `smb = "~0.4.0"`, which is what `alr with smb` writes, does not get it
+  release (#174), and submitted to the index as the pull request "smb
+  0.5.0" in alire-project/alire-index. A project that has
+  `smb = "~0.4.0"`, which is what `alr with smb` wrote, does not get it
   with `alr update` until it changes that line.
 * The work toward 0.2.0 followed [smb3-design.md](smb3-design.md); read it
   first. The maintainer approved its decisions:
@@ -441,8 +442,9 @@ opens a received one. It is a stateless SPARK unit, like
 
 ## Next steps
 
-* Submit 0.5.0 to the Alire index (the maintainer asked for it on
-  2026-12-30), as below, and record the index pull request here.
+* Follow the pull request "smb 0.5.0" in alire-project/alire-index until
+  it is merged, answer its review if there is one, and record the merge
+  here.
 * SPARK Platinum ([platinum-design.md](platinum-design.md)), whose
   decisions the maintainer approved on 2026-11-18: phase 2 is merged
   (#149); phase 3 (the SMB2 messages) started with the header (#150) and
@@ -478,11 +480,17 @@ opens a received one. It is a stateless SPARK unit, like
     accepts any website.
   * Before the tag, build a project as a user makes it (`alr init --bin`,
     then `alr with smb --use=<checkout>`), with GNAT 14 and with the newest
-    GNAT. For 0.5.0 that showed what the next section describes.
+    GNAT. For 0.5.0 that showed what the next section describes. Let one
+    such project, without switches, name every public unit: GNAT 14 and 15
+    reject ghost policies in a spec that 16, the only GNAT in CI, accepts.
   * That does not show the upgrade, since `--use` pins the checkout. For a
     0.x crate `alr with` writes a tilde dependency (`~0.4.0`), which allows
     0.4.1 but not 0.5.0, so the notes of a new 0.x release must tell its
-    users to change the line.
+    users to change the line and run `alr update --online` (without the
+    option, `alr` refreshes its copy of the index once a day).
+  * Open the index pull request before the GitHub release, and link it in
+    the notes: until it is merged, which took from two hours to almost
+    three days, `alr with smb` still gives the previous release.
 * The adversarial proxy speaks 3.1.1 signing (#142) and encryption (#144;
   below). Hostile transform headers themselves are covered by unit tests
   through the engine. The other proxy modes still run over 2.1 only.
@@ -504,7 +512,8 @@ opens a received one. It is a stateless SPARK unit, like
 * So a unit that uses Ada 2022 starts with `pragma Ada_2022`: seven specs
   and two bodies do.
 * Tests: `make check` and Windows CI build the library a second time with
-  `-gnat2012`, which fails without any one of the nine pragmas.
+  `-gnat2012` (and without `contracts.adc`, which could set the mode as
+  well), which fails without any one of the nine pragmas.
   `smb_example.gpr` leaves GNAT's defaults alone, as a caller's project
   does: no language switch and no `-gnata`.
 * GNAT 14 and 15 warned, wrongly, about eight constants of declare
