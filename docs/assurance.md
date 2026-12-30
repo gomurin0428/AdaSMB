@@ -418,7 +418,7 @@ remain trusted.
 | `SMB.Wire` | `Check`, `U16`, `U32`, `U64`, `Put_U16`, `Put_U32`, `Put_U64`, `Initialize_Header`, `Validate_Header`, `Sign`, `Verify_Signature` | Public exception adapters to `Core_Wire` |
 | `SMB.Client` | `Slice`, `Encode_Name`, `Decode_Name`, `Read.Checked_Length`, `Write.Checked_Length` | Allocation, checked copying/slicing and text-container conversion |
 | `SMB.Client` | `Last_NT_Status`, `Last_Unverified_Authentication_Status`, `Is_Connected` | Accessors to engine state or facade diagnostics |
-| `SMB.Entropy`, `SMB.Client` | `Generate`, `Get_Entropy` | Unix Stream_IO or Windows BCryptGenRandom OS binding, ABI and OS CSPRNG or caller-provided callback; no deterministic fallback |
+| `SMB.Entropy`, `SMB.Client` | `Generate`, `Get_Entropy` | Unix `GNAT.OS_Lib` or Windows BCryptGenRandom OS binding, ABI and OS CSPRNG or caller-provided callback; no deterministic fallback |
 | `SMB.Client` | `Clear_State`, `Clear_State_Preserving_Status`, `Require_Status`, `Require_Transfer_Status`, `Require_Authentication_Status`, `Cleanup_Close`, `Finalize` | Cleanup and exception/NTSTATUS translation; finalization cannot report exceptions |
 | `SMB.Client` | `Check_Handle`, `Validated_Path`, `Require_Relative_Share` | Core dispatch for handle/path validation and error translation |
 | `SMB.Client` | `Disposition_Value` | Public enum mapping |
