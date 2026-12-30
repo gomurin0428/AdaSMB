@@ -120,8 +120,11 @@ of date.
 
 * Mutation testing: [AdaMutant](https://github.com/gomurin0428/AdaMutant)
   came in with #103. The first full run over `src/*.adb` was triaged in
-  #104 to #111, so `main` had no known surviving mutants after #112. Each
-  pull request since then has ended its changed-line run with none.
+  #104 to #111, so `main` had no known surviving mutants after #112. Since
+  #137 a person judges the survivors, by the triage rules below. Of the
+  Kerberos pull requests, #176 left 15 and #177 left 7, none of which changes
+  a result; #185 says why. The runs of #178 to #184 had not ended on
+  2026-12-31. Their `mutation-report` artifacts are still to be judged.
 
 ## AES-128 (#113)
 
