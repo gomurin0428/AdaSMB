@@ -112,6 +112,7 @@ of date.
 | after 0.5.0 | Kerberos phase 3: AES decryption and Kerberos' encryption (`SMB.Kerberos_Crypto`) | merged (#177) |
 | after 0.5.0 | Kerberos phase 4: DER and the messages (`SMB.Core_DER`, `SMB.Core_Kerberos`) | merged (#178) |
 | after 0.5.0 | Kerberos phase 5: the exchange with the KDC (`SMB.Core_KDC`) | merged (#179) |
+| after 0.5.0 | The Unix entropy source leaves no copy of the random bytes in freed memory | merged (#182) |
 
 * Mutation testing: [AdaMutant](https://github.com/gomurin0428/AdaMutant)
   came in with #103. The first full run over `src/*.adb` was triaged in
