@@ -128,11 +128,19 @@ package body Kerberos_Exchange_Tests is
       20 => 16#0C#, 21 => 16#05#, 22 => 16#FC#,
       23 .. 54 => 16#A5#);
 
+   --  Neither a name nor an answer has to begin at a certain index.
+   function Moved (Name : String) return String is
+      Result : constant String (7 .. Name'Length + 6) := Name;
+   begin
+      return Result;
+   end Moved;
+
    procedure Start (Item : in out KDC.Exchange) is
    begin
       KDC.Start
-        (Item, Kerberos_Recorded.User, Kerberos_Recorded.Password,
-         Kerberos_Recorded.Realm, Kerberos_Recorded.Host);
+        (Item, Moved (Kerberos_Recorded.User),
+         Moved (Kerberos_Recorded.Password), Moved (Kerberos_Recorded.Realm),
+         Moved (Kerberos_Recorded.Host));
    end Start;
 
    procedure Send (Item : in out KDC.Exchange; Size : Natural := 4_000) is
@@ -145,8 +153,9 @@ package body Kerberos_Exchange_Tests is
    end Send;
 
    procedure Take (Item : in out KDC.Exchange; Answer : SMB.Bytes) is
+      Moved : constant SMB.Bytes (7 .. Answer'Length + 6) := Answer;
    begin
-      KDC.Take_Answer (Item, Answer, Clock);
+      KDC.Take_Answer (Item, Moved, Clock);
       Check (not KDC.Is_Waiting (Item), "waiting after an answer");
    end Take;
 

@@ -195,14 +195,14 @@ def client(user: bytes, password: bytes, realm: bytes, host: bytes, moments):
 
 class Clock:
     """The KDC's time, which the servers have as well, and what the client's
-    clock differs from it"""
+    clock differs from it. Without a step, any time passes between two events."""
 
-    def __init__(self, difference: int):
+    def __init__(self, difference: int, step: int | None = None):
         self.now = NOW + generator.randrange(DAY)
-        self.difference = difference
+        self.difference, self.step = difference, step
 
     def pass_time(self) -> None:
-        self.now += generator.randrange(2 * SECOND)
+        self.now += generator.randrange(2 * SECOND) if self.step is None else self.step
 
     def servers(self) -> int:
         return self.now
@@ -344,11 +344,6 @@ def entry(kind: int = 18, salt: bytes = b"salt", iterations: int = 4_096) -> byt
         reference.context(2, reference.octets(iterations.to_bytes(4, "big"))))
 
 
-def other_byte(known: dict) -> None:
-    """The confounder of what is encrypted changes, its checksum does not."""
-    known["confounder"] = known["confounder"][:15] + bytes([known["confounder"][15] ^ 1])
-
-
 # The answer that is wrong, what is wrong, and the failure, the code and the
 # realm that the logon at that stage ends with
 FAULTS = (
@@ -484,11 +479,17 @@ def with_change(logon: Logon, where: str, change) -> Logon:
 
 def fault_records():
     for where, change, *outcome in FAULTS:
-        for sizes in ((32, 32, 32), (16, 16, 16)):
-            record, found = play(with_change(new_logon(*sizes), where, change))
-            if found != (STAGES[where], *outcome):
-                raise RuntimeError(f"a fault in the {where} should lead to {outcome}, not {found}")
-            yield record
+        stages = [STAGES[where]]
+        if where == "realm reply" and outcome[0] != "Refused":
+            stages.append("First_Request")  # of an account without preauthentication
+        for stage in stages:
+            for sizes in ((32, 32, 32), (16, 16, 16)):
+                account = {"preauthentication": stage == STAGES[where]}
+                record, found = play(with_change(new_logon(*sizes, **account), where, change))
+                if found != (stage, *outcome):
+                    raise RuntimeError(
+                        f"a fault in the {where} should lead to {outcome}, not {found}")
+                yield record
 
 
 FINISHED = "Finished", "None", 0, b""
@@ -651,15 +652,13 @@ def clock_records():
     """The first answer says that it is the last second of the year 9999. The
     KDC refuses the time that follows from it; a second later there is none,
     and the client sends its own, which is right."""
-    ends = set()
-    for _ in range(20):
+    for step, wanted in ((SECOND - 1, ("Timed_Request", "Refused", 37, b"")), (SECOND, FINISHED)):
         logon = new_logon()
-        logon.clock.difference = 0
+        logon.clock.difference, logon.clock.step = 0, step
         record, outcome = play(with_change(logon, "error", set_parts(time=END - SECOND)))
-        ends.add(outcome)
+        if outcome != wanted:
+            raise RuntimeError(f"{step} ticks after the last second of the calendar: {outcome}")
         yield record
-    if ends != {FINISHED, ("Timed_Request", "Refused", 37, b"")}:
-        raise RuntimeError(f"the last second of the calendar leads to {ends}")
 
 
 def usable(name: bytes, longest: int, shortest: int = 1) -> bool:
