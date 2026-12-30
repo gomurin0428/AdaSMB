@@ -62,7 +62,8 @@ package SMB.Client is
    --  User is the account's name and Realm the domain's DNS name, both in any
    --  letter case. Other names that the KDC knows for them, such as the
    --  domain's NetBIOS name, will do if it confirms the request that it
-   --  received (RFC 6806 11), as Samba does.
+   --  received (RFC 6806 11), as Samba does. But another domain can have the
+   --  same NetBIOS name, not the same DNS name.
    --
    --  KDC is the name or address of a domain controller. By default it is
    --  Realm, which must then be the domain's DNS name. The ticket is for the
