@@ -174,6 +174,26 @@ package body SMB.Transport is
       end loop;
    end Write_Exact;
 
+   --  A numeric address is used as it is. Get_Host_By_Name would look for
+   --  its name first, and fail if it has none.
+   function Address_Of (Host : String) return GNAT.Sockets.Inet_Addr_Type is
+   begin
+      if GNAT.Sockets.Is_IPv4_Address (Host)
+        or else GNAT.Sockets.Is_IPv6_Address (Host)
+      then
+         return GNAT.Sockets.Inet_Addr (Host);
+      end if;
+      declare
+         Host_Entry : constant GNAT.Sockets.Host_Entry_Type :=
+           GNAT.Sockets.Get_Host_By_Name (Host);
+      begin
+         if GNAT.Sockets.Addresses_Length (Host_Entry) = 0 then
+            raise SMB.Transport_Error with "host has no usable address";
+         end if;
+         return GNAT.Sockets.Addresses (Host_Entry);
+      end;
+   end Address_Of;
+
    procedure Connect
      (Channel : in out Connection;
       Host : String;
@@ -191,34 +211,25 @@ package body SMB.Transport is
          raise SMB.Protocol_Error with "invalid SMB transport parameters";
       end if;
       Channel.Timeout := Timeout_Seconds;
+      Address := GNAT.Sockets.Network_Socket_Address
+        (Address_Of (Host), GNAT.Sockets.Port_Type (Port));
+      GNAT.Sockets.Create_Socket (Channel.Socket, Address.Family);
+      GNAT.Sockets.Connect_Socket
+        (Channel.Socket, Address,
+         GNAT.Sockets.Selector_Duration (Timeout_Seconds),
+         Status => State);
+      if State /= GNAT.Sockets.Completed then
+         GNAT.Sockets.Close_Socket (Channel.Socket);
+         Channel.Socket := GNAT.Sockets.No_Socket;
+         raise SMB.Transport_Error with "SMB TCP connection timed out";
+      end if;
       declare
-         Host_Entry : constant GNAT.Sockets.Host_Entry_Type :=
-           GNAT.Sockets.Get_Host_By_Name (Host);
+         Nonblocking : GNAT.Sockets.Request_Type :=
+           (Name => GNAT.Sockets.Non_Blocking_IO, Enabled => True);
       begin
-         if GNAT.Sockets.Addresses_Length (Host_Entry) = 0 then
-            raise SMB.Transport_Error with "host has no usable address";
-         end if;
-         Address := GNAT.Sockets.Network_Socket_Address
-           (GNAT.Sockets.Addresses (Host_Entry),
-            GNAT.Sockets.Port_Type (Port));
-         GNAT.Sockets.Create_Socket (Channel.Socket, Address.Family);
-         GNAT.Sockets.Connect_Socket
-           (Channel.Socket, Address,
-            GNAT.Sockets.Selector_Duration (Timeout_Seconds),
-            Status => State);
-         if State /= GNAT.Sockets.Completed then
-            GNAT.Sockets.Close_Socket (Channel.Socket);
-            Channel.Socket := GNAT.Sockets.No_Socket;
-            raise SMB.Transport_Error with "SMB TCP connection timed out";
-         end if;
-         declare
-            Nonblocking : GNAT.Sockets.Request_Type :=
-              (Name => GNAT.Sockets.Non_Blocking_IO, Enabled => True);
-         begin
-            GNAT.Sockets.Control_Socket (Channel.Socket, Nonblocking);
-         end;
-         Channel.Open := True;
+         GNAT.Sockets.Control_Socket (Channel.Socket, Nonblocking);
       end;
+      Channel.Open := True;
    exception
       when SMB.Transport_Error | SMB.Protocol_Error | SMB.Invalid_State =>
          raise;

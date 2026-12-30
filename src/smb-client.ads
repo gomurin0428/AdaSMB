@@ -40,6 +40,7 @@ package SMB.Client is
    end record;
    type Directory_Entry_Array is array (Natural range <>) of Directory_Entry;
 
+   --  Host is a name or a numeric address, IPv4 or IPv6.
    procedure Connect
      (Client : in out Connection;
       Host : String;
