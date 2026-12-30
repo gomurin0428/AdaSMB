@@ -45,11 +45,15 @@ def without_comments(text: str) -> str:
     return re.sub(r"--[^\n]*", "", text)
 
 
+# Where a source's library unit begins, after its context clause.
+UNIT = re.compile(r"^\s*(private\s+)?(?:package|procedure|function|generic)\b",
+                  re.MULTILINE | re.IGNORECASE)
+
+
 for path in sorted((ROOT / "src").glob("smb-spec*.ad?")):
     content = without_comments(path.read_text(encoding="utf-8"))
     # The context clause: what comes before the unit itself.
-    unit = re.search(r"^\s*(?:private\s+)?(?:package|procedure|function|generic)\b",
-                     content, re.MULTILINE | re.IGNORECASE)
+    unit = UNIT.search(content)
     if unit is None:
         raise SystemExit(f"specification {path.name} declares no unit")
     if path.suffix == ".ads":
@@ -67,6 +71,18 @@ for path in sorted((ROOT / "src").glob("smb-spec*.ad?")):
             if not SPEC_ALLOWED.match(name):
                 raise SystemExit(
                     f"specification {path.name} depends on {name}")
+
+# A caller in Ada 2012 must be able to name every unit that is not private;
+# the test build compiles ada_2012_caller.adb so.
+CALLER = without_comments(
+    (ROOT / "tests/ada_2012_caller.adb").read_text(encoding="utf-8")).lower()
+for path in sorted((ROOT / "src").rglob("*.ads")):
+    unit = UNIT.search(without_comments(path.read_text(encoding="utf-8")))
+    if unit is None:
+        raise SystemExit(f"{path.name} declares no unit")
+    if (unit.group(1) is None
+            and f"with {path.stem.replace('-', '.')};" not in CALLER):
+        raise SystemExit(f"tests/ada_2012_caller.adb does not name {path.name}")
 
 PROOF_PROJECT = (ROOT / "proof.gpr").read_text(encoding="utf-8")
 PROOF_UNITS = {

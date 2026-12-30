@@ -1,3 +1,5 @@
+pragma Ada_2022;  --  A caller's project may be Ada 2012.
+
 with Interfaces;
 with SMB.Spec.MD5;
 

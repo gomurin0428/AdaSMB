@@ -1,3 +1,5 @@
+pragma Ada_2022;  --  A caller's project may be Ada 2012.
+
 with SMB.Spec.Encoding;
 with SMB.Spec.SMB2.Negotiation;
 

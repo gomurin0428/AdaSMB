@@ -19,7 +19,7 @@ project SMB_Tests is
       "auth_diagnostic_client.adb", "response_mutation_client.adb",
       "security_buffer_client.adb", "async_client.adb", "ntlm_av_probe.adb",
       "crypto_probe.adb", "clock_probe.adb", "entropy_failure_client.adb",
-      "spec_test.adb");
+      "spec_test.adb", "ada_2012_caller.adb");
    for Languages use ("Ada");
 
    --  Every scalar the code leaves unset starts invalid, and every use is
@@ -34,5 +34,7 @@ project SMB_Tests is
    package Compiler is
       for Default_Switches ("Ada") use
         ("-gnat2022", "-gnatW8", "-gnata", "-gnatwa", "-gnatwJ");
+      for Switches ("ada_2012_caller.adb") use
+        ("-gnat2012", "-gnatW8", "-gnata", "-gnatwa");
    end Compiler;
 end SMB_Tests;

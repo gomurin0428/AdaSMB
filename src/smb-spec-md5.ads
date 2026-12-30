@@ -1,3 +1,5 @@
+pragma Ada_2022;  --  A caller's project may be Ada 2012.
+
 with Interfaces;
 
 --  The MD5 Message-Digest Algorithm (RFC 1321, April 1992), which NTLM uses

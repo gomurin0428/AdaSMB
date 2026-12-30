@@ -1,3 +1,5 @@
+pragma Ada_2022;  --  A caller's project may be Ada 2012.
+
 with Interfaces;
 
 --  The Secure Hash Standard (FIPS PUB 180-4, August 2015): SHA-256, which

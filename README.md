@@ -441,6 +441,8 @@ project Example is
 end Example;
 ```
 
+The project needs no language switch: Ada 2012, GNAT's default, will do.
+
 ## Alire
 
 The Alire crate is named `smb` ([`alire.toml`](alire.toml)) and is published

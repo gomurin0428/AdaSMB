@@ -85,7 +85,9 @@ The maintainer approved all of these on 2026-11-18.
   Ada 2012. Specifications need Ada 2022 features (big integers for
   arithmetic in GF(2^128) and modular reductions, iterated aggregates),
   and GNAT 14, which the crate already requires, supports them. The build
-  moves to `-gnat2022`.
+  moves to `-gnat2022`. (Callers do not: the compiler reads the specs in
+  the caller's mode, Ada 2012 by default, so a spec that uses Ada 2022 says
+  so itself, with `pragma Ada_2022`; #174.)
 * **One model of the SMB2 messages.** `SMB.Spec.SMB2` describes the header
   and each request and response body as records with an encoding function
   and a validity predicate. The six packet matchers that now restate the
@@ -186,5 +188,6 @@ then also confirm that the specifications constrain the code.
   fixes an order).
 * Whether `Core_Clock`'s closed form should get a lemma tying it to
   Gregorian day counting, or stay as its own specification.
-* The release number: the plan does not change the public API, so 0.5.0
-  would mark the assurance change, not new features.
+* The release number for the finished plan, which does not change the
+  public API. 0.5.0 (2026-12-30) went out during phase 5, for changes
+  outside the plan (#172, #173).
