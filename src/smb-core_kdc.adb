@@ -47,8 +47,7 @@ package body SMB.Core_KDC is
       First : constant Natural := Item.Shown_Realm.First;
       Size : constant Natural := Item.Shown_Realm.Length;
    begin
-      if Item.Problem not in Refused | Other_Realm
-        or else Size > Realm_Length'Last
+      if Size > Realm_Length'Last
         or else (for some B of Item.Answer (First .. First + Size - 1) =>
                    B not in 16#21# .. 16#7E#)
       then
