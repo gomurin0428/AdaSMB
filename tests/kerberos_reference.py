@@ -231,10 +231,11 @@ def filetime(content: bytes | None) -> int:
     return max(0, (moment - EPOCH) // datetime.timedelta(seconds=1) * 10_000_000)
 
 
-def secret(data: bytes | None, field_number: int) -> tuple[int, bytes | None]:
-    """The type and the cipher of an EncryptedData"""
+def secret(data: bytes | None, field_number: int) -> tuple[int, bytes] | None:
+    """The type and the cipher of an EncryptedData, if it is one for AES"""
     inner = field(data, field_number, SEQUENCE)
-    return number(field(inner, 0, INTEGER)), field(inner, 2, OCTET_STRING)
+    kind, cipher = number(field(inner, 0, INTEGER)), field(inner, 2, OCTET_STRING)
+    return (kind, cipher) if kind in (17, 18) and cipher is not None else None
 
 
 def read_key(data: bytes | None, field_number: int) -> bytes | None:

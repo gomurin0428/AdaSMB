@@ -132,6 +132,17 @@ package body SMB.Core_Kerberos is
         (Data, DER.Field (Data, Parent, Number, DER.Generalized_Time_Tag)))
    with Pre => DER.Is_Message (Data) and then DER.Inside (Parent, Data);
 
+   --  The AES encryption type with this number
+   procedure To_Kind
+     (Number : Integer; Kind : out Crypto.Encryption_Type; Known : out Boolean)
+     with Post => Known = (Number in 17 .. 18)
+       and then (if Known then Type_Number (Kind) = Number)
+   is
+   begin
+      Kind := (if Number = 17 then Crypto.AES_128 else Crypto.AES_256);
+      Known := Number in 17 .. 18;
+   end To_Kind;
+
    --  The EncryptedData in field Number of Parent
    function Secret_Field
      (Data : SMB.Bytes; Parent : DER.Part; Number : DER.Tag_Number)
@@ -141,10 +152,14 @@ package body SMB.Core_Kerberos is
    is
       Fields : constant DER.Part :=
         DER.Field (Data, Parent, Number, DER.Sequence_Tag);
+      Result : Encrypted_Data;
+      Known : Boolean;
    begin
-      return
-        (Kind => Number_Field (Data, Fields, 0),
-         Cipher => DER.Field (Data, Fields, 2, DER.Octet_String_Tag));
+      To_Kind (Number_Field (Data, Fields, 0), Result.Kind, Known);
+      if Known then
+         Result.Cipher := DER.Field (Data, Fields, 2, DER.Octet_String_Tag);
+      end if;
+      return Result;
    end Secret_Field;
 
    function Read_Error
@@ -176,17 +191,6 @@ package body SMB.Core_Kerberos is
          Ticket => DER.Element (Data, Fields, DER.Context (5)),
          Secret => Secret_Field (Data, Fields, 6));
    end Read_Reply;
-
-   --  The AES encryption type with this number
-   procedure To_Kind
-     (Number : Integer; Kind : out Crypto.Encryption_Type; Known : out Boolean)
-     with Post => Known = (Number in 17 .. 18)
-       and then (if Known then Type_Number (Kind) = Number)
-   is
-   begin
-      Kind := (if Number = 17 then Crypto.AES_128 else Crypto.AES_256);
-      Known := Number in 17 .. 18;
-   end To_Kind;
 
    --  The iteration count in s2kparams: four bytes, big-endian. Counts above
    --  2**31 - 1 are given as that.
@@ -250,15 +254,16 @@ package body SMB.Core_Kerberos is
 
    procedure Decrypt
      (Data : in out SMB.Bytes;
-      Cipher : DER.Part;
+      Secret : Encrypted_Data;
       Key : Crypto.Protocol_Key;
       Usage : Crypto.Key_Usage;
       Plain : out DER.Part)
    is
+      Cipher : constant DER.Part := Secret.Cipher;
       Authentic : Boolean;
    begin
       Plain := DER.Missing;
-      if Cipher.Length < Crypto.Overhead then
+      if Secret.Kind /= Key.Kind or else Cipher.Length < Crypto.Overhead then
          return;
       end if;
       Crypto.Open

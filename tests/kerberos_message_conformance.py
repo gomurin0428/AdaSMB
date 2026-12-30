@@ -45,6 +45,10 @@ def text(data: bytes | None) -> str:
     return "-" if data is None else data.hex() or "."
 
 
+def secret_text(part: tuple[int, bytes] | None) -> str:
+    return f"{part[0]} {text(part[1])}" if part else "- -"
+
+
 # Reading: the record for each kind of message
 
 def error_record(data: bytes) -> str:
@@ -60,10 +64,9 @@ def error_record(data: bytes) -> str:
 
 def reply_record(data: bytes, mode: str) -> str:
     message = find(data, 0x6B if mode == "RR" else 0x6D, SEQUENCE)
-    kind, cipher = secret(message, 6)
     return (f"{mode} {text(data)} {text(field(message, 2, SEQUENCE))} "
             f"{text(field(message, 3))} {text(field(message, 4))} "
-            f"{text(field(message, 5))} {kind} {text(cipher)}")
+            f"{text(field(message, 5))} {secret_text(secret(message, 6))}")
 
 
 def details_record(data: bytes) -> str:
@@ -87,10 +90,9 @@ def answer_record(data: bytes) -> str:
         if tag == reference.IDENTIFIER:
             message = token[seen + 2:]
             break
-    kind, cipher = secret(find(message, 0x6F, SEQUENCE), 2)
     code = number(field(find(message, 0x7E, SEQUENCE), 6, INTEGER))
     return (f"LA {text(data)} {number(field(response, 0, ENUMERATED))} {code} "
-            f"{kind} {text(cipher)}")
+            f"{secret_text(secret(find(message, 0x6F, SEQUENCE), 2))}")
 
 
 def logon_record(data: bytes) -> str:
@@ -118,6 +120,11 @@ def any_number() -> int:
     return generator.choice((0, 1, 5, 25, 127, 128, 255, 256, 65_535, 2 ** 23, 2 ** 31 - 257,
                              2 ** 31 - 256, 2 ** 31 - 1, 2 ** 31, 2 ** 32, -1, -129,
                              generator.randrange(2 ** 31)))
+
+
+def any_kind() -> int:
+    """An encryption type, at times one that is not for AES"""
+    return generator.choice((17, 17, 17, 18, 18, 18, 16, 19, 23, any_number()))
 
 
 def any_key() -> bytes:
@@ -173,7 +180,7 @@ def loose_reply(kind: int) -> bytes:
         some(context(2, sequence(methods()))), some(context(3, string(name_bytes()))),
         some(context(4, principal(1, name_bytes()))),
         some(context(5, application(1, sequence(name_bytes())))),
-        some(context(6, sequence(some(context(0, integer(any_number()))),
+        some(context(6, sequence(some(context(0, integer(any_kind()))),
                                  some(context(1, integer(3))),
                                  some(context(2, octets(name_bytes()))))))))
 
@@ -190,10 +197,9 @@ def details() -> bytes:
 
 def answer() -> bytes:
     if generator.random() < 0.6:
-        kind = generator.choice((17, 18))
         message = b"\2\0" + some(application(15, sequence(
             context(0, integer(5)), context(1, integer(15)),
-            some(context(2, sequence(some(context(0, integer(kind))),
+            some(context(2, sequence(some(context(0, integer(any_kind()))),
                                      some(context(2, octets(name_bytes(200))))))))))
     else:
         message = b"\3\0" + some(error_message())
@@ -335,10 +341,11 @@ def run(cases: list[str]) -> subprocess.CompletedProcess:
                           text=True, capture_output=True, timeout=600)
 
 
-# What each field of a record is: bytes, a number, a time or a Boolean
+# What each field of a record is: bytes, a number, a time, a Boolean or an
+# encryption type
 FORMATS = {
-    "T": "tx", "E": "xntxnxn", "RR": "xxxxxnx", "RS": "xxxxxnx", "RD": "xxntxxx",
-    "LA": "xnnnx", "LD": "xxnbx", "WR": "xxxxtx", "WS": "xxxxxtx", "WL": "xxxtx",
+    "T": "tx", "E": "xntxkxn", "RR": "xxxxxkx", "RS": "xxxxxkx", "RD": "xxntxxx",
+    "LA": "xnnkx", "LD": "xxnbx", "WR": "xxxxtx", "WS": "xxxxxtx", "WL": "xxxtx",
 }
 
 
@@ -358,6 +365,8 @@ def sensitivity_checks(cases: list[str]) -> int:
                 fields[column] = str(int(fields[column]) + SECOND)
             elif format == "b":
                 fields[column] = str(fields[column] != "True")
+            elif format == "k":
+                fields[column] = {"17": "18", "18": "17"}[fields[column]]
             else:
                 # In a message, the first byte is the tag of all of it.
                 data = bytearray.fromhex(fields[column])

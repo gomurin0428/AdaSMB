@@ -67,9 +67,9 @@ package SMB.Core_Kerberos is
 
    --  Reading
 
-   --  EncryptedData
+   --  EncryptedData. Cipher is not Present either if it is not for AES.
    type Encrypted_Data is record
-      Kind : Integer := -1;
+      Kind : Crypto.Encryption_Type := Crypto.AES_256;
       Cipher : DER.Part := DER.Missing;
    end record;
 
@@ -128,15 +128,16 @@ package SMB.Core_Kerberos is
    with Pre => DER.Is_Message (Data) and then DER.Inside (Methods, Data),
      Post => DER.Inside (Read_Key_Description'Result.Salt, Data);
 
-   --  Plain is Cipher's content, or not Present if Key does not open it. Then
-   --  Cipher is all zeros.
+   --  Plain is what Secret holds, or not Present if Key does not open it. A
+   --  cipher with another checksum becomes zeros.
    procedure Decrypt
      (Data : in out SMB.Bytes;
-      Cipher : DER.Part;
+      Secret : Encrypted_Data;
       Key : Crypto.Protocol_Key;
       Usage : Crypto.Key_Usage;
       Plain : out DER.Part)
-   with Pre => DER.Is_Message (Data) and then DER.Inside (Cipher, Data),
+   with Pre => DER.Is_Message (Data)
+       and then DER.Inside (Secret.Cipher, Data),
      Post => DER.Inside (Plain, Data);
 
    --  An EncryptionKey, if there is one for AES

@@ -12,6 +12,7 @@ procedure Kerberos_Probe is
    use type SMB.Byte;
    use type SMB.Bytes;
    use type SMB.QWord;
+   use type SMB.Kerberos_Crypto.Encryption_Type;
 
    package DER renames SMB.Core_DER;
    package Crypto renames SMB.Kerberos_Crypto;
@@ -86,6 +87,11 @@ procedure Kerberos_Probe is
       Check (Value = SMB.QWord'Value (Field), Name);
    end Check_Time;
 
+   function To_Kind (Number : String) return Crypto.Encryption_Type is
+     (if Number = "17" then Crypto.AES_128
+      elsif Number = "18" then Crypto.AES_256
+      else raise Program_Error with "invalid fixture encryption type");
+
    function To_Key (Value : SMB.Bytes) return Crypto.Protocol_Key is
       Result : Crypto.Protocol_Key :=
         (Kind => (if Value'Length = 16 then Crypto.AES_128
@@ -106,6 +112,17 @@ procedure Kerberos_Probe is
               Key.Key.Value (0 .. Crypto.Key_Length (Key.Key.Kind) - 1) =
                 Hex (Expected)), Name);
    end Check_Key;
+
+   procedure Check_Secret (Data : SMB.Bytes; Secret : Kerberos.Encrypted_Data)
+   is
+      Kind : constant String := Field;
+   begin
+      Check (Secret.Cipher.Present = (Kind /= "-"), "presence of a cipher");
+      if Secret.Cipher.Present then
+         Check (Secret.Kind = To_Kind (Kind), "encryption type");
+      end if;
+      Check_Part (Data, Secret.Cipher, "cipher");
+   end Check_Secret;
 
    --  Checks a written message: in a buffer of its size, in a larger one,
    --  whose first bytes stay as they are, and in one that is a byte short.
@@ -168,10 +185,7 @@ procedure Kerberos_Probe is
       begin
          Check (Description.Present = (Kind /= "-"), "key description");
          if Description.Present then
-            Check
-              (Kind = (case Description.Kind is when Crypto.AES_128 => "17",
-                                                when Crypto.AES_256 => "18"),
-               "key type");
+            Check (Description.Kind = To_Kind (Kind), "key type");
             Check_Part (Data, Description.Salt, "salt");
             Check_Number (Description.Iterations, "iterations");
          end if;
@@ -188,8 +202,7 @@ procedure Kerberos_Probe is
       Check_Part (Data, Reply.Client_Realm, "client realm");
       Check_Part (Data, Reply.Client_Name, "client name");
       Check_Part (Data, Reply.Ticket, "ticket");
-      Check_Number (Reply.Secret.Kind, "encryption type");
-      Check_Part (Data, Reply.Secret.Cipher, "cipher");
+      Check_Secret (Data, Reply.Secret);
    end Check_Reply;
 
    --  RD plain-text key nonce time realm name*
@@ -221,8 +234,7 @@ procedure Kerberos_Probe is
    begin
       Check_Number (Answer.State, "state");
       Check_Number (Answer.Error_Code, "error code");
-      Check_Number (Answer.Secret.Kind, "encryption type");
-      Check_Part (Data, Answer.Secret.Cipher, "cipher");
+      Check_Secret (Data, Answer.Secret);
    end Check_Logon_Answer;
 
    --  LD plain-text time microseconds has-subkey subkey

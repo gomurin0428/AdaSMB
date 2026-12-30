@@ -318,14 +318,14 @@ package body Kerberos_Message_Tests is
            (Reply.Ticket.Present and then Data (Reply.Ticket.First) = 16#61#,
             "ticket");
          Check
-           (Reply.Secret.Kind = 18 and then Reply.Secret.Cipher.Present,
-            "encrypted part");
+           (Reply.Secret.Kind = Crypto.AES_256
+            and then Reply.Secret.Cipher.Present, "encrypted part");
          Check
            (Kerberos.Read_Key_Description (Data, Reply.Methods).Present
             = (Kind in Kerberos.Realm_Reply), "key description in a reply");
 
          Kerberos.Decrypt
-           (Data, Reply.Secret.Cipher, Key (Secret_Key), Usage, Plain);
+           (Data, Reply.Secret, Key (Secret_Key), Usage, Plain);
          Check (Plain.Present, "decrypted");
          Details := Kerberos.Read_Details (Data, Plain);
          Check (Is_Key (Details.Key, Session_Key), "session key");
@@ -355,10 +355,12 @@ package body Kerberos_Message_Tests is
       begin
          Check (Answer.State = Kerberos.Accept_Completed, "logon accepted");
          Check (Answer.Error_Code = -1, "logon without error");
-         Check (Answer.Secret.Kind = 18, "encryption type of the answer");
+         Check
+           (Answer.Secret.Kind = Crypto.AES_256,
+            "encryption type of the answer");
          Kerberos.Decrypt
-           (Data, Answer.Secret.Cipher, Key (Kerberos_Recorded.Service_Key),
-            12, Plain);
+           (Data, Answer.Secret, Key (Kerberos_Recorded.Service_Key), 12,
+            Plain);
          Check (Plain.Present, "answer decrypted");
          Details := Kerberos.Read_Logon_Details (Data, Plain);
          Check
@@ -455,8 +457,8 @@ package body Kerberos_Message_Tests is
          Result : DER.Part;
       begin
          Kerberos.Decrypt
-           (Data, Kerberos.Read_Reply (Data, Kind).Secret.Cipher,
-            Key (Secret_Key), Usage, Result);
+           (Data, Kerberos.Read_Reply (Data, Kind).Secret, Key (Secret_Key),
+            Usage, Result);
          return
            Moved : constant SMB.Bytes (0 .. Result.Length - 1) :=
              DER.Content (Data, Result);
@@ -476,8 +478,9 @@ package body Kerberos_Message_Tests is
    --  byte has changed.
    procedure Test_Decrypt is
       Message : constant SMB.Bytes := Hex (Kerberos_Recorded.Realm_Answer);
-      Cipher : constant DER.Part := Kerberos.Read_Reply
-        (Message, Kerberos.Realm_Reply).Secret.Cipher;
+      Sealed : constant Kerberos.Encrypted_Data := Kerberos.Read_Reply
+        (Message, Kerberos.Realm_Reply).Secret;
+      Cipher : DER.Part renames Sealed.Cipher;
 
       procedure Rejects
         (Changed : SMB.Bytes; Secret_Key : String; Usage : Crypto.Key_Usage;
@@ -487,7 +490,7 @@ package body Kerberos_Message_Tests is
          Plain : DER.Part;
          Expected : SMB.Bytes := Message;
       begin
-         Kerberos.Decrypt (Data, Cipher, Key (Secret_Key), Usage, Plain);
+         Kerberos.Decrypt (Data, Sealed, Key (Secret_Key), Usage, Plain);
          for I in Cipher.First .. Cipher.First + Cipher.Length - 1 loop
             Expected (I) := 0;
          end loop;
@@ -507,6 +510,18 @@ package body Kerberos_Message_Tests is
          end if;
       end loop;
 
+      --  A key for the other type is not tried.
+      declare
+         Data : SMB.Bytes := Message;
+         Plain : DER.Part;
+      begin
+         Kerberos.Decrypt
+           (Data, (Crypto.AES_128, Cipher),
+            Key (Kerberos_Recorded.Password_Key), 3, Plain);
+         Check
+           (Plain = DER.Missing and then Data = Message, "another key type");
+      end;
+
       --  The shortest encrypted part holds nothing.
       for Length in 0 .. 28 loop
          declare
@@ -516,7 +531,9 @@ package body Kerberos_Message_Tests is
             Crypto.Seal
               (Key (Kerberos_Recorded.Realm_Key), 9, (others => 1), Secret);
             Kerberos.Decrypt
-              (Secret, (Present => True, First => 0, Length => Length),
+              (Secret,
+               (Kind => Crypto.AES_256,
+                Cipher => (Present => True, First => 0, Length => Length)),
                Key (Kerberos_Recorded.Realm_Key), 9, Plain);
             Check
               (Plain =
