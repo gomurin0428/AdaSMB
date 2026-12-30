@@ -21,6 +21,9 @@ procedure Transport_Client is
    Mode : constant String :=
      (if Ada.Command_Line.Argument_Count >= 2
       then Ada.Command_Line.Argument (2) else "stalled-write");
+   Host : constant String :=
+     (if Ada.Command_Line.Argument_Count >= 3
+      then Ada.Command_Line.Argument (3) else "127.0.0.1");
 
    procedure Receive_And_Echo
      (Expected_Length : Natural; Seed : Natural := 0) is
@@ -106,15 +109,14 @@ procedure Transport_Client is
       exception
          when SMB.Invalid_State => null;
       end;
-      SMB.Transport.Connect (Channel, "127.0.0.1", Port, Deadline_Seconds);
+      SMB.Transport.Connect (Channel, Host, Port, Deadline_Seconds);
       Receive_And_Echo (64);
       SMB.Transport.Close (Channel);
       Ada.Text_IO.Put_Line
         ("receive failure and same-connection recovery passed: " & Mode);
    end Test_Receive;
 begin
-   SMB.Transport.Connect
-     (Channel, "127.0.0.1", Port, Deadline_Seconds);
+   SMB.Transport.Connect (Channel, Host, Port, Deadline_Seconds);
    if Mode /= "stalled-write" then
       Test_Receive;
       return;
