@@ -123,10 +123,8 @@ of date.
   #104 to #111, so `main` had no known surviving mutants after #112. Since
   #137 a person judges the survivors, by the triage rules below. Of the
   Kerberos pull requests, #176 left 15 and #177 left 7, none of which changes
-  a result: they concern slices that are empty, values that cannot occur, and
-  bytes that are written again before anybody reads them or are never read.
-  The runs of #178 to #184 had not ended on 2026-12-31. Their
-  `mutation-report` artifacts are still to be judged.
+  a result; #185 says why. The runs of #178 to #184 had not ended on
+  2026-12-31. Their `mutation-report` artifacts are still to be judged.
 
 ## AES-128 (#113)
 
