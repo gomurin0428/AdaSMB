@@ -9,12 +9,22 @@ same fixture as the Samba test. It then runs the integration client over SMB
 AES-GMAC signing allowed, then with the server requiring encryption and
 allowing only one cipher, AES-128-GCM, AES-128-CCM, AES-256-GCM and
 AES-256-CCM in turn, where the client must report that cipher. Every run
-that does not allow AES-GMAC must report AES-CMAC signing. It then puts the
-server's EncryptData and EncryptionCiphers settings back as they were and
-removes the share and the account.
+that does not allow AES-GMAC must report AES-CMAC signing. One more run is
+over SMB 2.1. In all but the first the server requires NTLM signing
+(KB5135557).
 
-It refuses to run anywhere but Windows, and without ADASMB_WINDOWS_SERVER=1,
-so that it never changes a developer's own machine by accident.
+For Kerberos the machine then gets a realm of its own, without a domain
+(ksetup). The KDC of kerberos_kdc.py makes the tickets, under the key of the
+computer's new password. With them the integration client runs once more, and
+kerberos_client logs on under the other ciphers, over SMB 2.1 and in the ways
+that the server refuses.
+
+At the end the harness puts the server's settings back as they were and
+removes the share and the account. The realm and the computer's password stay.
+
+It refuses to run anywhere but Windows, on a member of a domain, and without
+ADASMB_WINDOWS_SERVER=1, so that it never changes a developer's own machine by
+accident.
 """
 
 from __future__ import annotations
@@ -26,11 +36,19 @@ import subprocess
 import sys
 import tempfile
 
+import kerberos_integration as kerberos
+from kerberos_crypto_conformance import string_to_key
+from kerberos_kdc import HOUR, KDC, MINUTE, Account, new_user
+
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+HOST = "127.0.0.1"
+REALM = "ADASMB.TEST"
 USER = "adasmb_test_only"
 SHARE = "adasmb_test"
 CLIENT = ROOT / "build" / "bin" / "integration_client.exe"
+NTLM_SETTINGS = r"HKLM:\SYSTEM\CurrentControlSet\Control\Lsa\MSV1_0"
+CIPHERS = ("AES_128_GCM", "AES_128_CCM", "AES_256_GCM", "AES_256_CCM")
 
 
 def powershell(script: str, env: dict[str, str] | None = None) -> None:
@@ -74,11 +92,17 @@ def populate(share: pathlib.Path) -> None:
         (share / f"pagination-{index:04}.txt").touch()
 
 
+def new_password() -> str:
+    # A fresh random password for a throwaway account on a throwaway
+    # machine; the prefix meets the complexity rule.
+    return "Aa1-" + secrets.token_urlsafe(24)
+
+
 def run_client(password: str, encryption: str, label: str,
-               cipher: str | None = None, allow_gmac: bool = False) -> None:
+               cipher: str | None = None, allow_gmac: bool = False, **variables: str) -> None:
     env = os.environ.copy()
     env.update(
-        SMB_TEST_HOST="127.0.0.1",
+        SMB_TEST_HOST=HOST,
         SMB_TEST_PORT="445",
         SMB_TEST_SHARE=SHARE,
         SMB_TEST_USER=USER,
@@ -100,8 +124,66 @@ def run_client(password: str, encryption: str, label: str,
     if cipher is not None:
         # The client checks that it negotiated this cipher.
         env["SMB_TEST_CIPHER"] = cipher
+    env.update(variables)
     subprocess.run([str(CLIENT)], check=True, env=env, timeout=600)
-    print(f"Windows SMB server, SMB 3.1.1, {label}: passed", flush=True)
+    print(f"Windows SMB server, {label}: passed", flush=True)
+
+
+class Tickets:
+    """Tickets that the server takes from now on, without a domain.
+
+    They are encrypted under a key that comes from the computer's password and
+    name. The new realm counts only after a restart, so the salt has the
+    workgroup in its place, whose name /setrealm changes."""
+
+    def __init__(self, user_password: str):
+        password = new_password()
+        workgroup = powershell_output("(Get-CimInstance Win32_ComputerSystem).Workgroup")
+        for arguments in (("/addkdc", REALM, HOST), ("/setmachpassword", password),
+                          ("/setrealm", REALM), ("/mapuser", "*", "*")):
+            subprocess.run(["ksetup", *arguments], check=True, stdout=subprocess.DEVNULL,
+                           timeout=120)
+        powershell("Restart-Service LanmanServer -Force")
+        name = os.environ["COMPUTERNAME"].lower()
+        salt = f"{workgroup.upper()}host{name}.{workgroup.lower()}"
+        self.key = string_to_key(password.encode(), salt.encode(), 4_096, 32)
+        self.password = user_password
+
+    def variables(self, clock=kerberos.now, key: bytes | None = None, life: int = HOUR) -> dict:
+        """What a client needs to log on, with a KDC that has this clock and
+        makes tickets under this key, which last so long"""
+        kdc = KDC(REALM.encode(), clock)
+        kdc.service_life = life
+        kdc.users[USER.encode()] = new_user(USER.encode(), self.password.encode(), REALM.encode())
+        service = Account(f"cifs/{HOST}".encode(), key or self.key)
+        kdc.services[service.name] = service
+        port = kerberos.Port(kerberos.answer_kdc_requests(kdc))
+        return {"SMB_TEST_REALM": REALM, "SMB_TEST_KDC": HOST,
+                "SMB_TEST_KDC_PORT": str(port.number)}
+
+    def log_on(self, label: str, wanted: dict[str, str], dialects: str = "311", **options) -> None:
+        found = kerberos.run_client(
+            HOST=HOST, PORT="445", SHARE=SHARE, USER=USER, PASSWORD=self.password,
+            DIALECTS=dialects, **{name.removeprefix("SMB_TEST_"): value
+                                  for name, value in self.variables(**options).items()})
+        kerberos.compare(label, found, wanted)
+        print(f"Windows SMB server, Kerberos, {label}: passed", flush=True)
+
+    def check_refusals(self) -> None:
+        self.log_on("a ticket for another account", kerberos.refused(
+            41, f"it cannot open the ticket for cifs/{HOST}, which may belong to another account",
+            by=kerberos.SERVER_ERROR), key=bytes(32))
+        self.log_on("the server's clock is wrong", kerberos.refused(
+            37, "its clock differs from the KDC's by more than five minutes",
+            by=kerberos.SERVER_ERROR), clock=lambda: kerberos.now() + 10 * MINUTE)
+        # The server still lets the user in for five minutes, but no further.
+        self.log_on("the ticket has ended", {
+            "exception": "SMB.NT_STATUS_ERROR", "connected": "TRUE",
+            "status": f" {kerberos.SESSION_EXPIRED}"}, life=-MINUTE)
+
+
+def configure(settings: str) -> None:
+    powershell(f"Set-SmbServerConfiguration {settings} -Force")
 
 
 def cleanup(steps: list[str]) -> None:
@@ -123,8 +205,11 @@ def main() -> int:
               "changes the SMB server's encryption settings while it runs",
               file=sys.stderr)
         return 2
-    if not CLIENT.exists():
-        print(f"windows_integration: build {CLIENT} first", file=sys.stderr)
+    if not CLIENT.exists() or not kerberos.CLIENT.exists():
+        print(f"windows_integration: build {CLIENT} and {kerberos.CLIENT} first", file=sys.stderr)
+        return 2
+    if powershell_output("(Get-CimInstance Win32_ComputerSystem).PartOfDomain") != "False":
+        print("windows_integration: this machine belongs to a domain", file=sys.stderr)
         return 2
     if powershell_output(
             f"[bool](Get-LocalUser -Name {USER} -ErrorAction SilentlyContinue)"
@@ -135,14 +220,15 @@ def main() -> int:
         return 2
     encrypt_data = powershell_output("(Get-SmbServerConfiguration).EncryptData")
     ciphers = powershell_output("(Get-SmbServerConfiguration).EncryptionCiphers")
-    if encrypt_data not in ("True", "False") or not ciphers:
-        print("windows_integration: needs an SMB server with the EncryptionCiphers "
-              "setting (Windows Server 2022, Windows 11 or later)", file=sys.stderr)
+    if (encrypt_data not in ("True", "False") or not ciphers
+            or powershell_output("(Get-SmbServerConfiguration).Smb2DialectMax") != "65535"):
+        print("windows_integration: needs an SMB server with the Smb2DialectMax setting "
+              "(Windows Server 2025, Windows 11 24H2 or later) at its default", file=sys.stderr)
         return 2
     print(f"server ciphers: {ciphers}", flush=True)
-    # A fresh random password for a throwaway account on a throwaway
-    # machine; the prefix meets the complexity rule.
-    password = "Aa1-" + secrets.token_urlsafe(24)
+    ntlm_signing = powershell_output(
+        f"(Get-ItemProperty '{NTLM_SETTINGS}').ServerRequireNtlmSign")
+    password = new_password()
     secret_env = os.environ.copy()
     secret_env["ADASMB_TEST_ACCOUNT_PASSWORD"] = password
     with tempfile.TemporaryDirectory(
@@ -167,24 +253,43 @@ def main() -> int:
                 f"New-SmbShare -Name {SHARE} -Path '{share}'"
                 f" -ChangeAccess {USER} | Out-Null")
             try:
-                run_client(password, "on", "cipher negotiated, not required")
-                run_client(password, "on", "cipher negotiated, AES-GMAC allowed",
+                run_client(password, "on", "SMB 3.1.1, cipher negotiated, not required")
+                powershell(f"Set-ItemProperty '{NTLM_SETTINGS}' ServerRequireNtlmSign 1")
+                run_client(password, "on", "SMB 3.1.1, cipher negotiated, AES-GMAC allowed",
                            allow_gmac=True)
-                powershell("Set-SmbServerConfiguration -EncryptData $true -Force")
+                configure("-Smb2DialectMax SMB210")
+                run_client(password, "off", "SMB 2.1", SMB_TEST_DIALECTS="any",
+                           SMB_TEST_SIGNING="HMAC_SHA256")
+                # "None" would refuse SMB 3.1.1 too.
+                configure("-Smb2DialectMax SMB311 -EncryptData $true")
                 # With one cipher allowed, the client must negotiate it.
-                for cipher in ("AES_128_GCM", "AES_128_CCM",
-                               "AES_256_GCM", "AES_256_CCM"):
-                    powershell("Set-SmbServerConfiguration"
-                               f" -EncryptionCiphers '{cipher}' -Force")
+                for cipher in CIPHERS:
+                    configure(f"-EncryptionCiphers '{cipher}'")
                     run_client(password, "required",
-                               f"encryption required, {cipher} only", cipher)
+                               f"SMB 3.1.1, encryption required, {cipher} only", cipher)
+                # Kerberos comes last: with a realm of its own, the server
+                # looks for a domain controller when an NTLM logon names no
+                # domain.
+                tickets = Tickets(password)
+                run_client(password, "required", f"SMB 3.1.1, Kerberos, {cipher} only", cipher,
+                           **tickets.variables())
+                tickets.check_refusals()
+                for cipher in CIPHERS[:-1]:
+                    configure(f"-EncryptionCiphers '{cipher}'")
+                    tickets.log_on(cipher, {"logged on": "encrypted", "share": SHARE})
+                configure("-Smb2DialectMax SMB210 -EncryptData $false")
+                tickets.log_on("SMB 2.1", {"logged on": "signed", "share": SHARE}, "any")
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
                 diagnostics()
                 raise
             finally:
                 cleanup([
+                    f"Set-ItemProperty '{NTLM_SETTINGS}' ServerRequireNtlmSign {ntlm_signing}"
+                    if ntlm_signing else
+                    f"Remove-ItemProperty '{NTLM_SETTINGS}' ServerRequireNtlmSign",
                     f"Set-SmbServerConfiguration -EncryptData ${encrypt_data}"
                     f" -EncryptionCiphers '{ciphers}' -Force",
+                    "Reset-SmbServerConfiguration -Smb2DialectMax -Force | Out-Null",
                     f"Remove-SmbShare -Name {SHARE} -Force",
                 ])
         finally:

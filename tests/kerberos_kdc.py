@@ -250,13 +250,14 @@ class Authenticated:
 
 class KDC:
     """The accounts of one realm. aliases are other names for it, session_size is
-    the length of the keys that it draws for a ticket, and confirms says whether
-    it knows RFC 6806 11."""
+    the length of the keys that it draws for a ticket, service_life how long the
+    ticket for a service lasts, and confirms says whether it knows RFC 6806 11."""
 
     def __init__(self, realm: bytes, clock, draw=os.urandom, change=unchanged):
         self.realm, self.clock, self.draw, self.change = realm, clock, draw, change
         self.aliases = {realm.lower()}
         self.session_size = 32
+        self.service_life = HOUR
         self.confirms = True
         self.users: dict[bytes, Account] = {}
         self.services: dict[bytes, Account] = {}
@@ -304,7 +305,7 @@ class KDC:
         if account is None:
             raise Refusal(SERVICE_NOT_FOUND)
         return self.reply(13, request, request.service, account.key, found.session, 8,
-                          found.client_realm, found.client, None, HOUR)
+                          found.client_realm, found.client, None, self.service_life)
 
     def reply(self, kind: int, request: Request, service: list[bytes], service_key: bytes,
               key: bytes, usage: int, client_realm: bytes, client: bytes, methods: bytes | None,
