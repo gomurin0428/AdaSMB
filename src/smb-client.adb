@@ -840,6 +840,7 @@ package body SMB.Client is
       SMB.Core_KDC.Put_Request
         (Exchange, Random, SMB.Clock.Current_Filetime, Request.Item.all,
          First);
+      Erase (Random);
       if SMB.Core_KDC.Failure_Of (Exchange) /= SMB.Core_KDC.None then
          return;
       end if;
@@ -867,6 +868,9 @@ package body SMB.Client is
            (Exchange, Answer, SMB.Clock.Current_Filetime);
       end;
    end Ask_KDC;
+
+   function Another_Realm (Name : String) return String is
+     ("another realm" & (if Name = "" then "" else ", " & Name));
 
    --  What a KRB-ERROR means to somebody who has to repair it, if that is
    --  known
@@ -897,10 +901,7 @@ package body SMB.Client is
                when 23 => ": the password has expired or must be changed",
                when 24 => ": wrong password",
                when 37 => ": the domain controllers' clocks differ",
-               when 68 =>
-                  ": the user belongs to "
-                  & (if Realm = "" then "another realm"
-                     else "the realm " & Realm),
+               when 68 => ": the user belongs to " & Another_Realm (Realm),
                when others => ""));
 
    --  Raises the exception for a failed step of a Kerberos logon to Service.
@@ -925,8 +926,12 @@ package body SMB.Client is
                  & Meaning (Code, Stage, Service, Realm));
          when SMB.Core_KDC.Other_Realm =>
             raise SMB.Authentication_Error with
-              "the server belongs to "
-              & (if Realm = "" then "another realm" else "the realm " & Realm);
+              (if Stage = SMB.Core_KDC.Service_Request
+               then "the server belongs to " else "the KDC answers for ")
+              & Another_Realm (Realm);
+         when SMB.Core_KDC.Other_User =>
+            raise SMB.Authentication_Error with
+              "the KDC answers for another user";
          when SMB.Core_KDC.No_AES_Key =>
             raise SMB.Authentication_Error with
               "the KDC offers no AES encryption for the user's account";
@@ -935,13 +940,14 @@ package body SMB.Client is
               "the KDC asks for too few or too many iterations of PBKDF2";
          when SMB.Core_KDC.Not_Decrypted | SMB.Core_KDC.Mismatched =>
             raise SMB.Authentication_Error with
-              (case Stage is
-                  when SMB.Core_KDC.Logon =>
-                     "the server did not prove its identity",
-                  when SMB.Core_KDC.Service_Request =>
-                     "the answer is not from the KDC",
-                  when others =>
-                     "wrong password, or the answer is not from the KDC");
+              (if Stage = SMB.Core_KDC.Logon then
+                  "the server did not prove its identity"
+               elsif SMB.Core_KDC.Failure_Of (Exchange) =
+                 SMB.Core_KDC.Mismatched
+               then "the KDC's answer is not for this request"
+               elsif Stage = SMB.Core_KDC.Service_Request then
+                  "the answer is not from the KDC"
+               else "wrong password, or the answer is not from the KDC");
          when SMB.Core_KDC.Malformed =>
             raise SMB.Protocol_Error with
               Peer & " sent a malformed Kerberos answer";

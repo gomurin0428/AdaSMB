@@ -194,8 +194,9 @@ def compare(name: str, found: dict[str, str], wanted: dict[str, str]) -> None:
 
 
 def play(name: str, wanted: dict[str, str], *, connections: int | None = None, at: str = "",
-         change=None, response=None, account=None, kdc_side=None, share: int = SUCCESS,
-         dialect: int = SMB_311, clock=now, **variables: str) -> None:
+         change=None, response=None, account: Account | None = None, kdc_side=None,
+         confirms: bool = True,
+         share: int = SUCCESS, dialect: int = SMB_311, clock=now, **variables: str) -> None:
     """One logon. change alters the answer `at` (see kerberos_kdc.py), and response
     the parts of the SESSION_SETUP response; without a token the server hangs
     up. kdc_side stands in for the KDC."""
@@ -206,8 +207,9 @@ def play(name: str, wanted: dict[str, str], *, connections: int | None = None, a
             hooks[kind](parts)
 
     kdc = KDC(REALM.encode(), clock, change=alter)
-    kdc.users[USER.encode()] = account or new_user(USER.encode(), PASSWORD.encode(),
-                                                   REALM.encode())
+    kdc.aliases.add(b"nt4name")
+    kdc.confirms = confirms
+    kdc.users[USER.encode()] = account or user()
     for host in (HOST, "server.test"):
         service = Account(b"cifs/" + host.encode(), bytes(range(32)))
         kdc.services[service.name] = service
@@ -266,9 +268,8 @@ def nobody() -> str:
         return str(listener.getsockname()[1])
 
 
-def unprepared(name: str = USER) -> Account:
-    """An account without preauthentication"""
-    return new_user(name.encode(), PASSWORD.encode(), REALM.encode(), preauthentication=False)
+def user(**options) -> Account:
+    return new_user(USER.encode(), PASSWORD.encode(), REALM.encode(), **options)
 
 
 SOUND = {"logged on": "signed", "share": "share"}
@@ -283,9 +284,11 @@ def refused(code: int, meaning: str = "", by: str = KDC_ERROR) -> dict[str, str]
 CASES = (
     ("sound", SOUND, {"connections": 3}),
     ("SMB 2.1", SOUND, {"connections": 3, "dialect": SMB_210}),
-    ("no preauthentication", SOUND, {"connections": 2, "account": unprepared()}),
+    ("no preauthentication", SOUND, {"connections": 2, "account": user(preauthentication=False)}),
     ("clocks ten years apart", SOUND, {"clock": in_ten_years}),
     ("the realm's name as the KDC", SOUND, {"KDC": ""}),
+    ("the realm by another name", SOUND, {"REALM": "NT4NAME", "account": user(salt=b"salt")}),
+    ("a KDC that does not confirm requests", SOUND, {"confirms": False}),
     ("the server's real name", SOUND, {"SERVICE_HOST": "SERVER.test"}),
     ("no subkey from the server", SOUND,
      {"at": "logon answer", "change": set_parts(subkey=None)}),
@@ -306,14 +309,21 @@ CASES = (
     ("wrong password", refused(24, "wrong password"), {"PASSWORD": "wrong"}),
     ("KDCs with different clocks", refused(37, "the domain controllers' clocks differ"),
      {"at": "realm reply", "change": refuse(37)}),
-    ("user of another realm", refused(68, "the user belongs to the realm OTHER.TEST"),
+    ("user of another realm", refused(68, "the user belongs to another realm, OTHER.TEST"),
      {"at": "error", "change": set_parts(code=68, client_realm=b"OTHER.TEST")}),
     ("user of an unknown realm", refused(68, "the user belongs to another realm"),
      {"at": "error", "change": set_parts(code=68)}),
     ("another error", refused(12), {"at": "error", "change": set_parts(code=12)}),
     ("another error for the server", refused(60), {"at": "service reply", "change": refuse(60)}),
     ("error 0", failed("the KDC refused the logon"), {"at": "error", "change": set_parts(code=0)}),
-    ("server of another realm", failed("the server belongs to the realm SALES.TEST"),
+    ("another realm that nobody has confirmed",
+     failed("the KDC answers for another realm, LOCALHOST"),
+     {"confirms": False, "REALM": "NT4NAME", "account": user(salt=b"salt")}),
+    ("another user whom nobody has confirmed", failed("the KDC answers for another user"),
+     {"confirms": False, "at": "realm reply", "change": set_parts(client=[b"admin"])}),
+    ("request changed on its way", failed("the KDC's answer is not for this request"),
+     {"at": "realm reply", "change": set_parts(confirmed=b"another request")}),
+    ("server of another realm", failed("the server belongs to another realm, SALES.TEST"),
      {"at": "service reply", "change": set_parts(service=[b"krbtgt", b"SALES.TEST"])}),
     ("server of an unknown realm", failed("the server belongs to another realm"),
      {"at": "service reply", "change": set_parts(service=[b"krbtgt"])}),
@@ -323,10 +333,10 @@ CASES = (
      {"at": "error", "change": entries(entry(iterations=1))}),
     ("wrong password without preauthentication",
      failed("wrong password, or the answer is not from the KDC"),
-     {"account": unprepared(), "PASSWORD": "wrong"}),
+     {"account": user(preauthentication=False), "PASSWORD": "wrong"}),
     ("forged ticket for the server", failed("the answer is not from the KDC"),
      {"at": "service reply", "change": set_parts(key=bytes(32))}),
-    ("ticket for another server", failed("the answer is not from the KDC"),
+    ("ticket for another server", failed("the KDC's answer is not for this request"),
      {"at": "service reply", "change": set_parts(service=[b"cifs", b"other"])}),
     ("ticket of 65,500 bytes", failed("the Kerberos ticket is too large"),
      {"at": "service reply", "change": set_parts(ticket=application(1, bytes(65_500)))}),
