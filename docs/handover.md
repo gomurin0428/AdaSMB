@@ -227,6 +227,9 @@ takes a buffer that already has room for the first and the last.
   tag it wants and skips the others, and it accepts a length in more bytes
   than necessary, as MIT krb5 does. It rejects the indefinite form and an
   element longer than its parent.
+* An encrypted part or a key that is not for AES is missing for the reader,
+  so no caller has to look at the number of an encryption type. Only
+  `Has_Subkey` tells a server's subkey of another type from none.
 * **Writing** goes from the end of the buffer to its start, so a header is
   written when its length is known. What does not fit is left out and clears
   `Space.Enough`, which the caller checks once, at the end.

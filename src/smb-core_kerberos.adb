@@ -472,6 +472,8 @@ package body SMB.Core_Kerberos is
      with Pre => DER.Can_Write (Buffer, Room)
          and then Before in Room.Free .. Buffer'Length,
        Post => DER.Can_Write (Buffer, Room)
+         and then Room.Free <= Room'Old.Free
+         and then (if Room.Enough then Room'Old.Enough)
    is
    begin
       Put_Number (Buffer, Room, 2, Kind);
@@ -490,6 +492,7 @@ package body SMB.Core_Kerberos is
          and then Before in Room.Free .. Buffer'Length,
        Post => DER.Can_Write (Buffer, Room)
          and then Room.Free <= Room'Old.Free
+         and then (if Room.Enough then Room'Old.Enough)
    is
    begin
       DER.Wrap (Buffer, Room, DER.Octet_String_Tag, Before);
@@ -509,7 +512,8 @@ package body SMB.Core_Kerberos is
          and then Room.Free <= Room'Old.Free
          and then
            (if Room.Enough then
-              Room.Free = Room'Old.Free - Crypto.Checksum_96'Length)
+              Room'Old.Enough
+              and then Room.Free = Room'Old.Free - Crypto.Checksum_96'Length)
    is
    begin
       DER.Put (Buffer, Room, Crypto.Checksum_96'(others => 0));
@@ -528,6 +532,7 @@ package body SMB.Core_Kerberos is
                      Before - Room.Free >= Crypto.Checksum_96'Length),
        Post => DER.Can_Write (Buffer, Room)
          and then Room.Free <= Room'Old.Free
+         and then (if Room.Enough then Room'Old.Enough)
    is
    begin
       DER.Put (Buffer, Room, Crypto.Confounder'(others => 0));
@@ -594,6 +599,7 @@ package body SMB.Core_Kerberos is
          and then Checksum'Length <= DER.Maximum_Message,
        Post => DER.Can_Write (Buffer, Room)
          and then Room.Free <= Room'Old.Free
+         and then (if Room.Enough then Room'Old.Enough)
    is
       Subkey : constant Crypto.Protocol_Key := Subkey_Of (Random, Key.Kind);
       Before : constant Natural := Room.Free;

@@ -34,7 +34,7 @@ package body Kerberos_Message_Tests is
 
    function Holds
      (Data : SMB.Bytes; Item : DER.Part; Expected : SMB.Bytes) return Boolean
-   is (Item.Present and then DER.Content (Data, Item) = Expected);
+   is (Item.Present and then Test_Bytes.Content (Data, Item) = Expected);
 
    function Key (Value : String) return Crypto.Protocol_Key is
       Data : constant SMB.Bytes := Hex (Value);
@@ -82,6 +82,8 @@ package body Kerberos_Message_Tests is
       Check (Reads ("048180", Content (1 .. 128)), "128 bytes");
       Check (Reads ("0482012c", Content), "300 bytes");
       Check (Reads ("0482012c", Content, Content (1 .. 0)), "to the end");
+      Check (Reads ("048301fffb", (1 .. 131_067 => 7), Content (1 .. 0)),
+             "the longest message");
       Check (Reads ("048500000000" & "03", Content (1 .. 3)),
              "a length in more bytes than necessary");
       Check (Reads ("020105" & "a000" & "0401", Content (1 .. 1)),
@@ -277,7 +279,7 @@ package body Kerberos_Message_Tests is
          Check
            (Crypto.String_To_Key
               (Description.Kind, ASCII (Kerberos_Recorded.Password),
-               DER.Content (Data, Description.Salt),
+               Test_Bytes.Content (Data, Description.Salt),
                Description.Iterations).Value
             = Hex (Kerberos_Recorded.Password_Key), "password's key");
       end Test_Error;
@@ -396,6 +398,16 @@ package body Kerberos_Message_Tests is
       Test_Logon_Error;
    end Test_Recorded_Logon;
 
+   --  A token that ends where the message should begin
+   procedure Test_Short_Token is
+      Answer : constant Kerberos.Logon_Answer := Kerberos.Read_Logon_Answer
+        (Hex ("a1133011a20f040d600b06092a864886f712010202"));
+   begin
+      Check
+        (Answer.State = -1 and then Answer.Error_Code = -1
+         and then not Answer.Secret.Cipher.Present, "only the mechanism");
+   end Test_Short_Token;
+
    --  Truncated and changed messages. With the contracts checked, reading
    --  them must neither fail nor give a part outside the message. All of a
    --  message lies in one element, so a truncated one gives nothing.
@@ -461,7 +473,7 @@ package body Kerberos_Message_Tests is
             Usage, Result);
          return
            Moved : constant SMB.Bytes (0 .. Result.Length - 1) :=
-             DER.Content (Data, Result);
+             Test_Bytes.Content (Data, Result);
       end Plain;
    begin
       Test (Hex (Kerberos_Recorded.Preauthentication_Error));
@@ -508,6 +520,24 @@ package body Kerberos_Message_Tests is
               (Changed, Kerberos_Recorded.Password_Key, 3, "a changed byte");
             Changed (I) := Message (I);
          end if;
+      end loop;
+
+      --  Both types. What Plain was before the call does not count.
+      for Kind in Crypto.Encryption_Type loop
+         declare
+            Secret_Key : constant Crypto.Protocol_Key :=
+              (Kind => Kind, Value => (others => 3));
+            Data : SMB.Bytes (0 .. 28) := (16 => 77, others => 0);
+            Secret : constant Kerberos.Encrypted_Data :=
+              (Kind => Kind, Cipher => DER.Whole (Data));
+            Plain : DER.Part := DER.Missing;
+         begin
+            Crypto.Seal (Secret_Key, 9, (others => 1), Data);
+            Kerberos.Decrypt (Data, Secret, Secret_Key, 9, Plain);
+            Check (Holds (Data, Plain, (1 => 77)), "decrypted " & Kind'Image);
+            Kerberos.Decrypt (Data, Secret, Secret_Key, 9, Plain);
+            Check (Plain = DER.Missing, "decrypted twice " & Kind'Image);
+         end;
       end loop;
 
       --  A key for the other type is not tried.
@@ -583,6 +613,9 @@ package body Kerberos_Message_Tests is
       Check_Entries
         ("300da003020112a20604047fffffff",
          (True, Crypto.AES_256, DER.Missing, Natural'Last), "2**31 - 1");
+      Check_Entries
+        ("300da003020112a20604047f000000",
+         (True, Crypto.AES_256, DER.Missing, 16#7F00_0000#), "127 * 2**24");
       Check_Entries
         ("300da003020112a206040480000000",
          (True, Crypto.AES_256, DER.Missing, Natural'Last), "2**31");
@@ -710,6 +743,7 @@ package body Kerberos_Message_Tests is
       Test_Writer;
       Test_Times;
       Test_Recorded_Logon;
+      Test_Short_Token;
       Test_Damage;
       Test_Decrypt;
       Test_Key_Descriptions;

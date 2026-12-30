@@ -520,6 +520,21 @@ def disturbed_records():
         yield play(logon)[0]
 
 
+def clock_records():
+    """The first answer says that it is the last second of the year 9999. The
+    KDC refuses the time that follows from it; a second later there is none,
+    and the client sends its own, which is right."""
+    ends = set()
+    for _ in range(20):
+        logon = new_logon()
+        logon.clock.difference = 0
+        record, outcome = play(with_change(logon, "error", set_parts(time=END - SECOND)))
+        ends.add(outcome)
+        yield record
+    if ends != {("Finished", "None", 0, b""), ("Timed_Request", "Refused", 37, b"")}:
+        raise RuntimeError(f"the last second of the calendar leads to {ends}")
+
+
 def usable(name: bytes, longest: int, shortest: int = 1) -> bool:
     try:
         return "\0" not in name.decode() and shortest <= len(name) <= longest
@@ -562,7 +577,8 @@ def altered(record: str):
 def main() -> None:
     whole = play(new_logon())[0]
     changes = list(altered(whole))
-    cases = [*fault_records(), *name_records(), *random_records(), *disturbed_records()]
+    cases = [*fault_records(), *clock_records(), *name_records(), *random_records(),
+             *disturbed_records()]
     count = os.cpu_count() or 1
     with concurrent.futures.ThreadPoolExecutor(count) as pool:
         for part, result in [(cases[at::count], pool.submit(run, cases[at::count]))

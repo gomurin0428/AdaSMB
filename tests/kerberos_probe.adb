@@ -5,6 +5,7 @@ with SMB.Core_DER;
 with SMB.Core_KDC;
 with SMB.Core_Kerberos;
 with SMB.Kerberos_Crypto;
+with Test_Bytes;
 
 --  Checks the Kerberos messages and the exchange against the records that
 --  kerberos_message_conformance.py and kerberos_exchange_conformance.py make.
@@ -82,7 +83,7 @@ procedure Kerberos_Probe is
    begin
       Check
         (Item.Present = (Expected /= "-")
-         and then DER.Content (Data, Item) = Hex (Expected), Name);
+         and then Test_Bytes.Content (Data, Item) = Hex (Expected), Name);
    end Check_Part;
 
    procedure Check_Number (Value : Integer; Name : String) is
@@ -298,6 +299,7 @@ procedure Kerberos_Probe is
       end Write;
       procedure Check is new Check_Written (Write);
    begin
+      Check (Kerberos.Has_Ticket (Reply), "realm's ticket");
       Check (Hex (Field), "service request");
    end Check_Service_Request;
 
@@ -318,6 +320,7 @@ procedure Kerberos_Probe is
       end Write;
       procedure Check is new Check_Written (Write);
    begin
+      Check (Kerberos.Has_Ticket (Reply), "server's ticket");
       Check (Hex (Field), "logon token");
    end Check_Logon_Token;
 
