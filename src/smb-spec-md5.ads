@@ -1,3 +1,5 @@
+pragma Ada_2022;  --  A caller's project may be Ada 2012.
+
 with Interfaces;
 
 --  The MD5 Message-Digest Algorithm (RFC 1321, April 1992), which NTLM uses
@@ -9,6 +11,9 @@ with Interfaces;
 package SMB.Spec.MD5
   with Ghost, SPARK_Mode
 is
+   --  GNAT 14 and 15 wrongly report constants of declare expressions here.
+   pragma Warnings (Off, "constant * is not referenced");
+
    use type Interfaces.Unsigned_32;
    use type Interfaces.Unsigned_64;
 
@@ -264,4 +269,6 @@ is
    function Finish (S : State; Length : Natural) return Digest is
      (Digest_Of (Compress (Before_Length (S), Length_Block (S, Length))))
    with Pre => Length <= Maximum_Length;
+
+   pragma Warnings (On, "constant * is not referenced");
 end SMB.Spec.MD5;

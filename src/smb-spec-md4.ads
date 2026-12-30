@@ -1,3 +1,5 @@
+pragma Ada_2022;  --  A caller's project may be Ada 2012.
+
 with Interfaces;
 with SMB.Spec.MD5;
 
@@ -9,6 +11,9 @@ with SMB.Spec.MD5;
 package SMB.Spec.MD4
   with Ghost, SPARK_Mode
 is
+   --  GNAT 14 and 15 wrongly report constants of declare expressions here.
+   pragma Warnings (Off, "constant * is not referenced");
+
    use type Interfaces.Unsigned_32;
    package MD5 renames SMB.Spec.MD5;
    subtype Word is MD5.Word;
@@ -87,4 +92,6 @@ is
      (MD5.Digest_Of
         (Hash_Blocks (Message, MD5.Padded_Length (Message'Length) / 64)))
    with Pre => Message'Length <= MD5.Maximum_Length;
+
+   pragma Warnings (On, "constant * is not referenced");
 end SMB.Spec.MD4;

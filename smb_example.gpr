@@ -7,8 +7,9 @@ project SMB_Example is
    for Main use ("smb_example.adb");
    for Languages use ("Ada");
 
+   --  Warnings aside, GNAT's defaults, as a caller's project has them:
+   --  Ada 2012, and no -gnata.
    package Compiler is
-      for Default_Switches ("Ada") use
-        ("-gnat2022", "-gnatW8", "-gnata", "-gnatwa", "-gnatwJ");
+      for Default_Switches ("Ada") use ("-gnatwa");
    end Compiler;
 end SMB_Example;

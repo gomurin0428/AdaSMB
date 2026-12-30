@@ -1,3 +1,5 @@
+pragma Ada_2022;  --  A caller's build may set Ada 2012.
+
 package body SMB.Core_Request
   with SPARK_Mode
 is

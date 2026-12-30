@@ -401,6 +401,8 @@ project Example is
 end Example;
 ```
 
+言語バージョンの指定は不要です。GNAT の既定である Ada 2012 のまま使えます。
+
 ## Alire
 
 Alire のクレート名は `smb` です（[`alire.toml`](alire.toml)）。Alire の

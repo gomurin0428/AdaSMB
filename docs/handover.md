@@ -1,6 +1,6 @@
 # Handover
 
-State of the SMB 3.1.1 work at release 0.4.0, for whoever picks it up. Fold what
+State of the SMB 3.1.1 work at release 0.5.0, for whoever picks it up. Fold what
 stays useful into the other documents, and delete this file, once it is out
 of date.
 
@@ -17,9 +17,17 @@ of date.
   writes larger than 64 KiB per request (#137 and #138), and teaching the
   adversarial proxy SMB 3.1.1 (#142 and #144). With all three done, the
   maintainer asked on 2026-11-18 for 0.4.0, on the Alire index too: it is
-  tagged `v0.4.0` with a GitHub release (#146) and submitted to the index
-  as alire-project/alire-index#2375 (open; its manifest is the tag's
-  `alire.toml` with `[origin]` commit 1225e38).
+  tagged `v0.4.0` with a GitHub release (#146) and on the Alire index
+  (alire-project/alire-index#2375, merged on 2026-11-20).
+* On 2026-12-30 the maintainer asked for 0.5.0, on the Alire index too, so
+  that the crate's users get AES-GMAC signing only when they allow it
+  (#172) and can log on to an old Samba without a DNS domain (#173). It
+  also has the rename fix for Windows Server (#153) and SPARK Platinum as
+  far as the hashes (#149 to #171). It is tagged `v0.5.0` with a GitHub
+  release (#174), and submitted to the index as the pull request "smb
+  0.5.0" in alire-project/alire-index. A project that has
+  `smb = "~0.4.0"`, which is what `alr with smb` wrote, does not get it
+  with `alr update` until it changes that line.
 * The work toward 0.2.0 followed [smb3-design.md](smb3-design.md); read it
   first. The maintainer approved its decisions:
   * SMB 3.1.1 only (no 3.0 or 3.0.2).
@@ -91,8 +99,9 @@ of date.
 | after 0.4.0 | Platinum phase 5, SHA-256 whole: a model of a message hashed in pieces, `SHA256`'s context and digest against the specification | merged (#169) |
 | after 0.4.0 | Platinum phase 5, SHA-512 and the preauth integrity hash (`Core_Preauth.Update`) against the specification | merged (#170) |
 | after 0.4.0 | Platinum phase 5, MD5 (RFC 1321) and MD4 (RFC 1320) against their specifications | merged (#171) |
-| after 0.4.0 | AES-GMAC signing only when the caller allows it (CVE-2026-126983) | #172 |
-| after 0.4.0 | An empty DNS name sent as one NUL in the NTLM challenge (Samba 4.11 and 4.13 without a DNS domain) | #173 |
+| after 0.4.0 | AES-GMAC signing only when the caller allows it (CVE-2026-126983) | merged (#172) |
+| after 0.4.0 | An empty DNS name sent as one NUL in the NTLM challenge (Samba 4.11 and 4.13 without a DNS domain) | merged (#173) |
+| after 0.4.0 | Release 0.5.0 (`alire.toml`, tag, GitHub release); callers in Ada 2012 can use the library again | merged (#174) |
 
 * Mutation testing: [AdaMutant](https://github.com/gomurin0428/AdaMutant)
   came in with #103. The first full run over `src/*.adb` was triaged in
@@ -220,10 +229,10 @@ Decisions worth keeping for phase 4:
   stack. Consider it if phase 4 needs that.
 * `crypto_probe`'s CCM check became the generic `Check_AEAD`, with a CCM and
   a GCM instance.
-* The library is built as Ada 2012 (`smb.gpr`) and the proof as Ada 2022
-  (`proof.gpr`). An Ada 2022 construct such as an iterated component
-  association proves but does not build, so `To_Block` is a positional
-  aggregate.
+* The library was built as Ada 2012 then (`smb.gpr`; as Ada 2022 since
+  #149) and the proof as Ada 2022 (`proof.gpr`). An Ada 2022 construct such
+  as an iterated component association proved but did not build, so
+  `To_Block` is a positional aggregate.
 
 ## SMB 3.1.1 negotiate contexts (#120)
 
@@ -433,13 +442,9 @@ opens a received one. It is a stateless SPARK unit, like
 
 ## Next steps
 
-* 0.3.0 and 0.4.0 offer AES-GMAC signing to every server, and first
-  (#172 changes that), and no release can log on to Samba 4.11 or 4.13 on
-  a host without a DNS domain (#173 fixes that). Both changes reach the
-  crate's users only with a new release, which is the maintainer's
-  decision.
-* Follow alire-project/alire-index#2375 (smb 0.4.0) until it is merged,
-  answer its review if there is one, and record the merge here.
+* Follow the pull request "smb 0.5.0" in alire-project/alire-index until
+  it is merged, answer its review if there is one, and record the merge
+  here.
 * SPARK Platinum ([platinum-design.md](platinum-design.md)), whose
   decisions the maintainer approved on 2026-11-18: phase 2 is merged
   (#149); phase 3 (the SMB2 messages) started with the header (#150) and
@@ -470,9 +475,68 @@ opens a received one. It is a stateless SPARK unit, like
   * The index is a third-party repository: leave the Claude session URL
     and any `Claude-Session:` commit trailer out of pull requests and
     commits there.
+  * The manifest's `website` is the maintainer's article about the library
+    since 0.5.0, not the GitHub page: the maintainer's wish. The index
+    accepts any website.
+  * Before the tag, build a project as a user makes it (`alr init --bin`,
+    then `alr with smb --use=<checkout>`), with GNAT 14 and with the newest
+    GNAT. For 0.5.0 that showed what the next section describes. Let one
+    such project, without switches, name every public unit: GNAT 14 and 15
+    reject ghost policies in a spec that 16, the only GNAT in CI, accepts.
+  * That does not show the upgrade, since `--use` pins the checkout. For a
+    0.x crate `alr with` writes a tilde dependency (`~0.4.0`), which allows
+    0.4.1 but not 0.5.0, so the notes of a new 0.x release must tell its
+    users to change the line and run `alr update --online` (without the
+    option, `alr` refreshes its copy of the index once a day).
+  * Open the index pull request before the GitHub release, and link it in
+    the notes: until it is merged, which took from two hours to almost
+    three days, `alr with smb` still gives the previous release.
 * The adversarial proxy speaks 3.1.1 signing (#142) and encryption (#144;
   below). Hostile transform headers themselves are covered by unit tests
   through the engine. The other proxy modes still run over 2.1 only.
+
+## Callers in Ada 2012 (#174)
+
+* A new Alire project that names `SMB.Client`, and the README's own project,
+  did not compile on `main`: "declare expression is an Ada 2022 feature".
+  The compiler reads the specs of the library's units in the caller's
+  language mode, not in `smb.gpr`'s, and GNAT's default is Ada 2012 (14.2,
+  15.3 and 16.1 alike). It began with #159, whose specification was the
+  first to use Ada 2022 syntax, and had reached 23 of the 44 units. No
+  release has the problem: 0.4.0 is from before.
+* A caller can set Ada 2012 for the library's bodies too, with
+  `-cargs:Ada -gnat2012` or with the global switches or configuration
+  pragmas of its project's `Builder` package. Two bodies use Ada 2022.
+* CI missed it because #149 had moved the example to `-gnat2022` with the
+  library.
+* So a unit that uses Ada 2022 starts with `pragma Ada_2022`: seven specs
+  and two bodies do.
+* Tests: `make check` and Windows CI build the library a second time with
+  `-gnat2012` (and without `contracts.adc`, which could set the mode as
+  well), which fails without any one of the nine pragmas.
+  `smb_example.gpr` leaves GNAT's defaults alone, as a caller's project
+  does: no language switch and no `-gnata`.
+* GNAT 14 and 15 warned, wrongly, about eight constants of declare
+  expressions in the hash specifications, so the library did not build for
+  a caller that sets `-gnatwe` for the whole build. A `pragma Warnings`
+  pair inside the three packages silences them. At the top of the file, it
+  would silence the caller's own warnings as well.
+* The sources need `smb.gpr`, or at least `-gnata`. Without it GNAT rejects
+  `Core_Protocol`, `Core_Text` and `Crypto` ("incompatible ghost
+  policies"), which set `Ghost => Check` again after a part that ignores
+  ghost code. 0.4.0's sources compiled without a switch.
+* CI's server tests run the test project's build, which compiles `src/`
+  itself with every contract checked, not the library as `smb.gpr` builds
+  it for callers. So for 0.5.0 the integration client was also built by
+  hand, as Ada 2012 in a project of its own that `with`s `smb.gpr`, with
+  GNAT 14.2, 15.3 and 16.1 on Windows (and with `-O3 -gnatn` on 14.2 and
+  16.1). It passed against Samba 4.19.5 each time: SMB 2.1 signed, and
+  3.1.1 signed, encrypted, and limited to AES-256-GCM.
+* `smb_tests.gpr` needs GNAT 15 or later since #149: 14.2 crashes on
+  `smb-core_protocol.adb` under `tests/initialize_scalars.adc`. Without
+  that file 14.2 builds it, and `test_suite` then runs out of the 2 MiB
+  main stack on Windows, as 0.4.0's does; it passes with
+  `-Wl,--stack=0x4000000`.
 
 ## AES-GMAC only when the caller allows it (#172)
 
@@ -584,11 +648,9 @@ opens a received one. It is a stateless SPARK unit, like
   legacy MD4 on lengths 0 to 129 and 255 up to the input bound, and
   `test_suite` checks `Crypto.MD4` against the specification, which
   together carry OpenSSL's check over to the specification.
-* GNAT 14.2 warns, wrongly, that the constant of `Compress`'s declare
-  expression is not used (as it does for `SMB.Spec.SHA2`'s since #168), so
-  `make check` (`-gnatwe`) fails with 14.2; the library builds. CI builds
-  with 16. Writing those functions without declare expressions would
-  silence it.
+* GNAT 14 and 15 warn, wrongly, that the constant of `Compress`'s declare
+  expression is not used (as they do for `SMB.Spec.SHA2`'s since #168).
+  Silenced since #174; CI builds with 16.
 * `test_suite` (606 calls): `Crypto.MD5` and `Crypto.MD4` against the
   specifications on every length up to 300 bytes and on 8,192 and 70,000
   bytes.
@@ -598,8 +660,8 @@ opens a received one. It is a stateless SPARK unit, like
 
 * Symptom: with an old Samba, such as 4.11 or 4.13, on a host without a
   DNS domain, `Connect` works and `Authenticate` raises `Protocol_Error`,
-  "cannot construct NTLM authentication token". Every release so far does
-  this.
+  "cannot construct NTLM authentication token". Every release up to 0.4.0
+  does this.
 * Cause: such a server sends the name it does not have
   (`MsvAvDnsDomainName`, AvId 4, in the challenge's target information) as
   one U+0000, and `Core_Auth.Process_Target_Info` refused every NUL in a
@@ -1972,9 +2034,10 @@ The AES pull request touches each of these. Its diff is the template.
   * GNATprove on the changed units with no unproved checks;
   * a changed-line mutation run (CI runs it), whose undetected mutants and
     proof-only detections the pull request lists with a judgement for each.
-* `smb.gpr`, `smb_tests.gpr` and `smb_example.gpr` compile with
-  `-gnat2022` since #149, as `proof.gpr` always did (before, `src/` could
-  not use Ada 2022 features).
+* `smb.gpr` and `smb_tests.gpr` compile with `-gnat2022` since #149, as
+  `proof.gpr` always did (before, `src/` could not use Ada 2022 features).
+  `smb_example.gpr` is a caller's project, Ada 2012 by GNAT's default: a
+  unit that uses Ada 2022 starts with `pragma Ada_2022` (#174).
 * Mutation triage rules, since #137 (AdaMutant with the proof, no
   exclusion comments; the maintainer's decision: survivors are not a
   failure, a person judges them):

@@ -1,3 +1,5 @@
+pragma Ada_2022;  --  A caller's project may be Ada 2012.
+
 with Interfaces;
 
 --  The Secure Hash Standard (FIPS PUB 180-4, August 2015): SHA-256, which
@@ -11,6 +13,9 @@ with Interfaces;
 package SMB.Spec.SHA2
   with Ghost, SPARK_Mode
 is
+   --  GNAT 14 and 15 wrongly report constants of declare expressions here.
+   pragma Warnings (Off, "constant * is not referenced");
+
    use type Interfaces.Unsigned_32;
    use type Interfaces.Unsigned_64;
 
@@ -613,4 +618,6 @@ is
      (Digest_Of_512
         (Compress_512 (Before_Length_512 (S), Length_Block_512 (S, Length))))
    with Pre => Length <= Maximum_Length;
+
+   pragma Warnings (On, "constant * is not referenced");
 end SMB.Spec.SHA2;

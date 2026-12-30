@@ -1,6 +1,6 @@
 name = "smb"
 description = "Pure Ada SMB 3.1.1/2.1 client library with a SPARK-proved protocol core"
-version = "0.4.0"
+version = "0.5.0"
 long-description = """
 AdaSMB is a synchronous SMB client library written in Ada. It speaks SMB
 3.1.1 (dialect 0x0311) by default and SMB 2.1 (0x0210) only when the caller
@@ -30,7 +30,9 @@ source is /dev/urandom on Unix and BCryptGenRandom on Windows.
 The protocol core (crypto, UTF-8/UTF-16 conversion, NTLMv2/SPNEGO, SMB header
 and body parsing/building, negotiate contexts, the transform header, framing,
 transfer progress, session, key and handle state) is in SPARK and proved free
-of run-time errors together with its stated contracts. Sockets, OS entropy
+of run-time errors together with its stated contracts. Its request builders,
+UTF-8/UTF-16 conversion and hash functions are also proved against
+specifications transcribed from the standards. Sockets, OS entropy
 and clock, allocation and the public facade remain trusted. This is not a
 proof of cryptographic strength or of full SMB conformance.
 
@@ -41,7 +43,7 @@ authors = ["Go Komura"]
 maintainers = ["Go Komura <contact@comcomponent.com>"]
 maintainers-logins = ["gomurin0428"]
 licenses = "MIT OR Apache-2.0"
-website = "https://github.com/gomurin0428/AdaSMB"
+website = "https://comcomponent.com/en/blog/adasmb-pure-ada-spark-smb3-client/"
 tags = ["smb", "smb2", "smb3", "ntlm", "network", "client", "spark"]
 project-files = ["smb.gpr"]
 
