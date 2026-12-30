@@ -281,19 +281,17 @@ package body SMB.Core_Kerberos is
         DER.Field (Data, Parent, Number, DER.Sequence_Tag);
       Value : constant DER.Part :=
         DER.Field (Data, Fields, 1, DER.Octet_String_Tag);
-      Result : Optional_Key;
+      Key : Crypto.Protocol_Key;
+      Known : Boolean;
    begin
-      To_Kind
-        (Number_Field (Data, Fields, 0), Result.Key.Kind, Result.Present);
-      if Result.Present
-        and then Value.Length = Crypto.Key_Length (Result.Key.Kind)
-      then
-         Result.Key.Value (0 .. Value.Length - 1) :=
-           Data (Value.First .. Value.First + Value.Length - 1);
-      else
-         Result.Present := False;
+      To_Kind (Number_Field (Data, Fields, 0), Key.Kind, Known);
+      if not Known or else Value.Length /= Crypto.Key_Length (Key.Kind) then
+         return (Present => False);
       end if;
-      return Result;
+      Key.Value := (others => 0);
+      Key.Value (0 .. Value.Length - 1) :=
+        Data (Value.First .. Value.First + Value.Length - 1);
+      return (Present => True, Key => Key);
    end Read_Key;
 
    function Read_Details

@@ -139,10 +139,12 @@ package SMB.Core_Kerberos is
    with Pre => DER.Is_Message (Data) and then DER.Inside (Cipher, Data),
      Post => DER.Inside (Plain, Data);
 
-   --  An EncryptionKey for AES
-   type Optional_Key is record
-      Present : Boolean := False;
-      Key : Crypto.Protocol_Key;
+   --  An EncryptionKey, if there is one for AES
+   type Optional_Key (Present : Boolean := False) is record
+      case Present is
+         when True => Key : Crypto.Protocol_Key;
+         when False => null;
+      end case;
    end record;
 
    --  EncKDCRepPart. Names is the content of the service's name-string.
