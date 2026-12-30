@@ -107,11 +107,11 @@ def answer_kdc_requests(kdc: KDC):
 
 
 class SMBServer:
-    """change gets the parts of the SESSION_SETUP response. If the session expires,
-    it does so once the share is connected."""
+    """change gets the parts of the SESSION_SETUP response."""
 
-    def __init__(self, logon: Server, dialect: int, change=None, expires: bool = False):
-        self.logon, self.dialect, self.change, self.expires = logon, dialect, change, expires
+    def __init__(self, logon: Server, dialect: int, change=None):
+        self.logon, self.dialect, self.change = logon, dialect, change
+        self.expired = False
 
     def serve(self, connection: socket.socket) -> None:
         keys, session_id, messages = None, 0, []
@@ -168,23 +168,36 @@ class SMBServer:
         if command == TREE_CONNECT:
             request = request[:36] + b"\1\0\0\0" + request[40:]
             return self.response(request, SUCCESS, struct.pack("<HBBIII", 16, 1, 0, 0, 0, 1))
-        if self.expires and command in (LOGOFF, TREE_DISCONNECT, CREATE):
+        if self.expired and command in (LOGOFF, TREE_DISCONNECT, CREATE):
             return self.response(request, SESSION_EXPIRED, struct.pack("<HHIB", 9, 0, 0, 0))
         if command not in (LOGOFF, TREE_DISCONNECT):
             raise RuntimeError(f"unexpected command {command}")
         return self.response(request, SUCCESS, struct.pack("<HH", 4, 0))
 
 
-def run_client(command: tuple = (CLIENT,), **variables: str) -> dict[str, str]:
-    """What kerberos_client prints with these SMB_TEST_ variables"""
+def run_client(command: tuple = (CLIENT,), later=None, **variables: str) -> dict[str, str]:
+    """What kerberos_client prints with these SMB_TEST_ variables. later is called
+    when the client has connected to the share, and then it lists the share."""
     environment = {name: value for name, value in os.environ.items()
                    if not name.startswith("SMB_TEST_")}
     environment |= {f"SMB_TEST_{name}": value for name, value in variables.items()}
-    run = subprocess.run(command, env=environment, capture_output=True, encoding="utf-8",
-                         timeout=60)
-    if run.returncode:
-        raise RuntimeError(f"kerberos_client failed: {run.stdout}{run.stderr}")
-    return dict(line.split(": ", 1) for line in run.stdout.splitlines())
+    if later:
+        environment["SMB_TEST_PAUSE"] = "1"
+    with subprocess.Popen(command, env=environment, stdin=subprocess.PIPE, encoding="utf-8",
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as client:
+        deadline = threading.Timer(60, client.kill)
+        deadline.start()
+        lines = []
+        for line in client.stdout:
+            lines.append(line.rstrip("\n"))
+            if later and line.startswith("share: "):
+                later()
+                client.stdin.write("\n")
+                client.stdin.flush()
+        deadline.cancel()
+    if client.returncode:
+        raise RuntimeError(f"kerberos_client failed: {lines}")
+    return dict(line.split(": ", 1) for line in lines)
 
 
 def compare(name: str, found: dict[str, str], wanted: dict[str, str]) -> None:
@@ -202,7 +215,8 @@ def play(name: str, wanted: dict[str, str], *, connections: int | None = None, a
          **variables: str) -> None:
     """One logon. change alters the answer `at` (see kerberos_kdc.py), and response
     the parts of the SESSION_SETUP response; without a token the server hangs
-    up. kdc_side stands in for the KDC."""
+    up. kdc_side stands in for the KDC. If the session expires, it does so
+    when the share is connected."""
     hooks = {at: change}
 
     def alter(kind: str, parts: dict) -> None:
@@ -228,7 +242,9 @@ def play(name: str, wanted: dict[str, str], *, connections: int | None = None, a
         kdc.services[service.name] = service
     kdc_port = Port(kdc_side or answer_kdc_requests(kdc))
     server = SMBServer(Server(REALM.encode(), service.key, clock, change=alter), dialect,
-                       response, expires)
+                       response)
+    if expires:
+        variables["later"] = lambda: setattr(server, "expired", True)
     smb_port = Port(serve)
     started = time.monotonic()
     found = run_client(**{
@@ -305,8 +321,7 @@ CASES = (
     ("the server's real name", SOUND, {"SERVICE_HOST": "SERVER.test"}),
     ("no subkey from the server", SOUND,
      {"at": "logon answer", "change": set_parts(subkey=None)}),
-    ("the ticket has ended", EXPIRED | {"logged on again": "signed"},
-     {"expires": True, "WAIT": "0"}),
+    ("the ticket has ended", EXPIRED | {"logged on again": "signed"}, {"expires": True}),
 
     ("unknown user", refused(6, "unknown user or realm"), {"USER": "nobody"}),
     ("unknown server", refused(7, "no account has the name cifs/alias.test"),
