@@ -30,6 +30,8 @@ project Proof is
       "smb-aes-gcm.adb",
       "smb-kdf.ads",
       "smb-kdf.adb",
+      "smb-sha1.ads",
+      "smb-sha1.adb",
       "smb-core_wire.ads",
       "smb-core_wire.adb",
       "smb-core_text.ads",

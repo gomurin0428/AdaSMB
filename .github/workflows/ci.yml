@@ -43,7 +43,7 @@ jobs:
       - name: Unit tests
         run: make test
       - name: Conformance tests
-        run: make crypto-test aes-test cmac-test ccm-test gcm-test kdf-test signing-test ntlm-test unicode-test clock-test
+        run: make crypto-test aes-test cmac-test ccm-test gcm-test kdf-test sha1-test signing-test ntlm-test unicode-test clock-test
       - name: Transport test
         run: make transport-test
       - name: Samba integration (SMB 2.1, proxy tests)
@@ -208,6 +208,7 @@ jobs:
           python tests/ccm_conformance.py
           python tests/gcm_conformance.py
           python tests/kdf_conformance.py
+          python tests/sha1_conformance.py
           python tests/signing_conformance.py
           python tests/ntlm_av_conformance.py
           python tests/ntlm_challenge_fields.py

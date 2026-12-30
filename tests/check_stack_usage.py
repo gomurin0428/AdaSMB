@@ -42,8 +42,8 @@ LIBRARY_STATIC_REQUIRED = {
     ("smb-core_wire.adb", "WRITE_U64"),
 }
 # These frames handle peer-chosen lengths (response signatures before they are
-# known to be valid, the NTLM challenge and its target information), so they
-# must not grow with that length.
+# known to be valid, the NTLM challenge and its target information, Kerberos
+# messages and salts), so they must not grow with that length.
 STATIC_REQUIRED = {
     ("smb-core_wire.adb", "VERIFY_SIGNATURE"),
     ("smb-core_wire.adb", "VERIFY_SIGNATURE_SMB3"),
@@ -65,6 +65,10 @@ STATIC_REQUIRED = {
     ("smb-crypto.adb", "MD5_UPDATE"),
     ("smb-crypto.adb", "HMAC_MD5"),
     ("smb-crypto.adb", "HMAC_MD5_UPDATE"),
+    ("smb-sha1.adb", "FINISH"),
+    ("smb-sha1.adb", "HASH"),
+    ("smb-sha1.adb", "HMAC"),
+    ("smb-sha1.adb", "PBKDF2"),
     ("smb-core_auth.adb", "AUTHENTICATE"),
     ("smb-core_auth.adb", "PROCESS_TARGET_INFO"),
     ("smb-core_auth.adb", "BUILD_TYPE3"),
