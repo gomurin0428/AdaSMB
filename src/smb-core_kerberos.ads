@@ -11,6 +11,9 @@ with SMB.Kerberos_Crypto;
 --  number -1 and the time 0. What is encrypted is decrypted in its place.
 --
 --  Whether an answer is acceptable is for SMB.Core_KDC to say.
+--
+--  Nothing is wiped: a decrypted message holds a session key, and the writers
+--  leave the client's subkey in the body's frames.
 package SMB.Core_Kerberos is
    pragma SPARK_Mode (On);
    use type SMB.Byte;
@@ -23,8 +26,8 @@ package SMB.Core_Kerberos is
    --  The error codes that this library looks at (RFC 4120 7.5.9).
    Preauthentication_Required : constant := 25;
 
-   --  Names are UTF-8 without a terminator. The longest realm and user make
-   --  the longest salt that SMB.SHA1.PBKDF2 takes.
+   --  Names are UTF-8 without a terminator. The longest realm and user fit
+   --  into a salt for SMB.SHA1.PBKDF2.
    Maximum_Realm : constant := 255;
    Maximum_User : constant := 768;
    Maximum_Host : constant := 255;
@@ -107,6 +110,12 @@ package SMB.Core_Kerberos is
       and then DER.Inside (Reply.Secret.Cipher, Data))
    with Pre => DER.Is_Message (Data);
 
+   --  Whether Reply has all that an AP-REQ takes over from it.
+   function Has_Ticket (Reply : Reply_Message) return Boolean is
+     (Reply.Client_Realm.Present
+      and then Reply.Client_Name.Present
+      and then Reply.Ticket.Present);
+
    function Read_Reply
      (Data : SMB.Bytes; Kind : Reply_Kind) return Reply_Message
    with Pre => DER.Is_Message (Data),
@@ -114,8 +123,8 @@ package SMB.Core_Kerberos is
 
    --  The first ETYPE-INFO2 entry for AES in a list of PA-DATA. Without a
    --  salt the key has the default one, realm and user name; without an
-   --  iteration count it is made with 4,096, and Iterations is 0 for a count
-   --  that is not four bytes.
+   --  iteration count it is made with 4,096. Iterations is 0 for a count that
+   --  is not four bytes and for 2**32, which is written as four zeros.
    type Key_Description is record
       Present : Boolean := False;
       Kind : Crypto.Encryption_Type := Crypto.AES_256;
@@ -214,7 +223,9 @@ package SMB.Core_Kerberos is
    with Pre => DER.Can_Write (Buffer, Room)
        and then User'Length in 1 .. Maximum_User
        and then Realm'Length in 1 .. Maximum_Realm,
-     Post => DER.Can_Write (Buffer, Room);
+     Post => DER.Can_Write (Buffer, Room)
+       and then Room.Free <= Room'Old.Free
+       and then (if Room.Enough then Room'Old.Enough);
 
    --  TGS-REQ for cifs/Host. Reply is the AS-REP in Answer, and Realm and Key
    --  are those of its ticket.
@@ -230,9 +241,12 @@ package SMB.Core_Kerberos is
    with Pre => DER.Can_Write (Buffer, Room)
        and then DER.Is_Message (Answer)
        and then Inside (Reply, Answer)
-       and then Realm'Length <= DER.Maximum_Message
+       and then Has_Ticket (Reply)
+       and then Realm'Length in 1 .. DER.Maximum_Message
        and then Host'Length in 1 .. Maximum_Host,
-     Post => DER.Can_Write (Buffer, Room);
+     Post => DER.Can_Write (Buffer, Room)
+       and then Room.Free <= Room'Old.Free
+       and then (if Room.Enough then Room'Old.Enough);
 
    --  The NegTokenInit with an AP-REQ for the SMB server. Reply is the
    --  TGS-REP in Answer, and Key is that of its ticket.
@@ -246,6 +260,9 @@ package SMB.Core_Kerberos is
       Time : Time_Text)
    with Pre => DER.Can_Write (Buffer, Room)
        and then DER.Is_Message (Answer)
-       and then Inside (Reply, Answer),
-     Post => DER.Can_Write (Buffer, Room);
+       and then Inside (Reply, Answer)
+       and then Has_Ticket (Reply),
+     Post => DER.Can_Write (Buffer, Room)
+       and then Room.Free <= Room'Old.Free
+       and then (if Room.Enough then Room'Old.Enough);
 end SMB.Core_Kerberos;

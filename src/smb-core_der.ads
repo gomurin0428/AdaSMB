@@ -56,10 +56,6 @@ package SMB.Core_DER is
    with Pre => Is_Message (Data),
      Post => Inside (Whole'Result, Data);
 
-   function Content (Data : SMB.Bytes; Item : Part) return SMB.Bytes is
-     (Data (Item.First .. Item.First + Item.Length - 1))
-   with Pre => Is_Message (Data) and then Inside (Item, Data);
-
    --  The content of the first element in Parent that has Tag.
    function Element
      (Data : SMB.Bytes; Parent : Part; Tag : SMB.Byte) return Part

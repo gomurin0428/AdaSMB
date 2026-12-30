@@ -1,8 +1,8 @@
 package body SMB.Core_DER is
    pragma SPARK_Mode (On);
 
-   --  The first element in Rest. Without one, or with one that is malformed
-   --  or longer than Rest, Item is not Present and Rest is empty.
+   --  The first element in Rest, which becomes what follows it. If there is
+   --  none, or it is malformed or longer than Rest, Item is not Present.
    procedure Read
      (Data : SMB.Bytes;
       Rest : in out Part;
@@ -25,13 +25,11 @@ package body SMB.Core_DER is
       Tag := 0;
       Item := Missing;
       if Rest.Length < 2 then
-         Rest := (Present => True, First => Stop, Length => 0);
          return;
       end if;
       Tag := Data (First);
       Length := Natural (Data (First + 1));
       First := First + 2;
-      Rest := (Present => True, First => Stop, Length => 0);
       if Length >= 128 then
          Length_Bytes := Length - 128;
          --  None means the indefinite form.
