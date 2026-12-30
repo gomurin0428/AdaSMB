@@ -66,10 +66,12 @@ package SMB.Client is
    --  same NetBIOS name, not the same DNS name.
    --
    --  KDC is the name or address of a domain controller. By default it is
-   --  Realm, which must then be the domain's DNS name. The ticket is for the
-   --  server cifs/Service_Host, by default the Host given to Connect. When
-   --  that is an alias or an address that the domain does not know,
-   --  Service_Host is the server's real name. All names are in UTF-8.
+   --  Realm, which must then be the domain's DNS name. The call makes up to
+   --  three connections to it, each with the timeout given to Connect. The
+   --  ticket is for the server cifs/Service_Host, by default the Host given
+   --  to Connect. When that is an alias or an address that the domain does
+   --  not know, Service_Host is the server's real name. All names are in
+   --  UTF-8.
    --
    --  The message of the exception says what to repair, and
    --  Last_Kerberos_Error has the number of the Kerberos error behind it. As
