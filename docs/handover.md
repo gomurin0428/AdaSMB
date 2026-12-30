@@ -24,7 +24,9 @@ of date.
   (#172) and can log on to an old Samba without a DNS domain (#173). It
   also has the rename fix for Windows Server (#153) and SPARK Platinum as
   far as the hashes (#149 to #171). It is tagged `v0.5.0` with a GitHub
-  release (#174), and its index submission follows.
+  release (#174), and its index submission follows. A project that has
+  `smb = "~0.4.0"`, which is what `alr with smb` writes, does not get it
+  with `alr update` until it changes that line.
 * The work toward 0.2.0 followed [smb3-design.md](smb3-design.md); read it
   first. The maintainer approved its decisions:
   * SMB 3.1.1 only (no 3.0 or 3.0.2).
@@ -226,10 +228,10 @@ Decisions worth keeping for phase 4:
   stack. Consider it if phase 4 needs that.
 * `crypto_probe`'s CCM check became the generic `Check_AEAD`, with a CCM and
   a GCM instance.
-* The library is built as Ada 2012 (`smb.gpr`) and the proof as Ada 2022
-  (`proof.gpr`). An Ada 2022 construct such as an iterated component
-  association proves but does not build, so `To_Block` is a positional
-  aggregate.
+* The library was built as Ada 2012 then (`smb.gpr`; as Ada 2022 since
+  #149) and the proof as Ada 2022 (`proof.gpr`). An Ada 2022 construct such
+  as an iterated component association proved but did not build, so
+  `To_Block` is a positional aggregate.
 
 ## SMB 3.1.1 negotiate contexts (#120)
 
@@ -477,6 +479,10 @@ opens a received one. It is a stateless SPARK unit, like
   * Before the tag, build a project as a user makes it (`alr init --bin`,
     then `alr with smb --use=<checkout>`), with GNAT 14 and with the newest
     GNAT. For 0.5.0 that showed what the next section describes.
+  * That does not show the upgrade, since `--use` pins the checkout. For a
+    0.x crate `alr with` writes a tilde dependency (`~0.4.0`), which allows
+    0.4.1 but not 0.5.0, so the notes of a new 0.x release must tell its
+    users to change the line.
 * The adversarial proxy speaks 3.1.1 signing (#142) and encryption (#144;
   below). Hostile transform headers themselves are covered by unit tests
   through the engine. The other proxy modes still run over 2.1 only.
@@ -490,15 +496,26 @@ opens a received one. It is a stateless SPARK unit, like
   15.3 and 16.1 alike). It began with #159, whose specification was the
   first to use Ada 2022 syntax, and had reached 23 of the 44 units. No
   release has the problem: 0.4.0 is from before.
+* A caller can set Ada 2012 for the library's bodies too, with
+  `-cargs:Ada -gnat2012` or with the global switches or configuration
+  pragmas of its project's `Builder` package. Two bodies use Ada 2022.
 * CI missed it because #149 had moved the example to `-gnat2022` with the
   library.
-* A spec that uses Ada 2022 now starts with `pragma Ada_2022`; seven do.
-  Bodies need none, because only `smb.gpr` and the test project compile
-  them.
-* Tests: `smb_example.gpr` is Ada 2012 again, and
-  `tests/ada_2012_caller.adb` names every public unit and is compiled as
-  Ada 2012 with the tests. Without any one of the seven pragmas it does not
-  compile. `check_sources.py` checks that it names them all.
+* So a unit that uses Ada 2022 starts with `pragma Ada_2022`: seven specs
+  and two bodies do.
+* Tests: `make check` and Windows CI build the library a second time with
+  `-gnat2012`, which fails without any one of the nine pragmas.
+  `smb_example.gpr` leaves GNAT's defaults alone, as a caller's project
+  does: no language switch and no `-gnata`.
+* GNAT 14 and 15 warned, wrongly, about eight constants of declare
+  expressions in the hash specifications, so the library did not build for
+  a caller that sets `-gnatwe` for the whole build. A `pragma Warnings`
+  pair inside the three packages silences them. At the top of the file, it
+  would silence the caller's own warnings as well.
+* The sources need `smb.gpr`, or at least `-gnata`. Without it GNAT rejects
+  `Core_Protocol`, `Core_Text` and `Crypto` ("incompatible ghost
+  policies"), which set `Ghost => Check` again after a part that ignores
+  ghost code. 0.4.0's sources compiled without a switch.
 * CI's server tests run the test project's build, which compiles `src/`
   itself with every contract checked, not the library as `smb.gpr` builds
   it for callers. So for 0.5.0 the integration client was also built by
@@ -506,10 +523,10 @@ opens a received one. It is a stateless SPARK unit, like
   GNAT 14.2, 15.3 and 16.1 on Windows (and with `-O3 -gnatn` on 14.2 and
   16.1). It passed against Samba 4.19.5 each time: SMB 2.1 signed, and
   3.1.1 signed, encrypted, and limited to AES-256-GCM.
-* `smb_tests.gpr` needs GNAT 15 or later: 14.2 crashes on
-  `smb-core_protocol.adb` under `tests/initialize_scalars.adc`, since
-  0.4.0. Without that file 14.2 builds it, and `test_suite` then runs out
-  of the 2 MiB main stack on Windows, as 0.4.0's does; it passes with
+* `smb_tests.gpr` needs GNAT 15 or later since #149: 14.2 crashes on
+  `smb-core_protocol.adb` under `tests/initialize_scalars.adc`. Without
+  that file 14.2 builds it, and `test_suite` then runs out of the 2 MiB
+  main stack on Windows, as 0.4.0's does; it passes with
   `-Wl,--stack=0x4000000`.
 
 ## AES-GMAC only when the caller allows it (#172)
@@ -622,11 +639,9 @@ opens a received one. It is a stateless SPARK unit, like
   legacy MD4 on lengths 0 to 129 and 255 up to the input bound, and
   `test_suite` checks `Crypto.MD4` against the specification, which
   together carry OpenSSL's check over to the specification.
-* GNAT 14.2 warns, wrongly, that the constant of `Compress`'s declare
-  expression is not used (as it does for `SMB.Spec.SHA2`'s since #168), so
-  `make check` (`-gnatwe`) fails with 14.2; the library builds. CI builds
-  with 16. Writing those functions without declare expressions would
-  silence it.
+* GNAT 14 and 15 warn, wrongly, that the constant of `Compress`'s declare
+  expression is not used (as they do for `SMB.Spec.SHA2`'s since #168).
+  Silenced since #174; CI builds with 16.
 * `test_suite` (606 calls): `Crypto.MD5` and `Crypto.MD4` against the
   specifications on every length up to 300 bytes and on 8,192 and 70,000
   bytes.
@@ -2012,8 +2027,8 @@ The AES pull request touches each of these. Its diff is the template.
     proof-only detections the pull request lists with a judgement for each.
 * `smb.gpr` and `smb_tests.gpr` compile with `-gnat2022` since #149, as
   `proof.gpr` always did (before, `src/` could not use Ada 2022 features).
-  `smb_example.gpr` stays Ada 2012, as a caller's project is by default: a
-  spec that uses Ada 2022 starts with `pragma Ada_2022` (#174).
+  `smb_example.gpr` is a caller's project, Ada 2012 by GNAT's default: a
+  unit that uses Ada 2022 starts with `pragma Ada_2022` (#174).
 * Mutation triage rules, since #137 (AdaMutant with the proof, no
   exclusion comments; the maintainer's decision: survivors are not a
   failure, a person judges them):

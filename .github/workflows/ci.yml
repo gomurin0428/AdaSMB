@@ -179,6 +179,7 @@ jobs:
           for project in smb.gpr smb_tests.gpr smb_example.gpr; do
             gprbuild -p -P "$project" -cargs:Ada -gnatwe
           done
+          gprbuild -p -P smb.gpr --subdirs=ada2012 -cargs:Ada -gnatwe -gnat2012
           python tests/check_sources.py
           gprbuild -p -P smb.gpr --subdirs=stack-usage -cargs:Ada -fcallgraph-info=su
           python tests/check_stack_usage.py build/obj/stack-usage

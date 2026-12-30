@@ -1,3 +1,5 @@
+pragma Ada_2022;  --  A caller's build may set Ada 2012.
+
 with SMB.Spec.MD5.Lemmas;
 with SMB.Spec.SHA2.Lemmas;
 

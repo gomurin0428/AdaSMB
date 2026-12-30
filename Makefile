@@ -88,8 +88,12 @@ transport-test:
 	$(GPRBUILD) -p -P smb_tests.gpr transport_client.adb
 	$(PYTHON) tests/transport_integration.py
 
+# The second build is Ada 2012, as a caller's project is by default: the
+# compiler then reads the library's specs, and with -cargs its bodies, in that
+# mode, so a unit that uses Ada 2022 has to say so itself (pragma Ada_2022).
 check: stack-check
 	$(GPRBUILD) -p -P smb.gpr -cargs:Ada -gnatwe
+	$(GPRBUILD) -p -P smb.gpr --subdirs=ada2012 -cargs:Ada -gnatwe -gnat2012
 	$(GPRBUILD) -p -P smb_tests.gpr -cargs:Ada -gnatwe
 	$(GPRBUILD) -p -P smb_example.gpr -cargs:Ada -gnatwe
 	$(PYTHON) tests/check_sources.py
