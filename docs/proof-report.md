@@ -4497,6 +4497,34 @@ compares 29,994 messages with `kerberos_reference.py`, with 58 sensitivity
 checks, and `clock-test` now also takes each of its 3,067,671 calendar days
 back to a date.
 
+## The exchange with the KDC (`SMB.Core_KDC`)
+`SMB.Core_KDC` puts those messages in order: it says which request is next,
+checks each answer, and keeps what the next request needs. The contracts state
+that a request is only written when no other waits for its answer, that an
+answer leads to a later stage or is a failure, and that the last stage is only
+reached from the one that waits for the server. Which failure an answer is,
+and that the checks are the right ones, is left to the tests. Nothing in the
+library calls the unit yet.
+
+```sh
+gnatprove -P proof.gpr -u smb-core_kdc.adb smb-core_kerberos.adb smb-core_der.adb --mode=all --level=2 --proof=progressive --report=fail --steps=1000000 --checks-as-errors=on --prover=cvc5,z3,altergo -j14
+```
+
+GNATprove 16.1.0 on Windows proved all **715 checks** of the three units in
+101 seconds, with nothing justified and no `pragma Assume`; 199 of them are
+`SMB.Core_KDC`'s, which takes 43 seconds alone.
+
+`test_suite` plays the logon that was recorded against Samba 4.19.5, writes
+its requests into buffers of every size, changes one part of an answer at a
+time and encrypts it again, and looks for the password and the keys in the
+memory of an erased exchange. `kerberos_exchange_conformance.py` compares
+1,768 cases with a client in Python: 172 logons with one fault, for 86 ways in
+which an answer can be wrong, 20 at the end of the calendar, 400 sound ones,
+1,000 with random damage, and 176 names. It has 21 sensitivity checks. By hand, a small program sent the requests to a Samba 4.19.5 domain
+controller: it got its ticket for the file server, also with a clock ten years
+ahead, the realm's NetBIOS name and a Japanese user name, and the errors 6, 7,
+14, 18, 23 and 24 for the reasons that the design lists.
+
 ## GNATprove 16.1.0
 
 The proof moves from gnatprove 14.1.1 (with GNAT 14.2.1 and gprbuild 25.0.1)

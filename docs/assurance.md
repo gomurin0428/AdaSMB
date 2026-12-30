@@ -8,13 +8,14 @@ replace a successful GNATprove run.
 
 ## Executable proof scope
 
-`proof.gpr` explicitly includes twenty-eight units (twenty-seven bodies plus
+`proof.gpr` explicitly includes twenty-nine units (twenty-eight bodies plus
 `SMB`'s types). These are the implementations called by `SMB.Client` and
 `SMB.Transport`, not a parallel model (`SMB.SHA1`, `SMB.Kerberos_Crypto`,
-`SMB.Core_DER` and `SMB.Core_Kerberos` are not called yet: they are for the
-Kerberos logon of [kerberos-design.md](kerberos-design.md)). It also includes the specification
-packages (`SMB.Spec` and its children, ghost code; see "Complete functional
-specifications" below), proved free of run-time errors like the rest.
+`SMB.Core_DER`, `SMB.Core_Kerberos` and `SMB.Core_KDC` are not called yet:
+they are for the Kerberos logon of [kerberos-design.md](kerberos-design.md)).
+It also includes the specification packages (`SMB.Spec` and its children,
+ghost code; see "Complete functional specifications" below), proved free of
+run-time errors like the rest.
 
 | Unit | Runtime responsibility |
 | --- | --- |
@@ -29,6 +30,7 @@ specifications" below), proved free of run-time errors like the rest.
 | `SMB.Kerberos_Crypto` | Kerberos' encryption types 17 and 18 (RFC 3961 and RFC 3962), in place: the password's key, encryption and checksums under the keys of a usage; run-time safety and all-zero data after a rejected checksum, not cryptographic hardness or timing |
 | `SMB.Core_DER` | The part of DER that Kerberos and SPNEGO need: the elements of a received message as offsets into it, and a writer that fills a buffer from its end; run-time safety, parts that lie inside the message, and a mark that stays when something did not fit, not the values |
 | `SMB.Core_Kerberos` | The messages of a Kerberos logon (RFC 4120, RFC 4178, RFC 4121): what an answer holds, as parts of it, decryption in place, and the requests; run-time safety, parts that lie inside the message, and a request marked when a part of it did not fit, not the values |
+| `SMB.Core_KDC` | The state machine of a Kerberos logon, from the user name and the password to the session key, without input or output: which request is next, and the checks on each answer; run-time safety, one request at a time, an answer that only leads to a later stage without a failure, and a finished logon only after the server's answer; that the checks are the right ones is tested, not stated |
 | `SMB.Core_Text` | Strict UTF-8/UTF-16 conversion, NTLM ASCII username uppercase; exact lexical path/share acceptance, byte-preserving slash normalization, and zeroed invalid-path output |
 | `SMB.Core_NTLM` | Strict DER/SPNEGO challenge extraction, directional mechanism-list MIC and final-token validation |
 | `SMB.Core_Auth` | Bounded credential preflight, Type 2/security-buffer/AV validation, NTLMv2 proof, Type 3 and its MIC, session key and SPNEGO output |
@@ -385,7 +387,7 @@ Where each unit stands, from the survey at 0.4.0 and the phases since:
   and `Core_Auth`'s NTLMv2 response, Type 3 message
   and session key.
 * **Partial frames over large state:** `Engine`, `Core_Connection`,
-  `Core_Client`.
+  `Core_Client`, `Core_KDC`.
 
 ## Remaining non-SPARK code: complete subprogram inventory
 

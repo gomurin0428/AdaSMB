@@ -185,6 +185,7 @@ make kdf-test               # Python の cryptography と SMB 3.1.1 の鍵導出
 make sha1-test              # Python の hashlib と SHA-1・HMAC-SHA1・PBKDF2（Kerberos 用）の差分試験
 make kerberos-crypto-test   # Python の cryptography と Kerberos の AES 暗号化の差分試験
 make kerberos-message-test  # Python での実装と Kerberos のログオンのメッセージの差分試験
+make kerberos-exchange-test # Python の KDC を相手に、Kerberos のログオン全体を Python のクライアントと照合
 make signing-test           # SMB 2.1・3.1.1（CMAC と GMAC）の署名の組立て・改ざん拒否を Python と照合
 make clock-test             # FILETIME の全暦日・秒・100ns 端数を Python と照合
 make check                  # warnings-as-errors と依存関係検査（stack-check を含む）
@@ -223,7 +224,7 @@ Libadalang も取得し、初回は 20 分ほどかかります）。ライブ�
 GNATprove で変更したユニットを証明します
 （[`tests/mutant_prove.py`](tests/mutant_prove.py)）。どちらも気づかなかった
 変更が生き残ったミュータントです。照合試験が対象にしている単位（NTLM、ハッシュ・PBKDF2・AES・AES-CMAC・AES-CCM・AES-GCM・
-鍵導出と署名、Kerberos の暗号化とメッセージ、UTF 変換、時刻）のミュータントを `test_suite` が見逃したときは、
+鍵導出と署名、Kerberos、UTF 変換、時刻）のミュータントを `test_suite` が見逃したときは、
 [`tests/mutant_tests.py`](tests/mutant_tests.py) がその照合試験も実行するので、
 該当するすべての試験が見逃したミュータントだけが生き残ります。変更前の
 ベースラインではすべての照合試験を実行するため、`make mutation` と
@@ -334,6 +335,14 @@ RFC 3962）を、同じ `cryptography` パッケージの AES-CBC と `hashlib` 
 1 バイトずつ比較し、応答から読み取った値も同じスクリプトの結果と比較します。
 応答には、種類ごとに 1 つのメッセージのすべての長さでの切り詰めと、すべての
 バイトを何通りかに変えたもの、シード固定の乱数で壊したものを含めます。
+
+`make kerberos-exchange-test` は、Python で書いた小さな KDC とサーバー
+（[`tests/kerberos_kdc.py`](tests/kerberos_kdc.py)）を相手に、Kerberos の
+ログオン全体を行います。相手は要求を本物と同じように検査します。すべての
+要求、応答ごとの状態、セッション鍵を、同じ規則で書いた Python の
+クライアントと比較します。対象は、時計が何年もずれている場合やいろいろな
+種類のアカウントでの正常なログオン、応答の誤り方ごとに 1 つずつの
+ログオン、シード固定の乱数で壊した応答です。
 ここまでの Kerberos の試験の対象は、
 [docs/kerberos-design.md](docs/kerberos-design.md) で計画しているログオンの
 ための部品で、ライブラリはまだ使っていません。
