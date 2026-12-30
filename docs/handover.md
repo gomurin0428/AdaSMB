@@ -110,6 +110,7 @@ of date.
 | after 0.5.0 | Kerberos phase 1: the design ([kerberos-design.md](kerberos-design.md)) | merged (#175) |
 | after 0.5.0 | Kerberos phase 2: SHA-1, HMAC-SHA1 and PBKDF2 (`SMB.SHA1`) | merged (#176) |
 | after 0.5.0 | Kerberos phase 3: AES decryption and Kerberos' encryption (`SMB.Kerberos_Crypto`) | merged (#177) |
+| after 0.5.0 | Kerberos phase 4: DER and the messages (`SMB.Core_DER`, `SMB.Core_Kerberos`) | merged (#178) |
 
 * Mutation testing: [AdaMutant](https://github.com/gomurin0428/AdaMutant)
   came in with #103. The first full run over `src/*.adb` was triaged in
@@ -211,6 +212,38 @@ takes a buffer that already has room for the first and the last.
   krb5's own tests (`Test_Published_Messages`) are the evidence for them.
 * The comparison (`make kerberos-crypto-test`) runs messages above 4,096 bytes
   at one array bound instead of three, which took it from 27 seconds to 5.
+
+## The messages of a Kerberos logon (#178)
+
+`SMB.Core_DER` and `SMB.Core_Kerberos` are phase 4 of
+[kerberos-design.md](kerberos-design.md).
+
+* **Reading** copies nothing and has one way to fail: a `Part` that is not
+  `Present`. Looking for something inside a missing part gives a missing part,
+  so a message is read as a chain of `Field` calls without a check after
+  each, and `SMB.Core_KDC` (phase 5) looks at the few values that matter.
+  Every message starts at index 0, so an offset is an index.
+* **The reader is not a DER validator.** It takes the first element with the
+  tag it wants and skips the others, and it accepts a length in more bytes
+  than necessary, as MIT krb5 does. It rejects the indefinite form and an
+  element longer than its parent.
+* An encrypted part or a key that is not for AES is missing for the reader,
+  so no caller has to look at the number of an encryption type. Only
+  `Has_Subkey` tells a server's subkey of another type from none.
+* **Writing** goes from the end of the buffer to its start, so a header is
+  written when its length is known. What does not fit is left out and clears
+  `Space.Enough`, which the caller checks once, at the end.
+* An AP-REQ takes over the client's name, the realm and the ticket from the
+  KDC's answer as they are. `Reply_Message` holds them as parts of it, so
+  that answer must stay in its buffer until the next request is written.
+* All that is random in a request is one `Random_Bytes` (55 bytes) from the
+  caller, so a test can expect the whole request byte for byte.
+* The microseconds are random. RFC 4120 (3.2.3) wants two authenticators
+  within one second to differ, and the clock of some systems has ticks of 16
+  milliseconds.
+* Tests: `test_suite kerberos-messages` and `make kerberos-message-test`.
+  `tests/kerberos_recorded.ads` is a logon recorded against Samba 4.19.5 with
+  its keys, and `tests/kerberos_reference.py` the same messages in Python.
 
 ## AES-128-CCM (#118)
 

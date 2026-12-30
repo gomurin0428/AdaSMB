@@ -207,6 +207,7 @@ make gcm-test               # AES-GCM (128- and 256-bit keys) against Python's c
 make kdf-test               # SMB 3.1.1 key derivation against Python's cryptography
 make sha1-test              # SHA-1, HMAC-SHA1 and PBKDF2 (for Kerberos) against Python's hashlib
 make kerberos-crypto-test   # Kerberos' AES encryption against Python's cryptography package
+make kerberos-message-test  # the messages of a Kerberos logon against an implementation in Python
 make signing-test           # SMB 2.1 and 3.1.1 (CMAC and GMAC) signing and tamper rejection against Python
 make clock-test             # FILETIME for every day, second and 100 ns fraction
 make check                  # warnings as errors and dependency checks (with stack-check)
@@ -248,7 +249,7 @@ mutant the tests do not notice then goes to GNATprove, which proves the
 mutated unit ([`tests/mutant_prove.py`](tests/mutant_prove.py)). A change that
 neither notices is a surviving mutant. When `test_suite` misses a mutant of a
 unit that a comparison test covers (NTLM, hashes, PBKDF2, AES, AES-CMAC, AES-CCM,
-AES-GCM, the key derivation and signing, Kerberos' encryption, UTF conversion, the clock),
+AES-GCM, the key derivation and signing, Kerberos' encryption and messages, UTF conversion, the clock),
 [`tests/mutant_tests.py`](tests/mutant_tests.py) also runs that comparison test, so only the mutants that every applicable test
 misses survive. The unmutated baseline runs every comparison test, so
 `make mutation` and `make mutation-diff` need what those tests need, including
@@ -356,9 +357,16 @@ limit, every length of a derived key, and seeded random passwords and salts.
 `hashlib`: every key usage, every length of plain text up to 100 bytes and the
 lengths around larger block boundaries up to the frame limit, the keys of
 seeded random passwords, and n-fold (RFC 3961) for pairs of lengths. A changed
-message must be rejected with the data zeroed. These primitives are for the
-Kerberos logon that [docs/kerberos-design.md](docs/kerberos-design.md) plans;
-the library does not use them yet.
+message must be rejected with the data zeroed.
+
+`make kerberos-message-test` compares what a Kerberos logon sends, byte for
+byte, with what [`tests/kerberos_reference.py`](tests/kerberos_reference.py)
+writes for the same names, keys and tickets, and what the library finds in
+the answers with what that script finds. The answers include every truncation
+and several changes of every byte of one message of each kind, and seeded
+random damage. All of this is for the Kerberos logon that
+[docs/kerberos-design.md](docs/kerberos-design.md) plans; the library does
+not use it yet.
 
 The example takes the host, share and path as arguments, but not the
 password. It reads the `SMB_USER`, `SMB_DOMAIN` and `SMB_PASSWORD` environment

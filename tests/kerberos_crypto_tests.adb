@@ -3,6 +3,7 @@ with Ada.Unchecked_Deallocation;
 with SMB.AES;
 with SMB.Kerberos_Crypto;
 with SMB.SHA1;
+with Test_Bytes;
 
 package body Kerberos_Crypto_Tests is
    use type SMB.Byte;
@@ -10,6 +11,9 @@ package body Kerberos_Crypto_Tests is
 
    package Kerberos renames SMB.Kerberos_Crypto;
    use type Kerberos.Encryption_Type;
+
+   function ASCII (Value : String) return SMB.Bytes renames Test_Bytes.ASCII;
+   function Hex (Value : String) return SMB.Bytes renames Test_Bytes.Hex;
 
    Checks : Natural := 0;
 
@@ -20,26 +24,6 @@ package body Kerberos_Crypto_Tests is
          raise Program_Error with Name;
       end if;
    end Check;
-
-   function ASCII (Value : String) return SMB.Bytes is
-      Result : SMB.Bytes (0 .. Value'Length - 1);
-   begin
-      for I in Result'Range loop
-         Result (I) := SMB.Byte (Character'Pos (Value (Value'First + I)));
-      end loop;
-      return Result;
-   end ASCII;
-
-   function Hex (Value : String) return SMB.Bytes is
-      Result : SMB.Bytes (0 .. Value'Length / 2 - 1);
-   begin
-      for I in Result'Range loop
-         Result (I) := SMB.Byte'Value
-           ("16#" & Value (Value'First + 2 * I .. Value'First + 2 * I + 1)
-            & "#");
-      end loop;
-      return Result;
-   end Hex;
 
    --  The examples of FIPS 180-4, one million "a", and the digest of the
    --  digests of every length from 0 to 200 bytes, which passes the padding's

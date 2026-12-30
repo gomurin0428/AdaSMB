@@ -8,11 +8,11 @@ replace a successful GNATprove run.
 
 ## Executable proof scope
 
-`proof.gpr` explicitly includes twenty-six units (twenty-five bodies plus
+`proof.gpr` explicitly includes twenty-eight units (twenty-seven bodies plus
 `SMB`'s types). These are the implementations called by `SMB.Client` and
-`SMB.Transport`, not a parallel model (`SMB.SHA1` and
-`SMB.Kerberos_Crypto` are not called yet: they are for the Kerberos logon of
-[kerberos-design.md](kerberos-design.md)). It also includes the specification
+`SMB.Transport`, not a parallel model (`SMB.SHA1`, `SMB.Kerberos_Crypto`,
+`SMB.Core_DER` and `SMB.Core_Kerberos` are not called yet: they are for the
+Kerberos logon of [kerberos-design.md](kerberos-design.md)). It also includes the specification
 packages (`SMB.Spec` and its children, ghost code; see "Complete functional
 specifications" below), proved free of run-time errors like the rest.
 
@@ -27,13 +27,15 @@ specifications" below), proved free of run-time errors like the rest.
 | `SMB.KDF` | SMB 3.1.1 signing, encryption and decryption key derivation (SP 800-108, HMAC-SHA256), 128- or 256-bit, with every length fixed by its types; run-time safety, not cryptographic hardness |
 | `SMB.SHA1` | SHA-1, HMAC-SHA1 and PBKDF2 with it, for Kerberos' AES encryption types; run-time safety, not cryptographic hardness |
 | `SMB.Kerberos_Crypto` | Kerberos' encryption types 17 and 18 (RFC 3961 and RFC 3962), in place: the password's key, encryption and checksums under the keys of a usage; run-time safety and all-zero data after a rejected checksum, not cryptographic hardness or timing |
+| `SMB.Core_DER` | The part of DER that Kerberos and SPNEGO need: the elements of a received message as offsets into it, and a writer that fills a buffer from its end; run-time safety, parts that lie inside the message, and a mark that stays when something did not fit, not the values |
+| `SMB.Core_Kerberos` | The messages of a Kerberos logon (RFC 4120, RFC 4178, RFC 4121): what an answer holds, as parts of it, decryption in place, and the requests; run-time safety, parts that lie inside the message, and a request marked when a part of it did not fit, not the values |
 | `SMB.Core_Text` | Strict UTF-8/UTF-16 conversion, NTLM ASCII username uppercase; exact lexical path/share acceptance, byte-preserving slash normalization, and zeroed invalid-path output |
 | `SMB.Core_NTLM` | Strict DER/SPNEGO challenge extraction, directional mechanism-list MIC and final-token validation |
 | `SMB.Core_Auth` | Bounded credential preflight, Type 2/security-buffer/AV validation, NTLMv2 proof, Type 3 and its MIC, session key and SPNEGO output |
 | `SMB.Core_Wire` | Exact integer read/write success and rejection with zeroed read failures and unchanged write failures; header initialization, correlation validation, and HMAC-SHA256 (SMB 2.1) and AES-128-CMAC or AES-128-GMAC (SMB 3.1.1) signing, with the GMAC nonce taken from the header |
 | `SMB.Core_Framing` | Exact 24-bit big-endian TCP frame length encoding/decoding, 64-byte through 1-MiB bounds, type/length status precedence, and zero outputs on failure |
 | `SMB.Core_Transport` | Native stream frame construction, exact receive-prefix copying with prefix/tail preservation, bounded partial-read/write progress and unsent-slice selection |
-| `SMB.Core_Clock` | Validated Gregorian date-to-FILETIME arithmetic, seconds-of-day/leap-second normalization, and exact 100-ns subsecond truncation |
+| `SMB.Core_Clock` | Validated Gregorian date-to-FILETIME arithmetic and the way back, seconds-of-day/leap-second normalization, and exact 100-ns subsecond truncation |
 | `SMB.Core_Negotiate` | The SMB 3.1.1 NEGOTIATE request body with its preauth integrity, signing and encryption contexts, and the checks on a 3.1.1 response's negotiate contexts; the request every byte against `SMB.Spec.SMB2.Negotiation`, and for the checks run-time safety, a cipher of `No_Cipher` and AES-CMAC signing on failure, and AES-GMAC signing only when the request offered it |
 | `SMB.Core_Preauth` | The SMB 3.1.1 preauth integrity hash step: the new value is SHA-512 (`SMB.Spec.SHA2`) of the previous value and the message |
 | `SMB.Core_Transform` | The SMB 3.x transform header: sealing a message with AES-CCM or AES-GCM under a 16-byte (AES-128) or 32-byte (AES-256) key of the cipher's length, and checking and opening a received one; the header fields and nonce field written (against `SMB.Spec.SMB2.Transform`) and the trailing zeros, the header and inner SMB2 header checks that hold on success (the tag itself is tested, not stated), and no message bytes left after any failure |
@@ -376,7 +378,8 @@ Where each unit stands, from the survey at 0.4.0 and the phases since:
   604 and 34,793 calls.
 * **Outputs not stated:** every MAC, cipher and derived key (`Crypto`'s
   HMACs, `AES` and its modes, `KDF`, `SHA1`,
-  `Kerberos_Crypto`), the signatures (`Core_Wire`'s `Sign`,
+  `Kerberos_Crypto`), what `Core_DER` and `Core_Kerberos` read and write, the
+  signatures (`Core_Wire`'s `Sign`,
   `Compute_Signature` and `Verify_Signature` and their SMB 3.1.1 forms,
   `Core_Request.Sign_Packet`) and `Core_Wire.GMAC_Nonce`,
   and `Core_Auth`'s NTLMv2 response, Type 3 message

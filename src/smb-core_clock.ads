@@ -50,7 +50,7 @@ package SMB.Core_Clock with SPARK_Mode is
       + ((Year - 1) / 4 - 400)
       - ((Year - 1) / 100 - 16)
       + ((Year - 1) / 400 - 4))
-   with Pre => Year in 1601 .. 9999;
+   with Pre => Year in 1601 .. 10_000;
 
    function Days_Before_Month (Year : Integer; Month : Integer) return Natural is
      ((case Month is
@@ -84,4 +84,21 @@ package SMB.Core_Clock with SPARK_Mode is
           and then Value =
             SMB.QWord (Filetime_Value (Year, Month, Day, Seconds, Ticks))
         else Status = SMB.Invalid_Value and then Value = 0);
+
+   --  The FILETIME at which the year 10000 begins.
+   Filetime_Limit : constant := 2_650_467_744_000_000_000;
+
+   --  The date and the second of the day in which Value lies.
+   procedure From_Filetime
+     (Value : SMB.QWord;
+      Year, Month, Day, Seconds : out Integer)
+   with
+     Pre => Value < Filetime_Limit,
+     Post =>
+       Valid_Time (Year, Month, Day, Seconds, 0)
+       and then Seconds < Seconds_Per_Day
+       and then
+         Long_Long_Integer (Value)
+         - Filetime_Value (Year, Month, Day, Seconds, 0)
+           in 0 .. Ticks_Per_Second - 1;
 end SMB.Core_Clock;
