@@ -39,6 +39,7 @@ begin
             declare
                Value : SMB.QWord := SMB.QWord'Last;
                Status : SMB.Core_Status := SMB.Ok;
+               Year, Month, Day, Seconds : Integer;
             begin
                SMB.Core_Clock.To_Filetime
                  (Integer'Value (Field (2)), Integer'Value (Field (3)),
@@ -48,6 +49,20 @@ begin
                  or else Status /= SMB.Core_Status'Value (Field (8))
                then
                   raise Program_Error with "FILETIME mismatch";
+               end if;
+               --  And back, but for a leap second, which has no time of
+               --  its own
+               if Status = SMB.Ok and then Integer'Value (Field (5)) < 86_400
+               then
+                  SMB.Core_Clock.From_Filetime
+                    (Value, Year, Month, Day, Seconds);
+                  if Year /= Integer'Value (Field (2))
+                    or else Month /= Integer'Value (Field (3))
+                    or else Day /= Integer'Value (Field (4))
+                    or else Seconds /= Integer'Value (Field (5))
+                  then
+                     raise Program_Error with "date mismatch";
+                  end if;
                end if;
             end;
          elsif Field (1) = "S" and then Space_Count = 5 then
