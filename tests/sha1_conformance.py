@@ -3,9 +3,9 @@
 
 SMB.SHA1 is what Kerberos' AES encryption types are made of (RFC 3962). The
 fixtures are the vectors of RFC 2202 and RFC 6070 (without its case of
-16,777,216 iterations); every message length up to 200 bytes and the lengths
-around larger block boundaries, up to the frame limit, under keys shorter
-than, as long as and longer than a block; and PBKDF2 with every output length
+16,777,216 iterations); every message length up to 200 bytes under keys
+shorter than, as long as and longer than a block; the lengths around larger
+block boundaries up to the frame limit; and PBKDF2 with every output length
 from 1 to 64 bytes, salts up to the 1,024 bytes SMB.SHA1 takes and seeded
 random passwords. crypto_probe computes each of them at two or three array
 bounds (see Check_SHA1 and Check_PBKDF2).
@@ -78,7 +78,7 @@ def fixtures() -> list[str]:
     for key, data, known in RFC_2202:
         mac(key, data, known)
     for key_size in (0, 1, 16, 32, 63, 64, 65, 128, 129):
-        for size in range(200):
+        for size in range(201):
             mac(patterned(key_size, 197), patterned(size, 11))
     for size in (255, 256, 257, 1023, 1024, 1025, 65_535, 65_536, 65_537,
                  FRAME - 65, FRAME - 9, FRAME - 1, FRAME):

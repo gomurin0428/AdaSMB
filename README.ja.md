@@ -221,8 +221,8 @@ Libadalang も取得し、初回は 20 分ほどかかります）。ライブ�
 `test_suite` を作り直して実行し、試験が気づかなかったミュータントは
 GNATprove で変更したユニットを証明します
 （[`tests/mutant_prove.py`](tests/mutant_prove.py)）。どちらも気づかなかった
-変更が生き残ったミュータントです。照合試験が対象にしている単位（NTLM、ハッシュ・AES・AES-CMAC・AES-CCM・AES-GCM・
-鍵導出と署名、UTF 変換、時刻）のミュータントを `test_suite` が見逃したときは、
+変更が生き残ったミュータントです。照合試験が対象にしている単位（NTLM、ハッシュ・PBKDF2・AES・AES-CMAC・AES-CCM・AES-GCM・
+鍵導出と署名、Kerberos の暗号化、UTF 変換、時刻）のミュータントを `test_suite` が見逃したときは、
 [`tests/mutant_tests.py`](tests/mutant_tests.py) がその照合試験も実行するので、
 該当するすべての試験が見逃したミュータントだけが生き残ります。変更前の
 ベースラインではすべての照合試験を実行するため、`make mutation` と

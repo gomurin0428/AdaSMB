@@ -24,10 +24,14 @@ of date.
   (#172) and can log on to an old Samba without a DNS domain (#173). It
   also has the rename fix for Windows Server (#153) and SPARK Platinum as
   far as the hashes (#149 to #171). It is tagged `v0.5.0` with a GitHub
-  release (#174), and submitted to the index as the pull request "smb
-  0.5.0" in alire-project/alire-index. A project that has
-  `smb = "~0.4.0"`, which is what `alr with smb` wrote, does not get it
-  with `alr update` until it changes that line.
+  release (#174) and on the Alire index (alire-project/alire-index#2575,
+  merged on 2026-12-30). A project that has `smb = "~0.4.0"`, which is what
+  `alr with smb` wrote, does not get it with `alr update` until it changes
+  that line.
+* The same day the maintainer declined a 0.4.1 with only the fixes and
+  asked for more features instead, before the rest of SPARK Platinum. The
+  first is Kerberos, after [kerberos-design.md](kerberos-design.md), which
+  the maintainer approved that day.
 * The work toward 0.2.0 followed [smb3-design.md](smb3-design.md); read it
   first. The maintainer approved its decisions:
   * SMB 3.1.1 only (no 3.0 or 3.0.2).
@@ -102,7 +106,10 @@ of date.
 | after 0.4.0 | AES-GMAC signing only when the caller allows it (CVE-2026-126983) | merged (#172) |
 | after 0.4.0 | An empty DNS name sent as one NUL in the NTLM challenge (Samba 4.11 and 4.13 without a DNS domain) | merged (#173) |
 | after 0.4.0 | Release 0.5.0 (`alire.toml`, tag, GitHub release); callers in Ada 2012 can use the library again | merged (#174) |
+| after 0.4.0 | 0.5.0 on the Alire index | merged (alire-project/alire-index#2575) |
+| after 0.5.0 | Kerberos phase 1: the design ([kerberos-design.md](kerberos-design.md)) | merged (#175) |
 | after 0.5.0 | Kerberos phase 2: SHA-1, HMAC-SHA1 and PBKDF2 (`SMB.SHA1`) | merged (#176) |
+| after 0.5.0 | Kerberos phase 3: AES decryption and Kerberos' encryption (`SMB.Kerberos_Crypto`) | merged (#177) |
 
 * Mutation testing: [AdaMutant](https://github.com/gomurin0428/AdaMutant)
   came in with #103. The first full run over `src/*.adb` was triaged in
@@ -186,6 +193,21 @@ that a key leads to, so PBKDF2 pads the key once and then takes two
 compressions per iteration and output block. `make sha1-test` compares the
 three with Python's `hashlib`. The unit tests of the Kerberos primitives are
 in `Kerberos_Crypto_Tests`, which `test_suite kerberos-crypto` runs alone.
+
+## Kerberos' encryption (#177)
+
+`SMB.Kerberos_Crypto` is phase 3 of [kerberos-design.md](kerberos-design.md):
+`String_To_Key`, `Seal` and `Open` in place, and `Checksum`. A message's part
+is 16 bytes of confounder, the plain text and 12 bytes of checksum, so `Seal`
+takes a buffer that already has room for the first and the last.
+
+* Every use of a key derives two others (n-fold and AES), so sealing a short
+  message takes more AES blocks for the keys than for the message. A logon
+  has fewer than ten such parts, and nothing is cached.
+* `N_Fold`, `Encrypt_CTS` and `Decrypt_CTS` are visible only because the RFCs'
+  vectors are about them.
+* The comparison (`make kerberos-crypto-test`) runs messages above 4,096 bytes
+  at one array bound instead of two, which took it from 27 seconds to 5.
 
 ## AES-128-CCM (#118)
 
@@ -452,9 +474,13 @@ opens a received one. It is a stateless SPARK unit, like
 
 ## Next steps
 
-* Follow the pull request "smb 0.5.0" in alire-project/alire-index until
-  it is merged, answer its review if there is one, and record the merge
-  here.
+* Kerberos: follow the phases of [kerberos-design.md](kerberos-design.md).
+* The features after it, in the maintainer's order of 2026-11-18: several
+  requests in flight, several shares per connection, DFS, share listing
+  (DCE/RPC), then the remaining file operations (times and attributes,
+  locks, leases, change notification, ACLs, streams, reparse points,
+  server-side copy) and durable handles. Since 2026-12-30 they come before
+  the rest of Platinum.
 * SPARK Platinum ([platinum-design.md](platinum-design.md)), whose
   decisions the maintainer approved on 2026-11-18: phase 2 is merged
   (#149); phase 3 (the SMB2 messages) started with the header (#150) and
@@ -467,13 +493,7 @@ opens a received one. It is a stateless SPARK unit, like
   `Validate_UTF16` (#164). Phase 5 (hashes and HMAC)
   started with SHA-256's compression function (#168) and its context and
   digest (#169), then SHA-512 and the preauth hash (#170), then MD5 and
-  MD4 (#171).
-  After Platinum, the maintainer wants the remaining SMB features in this
-  order: Kerberos, several requests in flight, several
-  shares per connection, DFS, share listing (DCE/RPC), then the remaining
-  file operations (times and attributes, locks, leases, change
-  notification, ACLs, streams, reparse points, server-side copy) and
-  durable handles.
+  MD4 (#171). HMAC is next.
 * Submit a release to the Alire index only when the maintainer says so.
   * The index manifest is `alire.toml` at the release tag with an
     `[origin]` section added: `commit` is the tag's commit and `url` is
@@ -498,9 +518,17 @@ opens a received one. It is a stateless SPARK unit, like
     0.4.1 but not 0.5.0, so the notes of a new 0.x release must tell its
     users to change the line and run `alr update --online` (without the
     option, `alr` refreshes its copy of the index once a day).
+  * Rehearse that upgrade with the whole index, not with a copy cut down to
+    a few crates. Right after a refresh, alr 2.1.1 on Windows spends the
+    solver's time limit on loading the 2,645 files: `alr -n update` ends
+    with "New solution is incomplete (timed out)", and a second
+    `alr update` works. At a terminal it asks whether to keep solving, and
+    "yes" works. The notes of 0.5.0 say so.
   * Open the index pull request before the GitHub release, and link it in
-    the notes: until it is merged, which took from two hours to almost
-    three days, `alr with smb` still gives the previous release.
+    the notes: until it is merged, `alr with smb` still gives the previous
+    release. That took from 75 minutes to almost three days. The index
+    merges a new release of a crate it already has by itself, about an hour
+    after the checks have passed.
 * The adversarial proxy speaks 3.1.1 signing (#142) and encryption (#144;
   below). Hostile transform headers themselves are covered by unit tests
   through the engine. The other proxy modes still run over 2.1 only.
@@ -547,6 +575,26 @@ opens a received one. It is a stateless SPARK unit, like
   that file 14.2 builds it, and `test_suite` then runs out of the 2 MiB
   main stack on Windows, as 0.4.0's does; it passes with
   `-Wl,--stack=0x4000000`.
+
+## NTLM signing, which Windows servers will require
+
+* From May 2027 Windows servers require NTLM signing by default
+  ([KB5135557](https://support.microsoft.com/en-us/servicing/os/windows/docs/2026/11/kb5135557-ntlm-signing-security-improvements)).
+  The setting came with the updates of November 2026:
+  `ServerRequireNtlmSign` = 1 under
+  `HKLM\SYSTEM\CurrentControlSet\Control\Lsa\MSV1_0`, in force at once.
+* 0.5.0 passes. On 2026-12-30 the integration client ran against Windows 11
+  Enterprise 24H2 (build 26100.9974) in Windows Sandbox with the setting at
+  0 and at 1. A build that did not offer NTLMSSP_NEGOTIATE_SIGN was refused
+  at 1 with STATUS_NOT_SUPPORTED, so the setting was in force.
+* The client does not negotiate NTLMSSP_NEGOTIATE_KEY_EXCH, which needs RC4.
+  So the server logs its logons as event 4023, a warning, with "Session Key
+  Status: Missing" and the flags 0x20888215. The KB's table wants that flag
+  too, but the server does not ask for it today.
+* CI does not cover the setting yet. Phase 6 of the Kerberos design changes
+  `tests/windows_integration.py`; let it also run NTLM with the setting at
+  1. The runner's image gets the monthly updates, so the Windows job will
+  show it if a server begins to ask for more.
 
 ## AES-GMAC only when the caller allows it (#172)
 

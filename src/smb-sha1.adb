@@ -167,10 +167,10 @@ package body SMB.SHA1 is
       First : SMB.Bytes (0 .. Maximum_Salt + 3) := (others => 0);
       Last : constant Natural := Salt'Length + 3;
    begin
-      Key := (others => 0);
       if Salt'Length > 0 then
          First (0 .. Salt'Length - 1) := Salt;
       end if;
+      Key := (others => 0);
       for Number in 1 .. (Key'Length + 19) / 20 loop
          First (Last) := SMB.Byte (Number);
          declare
