@@ -37,8 +37,9 @@ REALM, DOMAIN, SERVER = "ADASMB.TEST", "ADASMB", "dc1.adasmb.test"
 SHARE = "adasmb_test"
 CONFIG = pathlib.Path("/etc/samba/smb.conf")
 LOGS = pathlib.Path("/var/log/samba")
-# What Samba writes to is empty and in memory here.
-PRIVATE = ("/etc/samba", "/run/samba", "/var/cache/samba", "/var/lib/samba", "/var/log/samba")
+# What Samba and faketime write to is empty and in memory here.
+PRIVATE = ("/dev/shm", "/etc/samba", "/run/samba", "/var/cache/samba", "/var/lib/samba",
+           "/var/log/samba")
 INSIDE = "ADASMB_DC_NAMESPACE"
 NTLM_BLOCKED = 0xC0000418
 
@@ -118,7 +119,10 @@ class DomainController:
         os.killpg(self.process.pid, signal.SIGTERM)
         self.process.wait(timeout=30)
         self.process.stdin.close()
-        self.wait(lambda: not listens(88) and not listens(445))
+        # This is process 1 here, so what samba leaves behind becomes its
+        # child. As long as one of them runs, it can take a port that the next
+        # samba needs.
+        self.wait(has_no_children)
         CONFIG.write_text(self.config, encoding="utf-8")
 
     @staticmethod
@@ -133,6 +137,15 @@ class DomainController:
 def listens(port: int) -> bool:
     with socket.socket() as connection:
         return connection.connect_ex(("127.0.0.1", port)) == 0
+
+
+def has_no_children() -> bool:
+    try:
+        while os.waitpid(-1, os.WNOHANG) != (0, 0):
+            pass
+    except ChildProcessError:
+        return True
+    return False
 
 
 def run_file_operations(password: str, dialects: str, encryption: str) -> None:
