@@ -26,13 +26,13 @@ run-time errors like the rest.
 | `SMB.AES.CMAC` | AES-128-CMAC, one-shot and incremental, for SMB 3.1.1 signing; run-time safety, the `Ready`/`Length` contracts and a wiped context after `Finish`, not cryptographic hardness or timing |
 | `SMB.AES.CCM` | AES-CCM with a 16- or 32-byte key and SMB's 11-byte nonce and 16-byte tag, in place, for SMB 3.x encryption; run-time safety and all-zero data after a rejected tag, not cryptographic hardness or timing |
 | `SMB.AES.GCM` | AES-GCM with a 16- or 32-byte key and SMB's 12-byte nonce and 16-byte tag, in place, for SMB 3.1.1 encryption, and GMAC (GCM with no data), one-shot and incremental, for SMB 3.1.1 AES-GMAC signing; run-time safety, all-zero data after a rejected tag, and for GMAC the `Ready`/`Length` contracts and a wiped context after `Finish`, not cryptographic hardness or timing |
-| `SMB.KDF` | SMB 3.1.1 signing, encryption and decryption key derivation (SP 800-108, HMAC-SHA256), 128- or 256-bit, with every length fixed by its types; run-time safety, not cryptographic hardness |
+| `SMB.KDF` | SMB 3.1.1 signing, encryption and decryption key derivation (SP 800-108, HMAC-SHA256), 128- or 256-bit, with every length fixed by its types or, for the session key of a 256-bit key, by a precondition; run-time safety, not cryptographic hardness |
 | `SMB.SHA1` | SHA-1, HMAC-SHA1 and PBKDF2 with it, for Kerberos' AES encryption types; run-time safety, not cryptographic hardness |
 | `SMB.Kerberos_Crypto` | Kerberos' encryption types 17 and 18 (RFC 3961 and RFC 3962), in place: the password's key, encryption and checksums under the keys of a usage; run-time safety and all-zero data after a rejected checksum, not cryptographic hardness or timing |
 | `SMB.Core_DER` | The part of DER that Kerberos and SPNEGO need: the elements of a received message as offsets into it, and a writer that fills a buffer from its end; run-time safety, parts that lie inside the message, and a mark that stays when something did not fit, not the values |
 | `SMB.Core_Kerberos` | The messages of a Kerberos logon (RFC 4120, RFC 4178, RFC 4121): what an answer holds, as parts of it, decryption in place, and the requests; run-time safety, parts that lie inside the message, and a request marked when a part of it did not fit, not the values |
 | `SMB.Core_KDC` | The state machine of a Kerberos logon, from the user name and the password to the session key, without input or output: which request is next, and the checks on each answer; run-time safety, one request at a time, an answer that only leads to a later stage without a failure, and a finished logon only after the server's answer; that the checks are the right ones is tested, not stated |
-| `SMB.Core_Logon` | The SESSION_SETUP of a Kerberos logon: the whole request, every byte but the token's against `SMB.Spec.SMB2`, and the acceptance of its response, which is signed with the key that its own token brings; an authenticated session only after the token, the signature and the status agree, and no state left in any other case |
+| `SMB.Core_Logon` | The SESSION_SETUP of a Kerberos logon: the whole request, every byte but the token's against `SMB.Spec.SMB2`, the session's preauth integrity hash, and the acceptance of its response, which is signed with the key that its own token brings; an authenticated session only after the token, the signature and the status agree, with every key of the session from the exchange's, and no state left in any other case |
 | `SMB.Core_Text` | Strict UTF-8/UTF-16 conversion, NTLM ASCII username uppercase; exact lexical path/share acceptance, byte-preserving slash normalization, and zeroed invalid-path output |
 | `SMB.Core_NTLM` | Strict DER/SPNEGO challenge extraction, directional mechanism-list MIC and final-token validation |
 | `SMB.Core_Auth` | Bounded credential preflight, Type 2/security-buffer/AV validation, NTLMv2 proof, Type 3 and its MIC, session key and SPNEGO output |
@@ -52,10 +52,15 @@ run-time errors like the rest.
 | `SMB.Engine` | Phases, pending requests, signed final-response acceptance (HMAC-SHA256 for SMB 2.1, AES-128-CMAC or AES-128-GMAC, as negotiated, with the derived key for 3.1.1), the response to a logon in one round (Kerberos), read first and accepted when its signature is right under the key its own token brought, the negotiated dialect, cipher, signing algorithm and preauth hash, 3.1.1 encryption (cipher keys, a nonce counter that advances once per sealed request and never wraps, and acceptance of decrypted responses only), SMB 2.x async-interim correlation, single-use response receipts and handle identity/lifetime; the credit count (one on connection, each request's charge spent, each response's grant added up to 8,192), a READ's charge of one credit per 64 KiB, only with SMB2_GLOBAL_CAP_LARGE_MTU and, above one credit, only with the credits on hand, and message ids that advance by the charge |
 
 Supported response bodies are parsed in the core after header/correlation and
-required signature validation. A successful final Session Setup also needs the
-server-to-client SPNEGO MIC. The first unsigned challenge cannot authenticate a
-connection. CREATE and CLOSE state updates are coupled to the matching receipt;
-malformed responses invalidate the engine and its handles. Core procedures return
+required signature validation. The response to a Kerberos logon is the one
+exception: its token brings the key for its signature, so the body and the
+token are read first, and `Engine.Accept_Logon` reads the packet again once the
+signature is verified. A successful final Session Setup of an NTLM logon also
+needs the server-to-client SPNEGO MIC. (A Kerberos logon offers no other
+mechanism whose choice a MIC would protect, and ignores one.) The first
+unsigned challenge cannot authenticate a connection. CREATE and CLOSE state
+updates are coupled to the matching receipt; malformed responses invalidate the
+engine and its handles. Core procedures return
 status values for malformed input. Inputs must meet documented **resource/array
 bounds**, not an assumption that a peer packet is well formed. The transport caps
 received allocations before invoking the core. Public CREATE/CLOSE and READ/WRITE
@@ -157,7 +162,8 @@ With a cipher negotiated, `Derive_SMB3_Keys` also derives the encryption and
 decryption keys and sets the nonce counter to 1, which its postcondition
 states (`Engine.Cipher_Key`: 32 bytes with L = 256 under an AES-256 cipher,
 16 bytes with L = 128 and 16 zero bytes otherwise; the signing key is
-always L = 128), and `Mark_Authenticated` turns encryption on. From then on:
+always L = 128), and `Mark_Authenticated` turns encryption on. For a Kerberos
+logon, `Accept_Logon` does and states all of this in one step. From then on:
 
 * `Engine.Seal_Request` seals each request with `SMB.Core_Transform.Seal`.
   Its postcondition proves that the request goes out under the nonce
@@ -165,9 +171,9 @@ always L = 128), and `Mark_Authenticated` turns encryption on. From then on:
   and changed nothing else, and that a counter at `QWord'Last` fails with
   `Counter_Exhausted` instead of wrapping. The counter is written only by
   `Initialize`, `Invalidate` (which also clear the keys and stop
-  encryption), `Derive_SMB3_Keys` (with new keys) and `Seal_Request`, and
-  the engine refuses to derive keys twice. So no nonce repeats under a key;
-  this whole-program step is reviewed, not proved.
+  encryption), `Derive_SMB3_Keys` and `Accept_Logon` (with new keys) and
+  `Seal_Request`, and the engine refuses to derive keys twice. So no nonce
+  repeats under a key; this whole-program step is reviewed, not proved.
 * `Engine.Unwrap_Response` decrypts a received frame in place with
   `SMB.Core_Transform.Unwrap`. It needs a pending request, and it fails on a
   plaintext frame or any transform check, invalidating the engine and zeroing

@@ -4535,19 +4535,21 @@ the response, which is signed with the key that its own token brings. So
 `SMB.Engine` reads the response before anything in it can be verified, the
 exchange checks the token, and `Accept_Logon` starts again from the packet
 with the new key. The contracts state every byte of the request but the
-token's. They state that a session is authenticated only by a response with
-STATUS_SUCCESS and the flag for a signature whose token has finished the
-exchange, and which keys the session then has, and that nothing else leaves a
-key, a session or a pending request behind. That the signature is compared
-with the right one is tested, not stated. Nothing in the library calls the
-unit yet.
+token's, and the session's preauth integrity hash. They state that a session is
+authenticated only by a response with STATUS_SUCCESS and the flag for a
+signature whose token has finished the exchange, that every key of the session
+comes from the exchange's, and that what the connection has negotiated stays.
+After any other response no key, no session and no pending request is left,
+which `Invalidate` now states for the 3.1.1 signing key as well. That the
+signature is compared with the right one is tested, not stated. Nothing in the
+library calls the unit yet.
 
 ```sh
-gnatprove -P proof.gpr -u smb-core_logon.adb smb-engine.adb smb-kdf.adb --mode=all --level=2 --proof=progressive --report=fail --steps=1000000 --checks-as-errors=on --prover=cvc5,z3,altergo -j18
+gnatprove -P proof.gpr -u smb-core_logon.adb smb-core_preauth.adb smb-engine.adb smb-kdf.adb --mode=all --level=2 --proof=progressive --report=fail --steps=1000000 --checks-as-errors=on --prover=cvc5,z3,altergo -j18
 ```
 
-GNATprove 16.1.0 on Windows proved all **488 checks** of the three units in
-707 seconds, with nothing justified and no `pragma Assume`. The units that
+GNATprove 16.1.0 on Windows proved all **527 checks** of the four units in
+657 seconds, with nothing justified and no `pragma Assume`. The units that
 use the engine were proved again with it: all 2,223 checks of
 `SMB.Core_Client`, `SMB.Core_Connection`, `SMB.Core_Query` and
 `SMB.Core_Resize`, in 1,644 seconds.
@@ -4556,10 +4558,10 @@ use the engine were proved again with it: all 2,223 checks of
 signing algorithm and both lengths of the session key, and that a response
 with a wrong signature, status, token, id or flag, or at the wrong time,
 leaves nothing of the connection's state. `kerberos_logon_conformance.py`
-compares 910 requests, byte for byte, and what the response leads to, with a
-server in Python that signs with the new key: 300 sound logons, 110 with one
-fault, for 29 ways in which a response can be wrong, and 500 with one damaged
-byte. It has 10 sensitivity checks.
+compares 918 requests, byte for byte, and what the response leads to, with a
+server in Python that signs with the new key: 300 sound logons, 118 with one
+fault, for 31 ways in which a response can be wrong, and 500 with one damaged
+byte. It has 11 sensitivity checks.
 
 ## GNATprove 16.1.0
 

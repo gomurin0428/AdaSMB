@@ -19,7 +19,8 @@ with SMB.Crypto;
 --  3.1.1 client needs exist, so a caller cannot pass a label without its
 --  NUL, an SMB 3.0 label or the ApplicationKey label.
 --
---  The proof covers run-time safety, and the types fix every length.
+--  The proof covers run-time safety. The types fix every length but that
+--  of Derive_256's session key, which has a precondition.
 --  Microsoft's worked examples (L = 128) and the comparison with Python's
 --  cryptography cover the values. HMAC_SHA256_Finish wipes the HMAC
 --  context; nothing else is wiped: not the 32-byte PRF block in the body's

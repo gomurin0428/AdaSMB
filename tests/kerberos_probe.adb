@@ -415,7 +415,7 @@ procedure Kerberos_Probe is
    --  S dialect cipher signing hash user password realm host
    --  {random time answer time}* random time request response
    --  status nt-status failure code
-   --  [session-id signing-key smb3-key encryption-key decryption-key]
+   --  [session-id signing-key smb3-key encryption-key decryption-key credits]
    --
    --  hash is the connection's preauth integrity hash. The status "Failed"
    --  stands for whatever is not a session.
@@ -506,6 +506,7 @@ procedure Kerberos_Probe is
            ((if SMB.Engine.Is_Encrypting (State)
              then SMB.Engine.Current_Decryption_Key (State)
              else (1 .. 0 => 0)) = Hex (Field), "decryption key");
+         Check_Number (SMB.Engine.Current_Credits (State), "credits");
       end if;
       Free (Item);
    end Check_Logon;
