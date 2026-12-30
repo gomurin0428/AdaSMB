@@ -4,10 +4,11 @@ with SMB.SHA1;
 package body SMB.Core_KDC is
    pragma SPARK_Mode (On);
 
-   --  Key usages of the answers (RFC 4120 7.5.1)
+   --  Key usages of the answers (RFC 4120 7.5.1, RFC 6806 11)
    Realm_Reply_Usage : constant := 3;
    Service_Reply_Usage : constant := 8;
    Logon_Answer_Usage : constant := 12;
+   Confirmation_Usage : constant := 56;
 
    --  KDC_ERR_WRONG_REALM
    Wrong_Realm : constant := 68;
@@ -26,7 +27,7 @@ package body SMB.Core_KDC is
    function Parts_Inside (Item : Exchange) return Boolean is
      (Kerberos.Inside (Item.Reply, Item.Answer (0 .. Item.Answer_Size - 1))
       and then DER.Inside
-        (Item.Server_Realm, Item.Answer (0 .. Item.Answer_Size - 1)));
+        (Item.Shown_Realm, Item.Answer (0 .. Item.Answer_Size - 1)));
 
    --  What the next request takes from the last answer is there.
    function Is_Sound (Item : Exchange) return Boolean is
@@ -40,14 +41,11 @@ package body SMB.Core_KDC is
       and then
         (if Item.Step in Service_Request .. Logon
            and then Item.Problem = None
-         then Kerberos.Has_Ticket (Item.Reply))
-      and then
-        (if Item.Step = Service_Request and then Item.Problem = None
-         then Item.Server_Realm.Length > 0));
+         then Kerberos.Has_Ticket (Item.Reply)));
 
    function Named_Realm (Item : Exchange) return String is
-      First : constant Natural := Item.Server_Realm.First;
-      Size : constant Natural := Item.Server_Realm.Length;
+      First : constant Natural := Item.Shown_Realm.First;
+      Size : constant Natural := Item.Shown_Realm.Length;
    begin
       if Item.Problem not in Refused | Other_Realm
         or else Size > Realm_Length'Last
@@ -79,6 +77,8 @@ package body SMB.Core_KDC is
       Item.Host_Size := 0;
       Item.Key := No_Key;
       Item.Difference := 0;
+      Item.Request := (others => 0);
+      Item.Request_Size := 0;
       Item.Nonce := 0;
       Item.Time := (others => 0);
       Item.Microsecond := 0;
@@ -86,7 +86,16 @@ package body SMB.Core_KDC is
       Item.Answer := (others => 0);
       Item.Answer_Size := 0;
       Item.Reply := (others => <>);
-      Item.Server_Realm := DER.Missing;
+      Item.Shown_Realm := DER.Missing;
+   end Erase;
+
+   --  Sets a key to zero that nobody needs any more. (Present => False)
+   --  would leave its bytes as they are.
+   procedure Erase (Key : in out Kerberos.Optional_Key)
+     with Pre => not Key'Constrained, Post => Key.Present
+   is
+   begin
+      Key := (Present => True, Key => No_Key);
    end Erase;
 
    --  Copies Text to Value if it fits and is UTF-8 without a NUL, otherwise
@@ -109,7 +118,7 @@ package body SMB.Core_KDC is
          return;
       end if;
       SMB.Core_Text.UTF8_To_UTF16 (Text, Scratch, UTF16_Size, Status);
-      if Status = SMB.Ok and then UTF16_Size > 0 then
+      if Status = SMB.Ok then
          for I in 1 .. Text'Length loop
             Value (I - 1) := Character'Pos (Text (Text'First + (I - 1)));
          end loop;
@@ -160,9 +169,7 @@ package body SMB.Core_KDC is
       elsif Item.Step = Service_Request then
          Kerberos.Put_Service_Request
            (Buffer, Room, Item.Answer (0 .. Last), Item.Reply,
-            Item.Answer (Item.Server_Realm.First ..
-                           Item.Server_Realm.First
-                           + Item.Server_Realm.Length - 1),
+            Item.Realm (0 .. Item.Realm_Size - 1),
             Item.Host (0 .. Item.Host_Size - 1), Item.Key, Random, Time);
       else
          Kerberos.Put_Logon_Token
@@ -175,6 +182,9 @@ package body SMB.Core_KDC is
       Item.Subkey := Kerberos.Subkey_Of (Random, Item.Key.Kind);
       First := Room.Free;
       if Room.Enough then
+         Item.Request_Size := Buffer'Length - First;
+         Item.Request (0 .. Item.Request_Size - 1) :=
+           Buffer (First .. Buffer'Last);
          Item.Waiting := True;
       else
          --  A part may not be encrypted yet.
@@ -222,14 +232,14 @@ package body SMB.Core_KDC is
          Default (0 .. Size - 1), Description.Iterations);
    end Password_Key;
 
+   --  Whether Item is Expected, which is not empty, in any letter case
    function Is_Name
      (Data : SMB.Bytes; Item : DER.Part; Expected : SMB.Bytes) return Boolean
    is
-     (Item.Present
-      and then Kerberos.Same_Name
+     (Kerberos.Same_Name
         (Data (Item.First .. Item.First + Item.Length - 1), Expected))
    with Pre => DER.Is_Message (Data) and then DER.Inside (Item, Data)
-       and then Expected'Length <= DER.Maximum_Message;
+       and then Expected'Length in 1 .. DER.Maximum_Message;
 
    --  Whether Names are Service and Instance and no more
    function Is_Service
@@ -240,8 +250,8 @@ package body SMB.Core_KDC is
       and then Is_Name (Data, Kerberos.Name (Data, Names, 1), Instance)
       and then not Kerberos.Name (Data, Names, 2).Present)
    with Pre => DER.Is_Message (Data) and then DER.Inside (Names, Data)
-       and then Service'Length <= DER.Maximum_Message
-       and then Instance'Length <= DER.Maximum_Message;
+       and then Service'Length in 1 .. DER.Maximum_Message
+       and then Instance'Length in 1 .. DER.Maximum_Message;
 
    --  Decrypts Secret and looks for what both replies must have, the
    --  request's nonce and a session key.
@@ -257,6 +267,7 @@ package body SMB.Core_KDC is
          and then DER.Inside (Secret.Cipher, Answer),
        Post => DER.Inside (Details.Realm, Answer)
          and then DER.Inside (Details.Names, Answer)
+         and then DER.Inside (Details.Confirmation, Answer)
          and then Problem /= Unusable_Name
          and then (if Problem = None then Details.Key.Present)
    is
@@ -275,6 +286,75 @@ package body SMB.Core_KDC is
    function Is_Open (Item : Exchange) return Boolean is
      (Parts_Inside (Item) and then Has_Names (Item)
       and then not Item.Waiting and then Item.Problem = None);
+
+   --  Whether the client of an AS-REP is the user who was asked for
+   function Is_For_User (Item : Exchange) return Boolean is
+     (Is_Name
+        (Item.Answer (0 .. Item.Answer_Size - 1),
+         Kerberos.Client_Realm
+           (Item.Answer (0 .. Item.Answer_Size - 1), Item.Reply),
+         Item.Realm (0 .. Item.Realm_Size - 1))
+      and then Is_Name
+        (Item.Answer (0 .. Item.Answer_Size - 1),
+         Kerberos.Name
+           (Item.Answer (0 .. Item.Answer_Size - 1),
+            Kerberos.Client_Names
+              (Item.Answer (0 .. Item.Answer_Size - 1), Item.Reply), 0),
+         Item.User (0 .. Item.User_Size - 1))
+      and then not Kerberos.Name
+        (Item.Answer (0 .. Item.Answer_Size - 1),
+         Kerberos.Client_Names
+           (Item.Answer (0 .. Item.Answer_Size - 1), Item.Reply), 1).Present)
+   with Pre => Parts_Inside (Item) and then Has_Names (Item);
+
+   --  What is wrong with the names in an AS-REP that Item.Key has opened. The
+   --  user's is not encrypted, but whoever forges it only makes the logon
+   --  fail: the KDC compares it with the one in the ticket.
+   function Name_Problem
+     (Item : Exchange; Details : Kerberos.Reply_Details) return Failure
+     with Pre => Parts_Inside (Item) and then Has_Names (Item)
+         and then DER.Inside
+           (Details.Realm, Item.Answer (0 .. Item.Answer_Size - 1))
+         and then DER.Inside
+           (Details.Names, Item.Answer (0 .. Item.Answer_Size - 1))
+         and then DER.Inside
+           (Details.Confirmation, Item.Answer (0 .. Item.Answer_Size - 1)),
+       Post => Name_Problem'Result in
+           None | Mismatched | Other_Realm | Other_User
+         and then
+           (if Name_Problem'Result = None then
+              Details.Realm.Length in 1 .. Realm_Length'Last)
+   is
+      Last : constant Integer := Item.Answer_Size - 1;
+      Realm : DER.Part renames Details.Realm;
+      Confirmation : DER.Part renames Details.Confirmation;
+   begin
+      if Realm.Length not in 1 .. Realm_Length'Last
+        or else not Is_Service
+          (Item.Answer (0 .. Last), Details.Names, Kerberos.Realm_Service,
+           Item.Answer (Realm.First .. Realm.First + Realm.Length - 1))
+      then
+         return Mismatched;
+      elsif Details.Confirms or else Confirmation.Present then
+         --  This KDC proves which request it has received.
+         return
+           (if Item.Answer (Confirmation.First ..
+                              Confirmation.First + Confirmation.Length - 1)
+              = Crypto.Checksum
+                  (Item.Key, Confirmation_Usage,
+                   Item.Request (0 .. Item.Request_Size - 1))
+            then None else Mismatched);
+      elsif not Is_Name
+        (Item.Answer (0 .. Last), Realm,
+         Item.Realm (0 .. Item.Realm_Size - 1))
+      then
+         return Other_Realm;
+      elsif not Is_For_User (Item) then
+         return Other_User;
+      else
+         return None;
+      end if;
+   end Name_Problem;
 
    --  AS-REP
    procedure Take_Realm_Reply (Item : in out Exchange; Clock : SMB.QWord)
@@ -311,25 +391,27 @@ package body SMB.Core_KDC is
       Open_Reply
         (Item.Answer (0 .. Last), Item.Reply.Secret, Item.Key,
          Realm_Reply_Usage, Item.Nonce, Details, Item.Problem);
-      if Item.Problem /= None then
-         return;
-      elsif Details.Realm.Length = 0
-        or else not Is_Service
-          (Item.Answer (0 .. Last), Details.Names, Kerberos.Realm_Service,
-           Item.Answer (Details.Realm.First ..
-                          Details.Realm.First + Details.Realm.Length - 1))
-      then
-         Item.Problem := Mismatched;
+      if Item.Problem = None then
+         Item.Problem := Name_Problem (Item, Details);
+      end if;
+      if Item.Problem = Other_Realm then
+         Item.Shown_Realm := Details.Realm;
+      elsif Item.Problem /= None then
+         null;
       elsif Details.Authentication_Time = 0 then
          Item.Problem := Malformed;
       else
          Item.Key := Details.Key.Key;
          Item.Difference := Details.Authentication_Time - Clock;
-         Item.Server_Realm := Details.Realm;
+         Item.Realm_Size := Details.Realm.Length;
+         Item.Realm (0 .. Item.Realm_Size - 1) :=
+           Item.Answer (Details.Realm.First ..
+                          Details.Realm.First + Item.Realm_Size - 1);
          Item.Password := (others => 0);
          Item.Password_Size := 0;
          Item.Step := Service_Request;
       end if;
+      Erase (Details.Key);
    end Take_Realm_Reply;
 
    --  TGS-REP
@@ -349,7 +431,7 @@ package body SMB.Core_KDC is
         (Item.Answer (0 .. Last), Item.Reply.Secret, Item.Key,
          Service_Reply_Usage, Item.Nonce, Details, Item.Problem);
       if Item.Problem /= None then
-         return;
+         null;
       elsif Is_Name
         (Item.Answer (0 .. Last),
          Kerberos.Name (Item.Answer (0 .. Last), Details.Names, 0),
@@ -357,17 +439,21 @@ package body SMB.Core_KDC is
       then
          --  A ticket for another realm, whose KDC would know the server
          Item.Problem := Other_Realm;
-         Item.Server_Realm :=
+         Item.Shown_Realm :=
            Kerberos.Name (Item.Answer (0 .. Last), Details.Names, 1);
       elsif not Is_Service
         (Item.Answer (0 .. Last), Details.Names, Kerberos.File_Service,
          Item.Host (0 .. Item.Host_Size - 1))
+        or else not Is_Name
+          (Item.Answer (0 .. Last), Details.Realm,
+           Item.Realm (0 .. Item.Realm_Size - 1))
       then
          Item.Problem := Mismatched;
       else
          Item.Key := Details.Key.Key;
          Item.Step := Logon;
       end if;
+      Erase (Details.Key);
    end Take_Service_Reply;
 
    procedure Take_KDC_Answer (Item : in out Exchange; Clock : SMB.QWord)
@@ -403,7 +489,7 @@ package body SMB.Core_KDC is
          Item.Problem := Refused;
          Item.Code := Error.Code;
          if Error.Code = Wrong_Realm then
-            Item.Server_Realm := Error.Client_Realm;
+            Item.Shown_Realm := Error.Client_Realm;
          end if;
          return;
       end if;
@@ -449,6 +535,9 @@ package body SMB.Core_KDC is
                  Another_Round,
                when others => Malformed);
          return;
+      elsif not Answer.Secret.Cipher.Present then
+         Item.Problem := Malformed;
+         return;
       end if;
       Kerberos.Decrypt
         (Item.Answer (0 .. Last), Answer.Secret, Item.Key, Logon_Answer_Usage,
@@ -457,7 +546,6 @@ package body SMB.Core_KDC is
       if not Plain.Present then
          Item.Problem := Not_Decrypted;
       elsif Details.Microsecond /= Item.Microsecond
-        or else Details.Time.Length /= Item.Time'Length
         or else Item.Answer
           (Details.Time.First ..
              Details.Time.First + Details.Time.Length - 1) /= Item.Time
@@ -472,6 +560,7 @@ package body SMB.Core_KDC is
          Item.Key := Item.Subkey;
          Item.Step := Finished;
       end if;
+      Erase (Details.Subkey);
    end Take_Logon_Answer;
 
    procedure Take_Answer
@@ -480,10 +569,10 @@ package body SMB.Core_KDC is
    begin
       Item.Waiting := False;
       Item.Reply := (others => <>);
-      Item.Server_Realm := DER.Missing;
+      Item.Shown_Realm := DER.Missing;
       Item.Answer := (others => 0);
       Item.Answer_Size := 0;
-      if Answer'Length > Answer_Length'Last then
+      if Answer'Length > Message_Length'Last then
          Item.Problem := Malformed;
          return;
       end if;

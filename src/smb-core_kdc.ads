@@ -9,12 +9,17 @@ with SMB.Kerberos_Crypto;
 --  Take_Answer: with the KDC, one connection for each request, and at the
 --  stage Logon with the SMB server, as the tokens of a SESSION_SETUP.
 --
---  Both check what the other side cannot know without the key: the KDC's
---  answers must be encrypted under the password's key or the one that came
---  with the last ticket, and the server's under the one that came with its
---  ticket. An error has no such protection. Whoever can write to the network
---  can send one, and the first one also says how to make a key from the
---  password; the limits for the iterations are all that stands against that.
+--  An answer must be encrypted under a key that nobody else has: the
+--  password's, then the one that came with the last ticket. The KDC's first
+--  such answer must also be for the user and the realm that were asked for.
+--  It may correct more than the letter case of their names only if it
+--  confirms the request (RFC 6806 11). Otherwise somebody could have changed
+--  them on the way, into those of another account with the same password.
+--
+--  An error has no such protection. Whoever can write to the network can
+--  send one, and the first one also says how to make a key from the
+--  password. That it must be a key for AES, and the limits for the
+--  iterations, are all that stands against that.
 package SMB.Core_KDC is
    pragma SPARK_Mode (On);
    use type SMB.Byte;
@@ -34,9 +39,12 @@ package SMB.Core_KDC is
 
    type Failure is
      (None,
-      Unusable_Name,     --  empty, too long or not UTF-8
+      Unusable_Name,     --  a name or the password: empty, too long, not
+                         --  UTF-8 or with a NUL
       Refused,           --  by an error, Error_Code
-      Other_Realm,       --  the server belongs to Named_Realm
+      Other_Realm,       --  the KDC answers for Named_Realm, or at the stage
+                         --  Service_Request, the server belongs to it
+      Other_User,        --  the KDC answers for another user
       No_AES_Key,        --  the KDC describes no key for AES
       Iterations,        --  too few or too many for the password's key
       Not_Decrypted,     --  not encrypted under the right key
@@ -61,9 +69,9 @@ package SMB.Core_KDC is
    --  7.5.9), otherwise 0.
    function Error_Code (Item : Exchange) return Natural;
 
-   --  The realm to which the KDC refers the client, if it is visible ASCII,
-   --  otherwise empty: the user's with Refused and error 68, the server's
-   --  with Other_Realm.
+   --  With Other_Realm that realm, and with Refused and error 68 the one to
+   --  which the KDC refers the user, if it is visible ASCII, otherwise empty.
+   --  Like the error, the user's realm can be anybody's invention.
    function Named_Realm (Item : Exchange) return String
    with Pre => Is_Sound (Item),
      Post => Named_Realm'Result'Length <= SMB.Core_Kerberos.Maximum_Realm;
@@ -71,7 +79,8 @@ package SMB.Core_KDC is
    --  What holds after every call.
    function Is_Sound (Item : Exchange) return Boolean;
 
-   --  Host is the server's name in cifs/Host. The names are in UTF-8.
+   --  Host is the server's name in cifs/Host. The names are in UTF-8. Only
+   --  the password may be empty.
    procedure Start
      (Item : out Exchange; User, Password, Realm, Host : String)
    with Post => Is_Sound (Item)
@@ -80,7 +89,8 @@ package SMB.Core_KDC is
      and then Failure_Of (Item) in None | Unusable_Name;
 
    --  Writes the request into Buffer (First .. Buffer'Last). Random must be
-   --  new each time. Clock is the client's time, which may be wrong.
+   --  new each time, and the caller wipes it: it can become the key of the
+   --  session. Clock is the client's time, which may be wrong.
    procedure Put_Request
      (Item : in out Exchange;
       Random : SMB.Core_Kerberos.Random_Bytes;
@@ -124,7 +134,8 @@ package SMB.Core_KDC is
    with Pre => Stage_Of (Item) = Finished;
 
    --  Sets everything to zero: the password, the keys and what the answers
-   --  held.
+   --  held. Copies that the compiler makes stay on the stack, as do those of
+   --  SMB.Core_Kerberos and SMB.Kerberos_Crypto.
    procedure Erase (Item : out Exchange)
    with Post => Is_Sound (Item)
      and then not Is_Waiting (Item)
@@ -138,7 +149,7 @@ private
    subtype Realm_Length is Natural range 0 .. Kerberos.Maximum_Realm;
    subtype Host_Length is Natural range 0 .. Kerberos.Maximum_Host;
    subtype Password_Length is Natural range 0 .. Maximum_Password;
-   subtype Answer_Length is Natural range 0 .. DER.Maximum_Message;
+   subtype Message_Length is Natural range 0 .. DER.Maximum_Message;
 
    No_Key : constant Crypto.Protocol_Key :=
      (Kind => Crypto.AES_256, Value => (others => 0));
@@ -153,6 +164,7 @@ private
       User_Size : User_Length := 0;
       Password : SMB.Bytes (0 .. Password_Length'Last - 1) := (others => 0);
       Password_Size : Password_Length := 0;
+      --  From the AS-REP on as the KDC writes it
       Realm : SMB.Bytes (0 .. Realm_Length'Last - 1) := (others => 0);
       Realm_Size : Realm_Length := 0;
       Host : SMB.Bytes (0 .. Host_Length'Last - 1) := (others => 0);
@@ -165,18 +177,19 @@ private
       --  2**64
       Difference : SMB.QWord := 0;
 
-      --  From the last request
+      --  The last request, and what it was made with
+      Request : SMB.Bytes (0 .. Message_Length'Last - 1) := (others => 0);
+      Request_Size : Message_Length := 0;
       Nonce : Natural := 0;
       Time : Kerberos.Time_Text := (others => 0);
       Microsecond : Kerberos.Microseconds := 0;
       Subkey : Crypto.Protocol_Key := No_Key;
 
-      --  The last answer, decrypted, and its parts that the next request
-      --  needs. Server_Realm is the realm of the ticket in it, or the one
-      --  to which the KDC refers.
-      Answer : SMB.Bytes (0 .. Answer_Length'Last - 1) := (others => 0);
-      Answer_Size : Answer_Length := 0;
+      --  The last answer, decrypted, the parts of it that the next request
+      --  needs, and the realm for Named_Realm
+      Answer : SMB.Bytes (0 .. Message_Length'Last - 1) := (others => 0);
+      Answer_Size : Message_Length := 0;
       Reply : Kerberos.Reply_Message;
-      Server_Realm : DER.Part := DER.Missing;
+      Shown_Realm : DER.Part := DER.Missing;
    end record;
 end SMB.Core_KDC;

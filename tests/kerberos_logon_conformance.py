@@ -209,7 +209,7 @@ FAULTS = (
     # The server does not prove that it opened the ticket.
     (set_parts(usage=11), None, BOTH, "Invalid_Protocol", 0, "Not_Decrypted", 0),
     (set_parts(microseconds=None), None, BOTH, "Invalid_Protocol", 0, "Mismatched", 0),
-    (set_parts(token=None), None, BOTH, "Invalid_Protocol", 0, "Not_Decrypted", 0),
+    (set_parts(token=None), None, BOTH, "Invalid_Protocol", 0, "Malformed", 0),
     (None, set_parts(token=b""), BOTH, "Invalid_Protocol", 0, "Malformed", 0),
 
     # Not signed, or not as this session signs

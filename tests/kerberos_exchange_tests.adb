@@ -59,7 +59,7 @@ package body Kerberos_Exchange_Tests is
       return Result;
    end Replaced;
 
-   --  Answer with the same change inside what is encrypted
+   --  Answer with such a change inside what is encrypted
    function Resealed
      (Answer : SMB.Bytes;
       Secret : Kerberos.Encrypted_Data;
@@ -88,11 +88,22 @@ package body Kerberos_Exchange_Tests is
      Hex (Kerberos_Recorded.Service_Answer);
    Logon_Answer : constant SMB.Bytes := Hex (Kerberos_Recorded.Logon_Answer);
 
-   function Realm_Answer_With (Old, New_Part : SMB.Bytes) return SMB.Bytes is
+   function Changed_Realm_Answer
+     (Answer, Old, New_Part : SMB.Bytes) return SMB.Bytes
+   is
      (Resealed
-        (Realm_Answer,
-         Kerberos.Read_Reply (Realm_Answer, Kerberos.Realm_Reply).Secret,
+        (Answer, Kerberos.Read_Reply (Answer, Kerberos.Realm_Reply).Secret,
          Kerberos_Recorded.Password_Key, 3, Old, New_Part));
+
+   function Realm_Answer_With (Old, New_Part : SMB.Bytes) return SMB.Bytes is
+     (Changed_Realm_Answer (Realm_Answer, Old, New_Part));
+
+   --  The answer of a KDC that cannot confirm a request: without the flag
+   --  enc-pa-rep, and with another number for the PA-DATA
+   Unconfirmed : constant SMB.Bytes :=
+     Changed_Realm_Answer
+       (Realm_Answer_With (Hex ("0305000061"), Hex ("0305000060")),
+        Hex ("a10402020095"), Hex ("a10402020096"));
 
    function Service_Answer_With (Old, New_Part : SMB.Bytes) return SMB.Bytes
    is
@@ -203,6 +214,11 @@ package body Kerberos_Exchange_Tests is
       Check
         (KDC.Session_Key (Item).Value = (1 .. 32 => 16#A5#),
          "the client's subkey");
+
+      --  Without a confirmation the names decide.
+      Go_To (Item, KDC.Timed_Request);
+      Take (Item, Unconfirmed);
+      Check_Stage (KDC.Service_Request);
    end Test_Recorded_Logon;
 
    procedure Test_Failures (Item : in out KDC.Exchange) is
@@ -259,6 +275,31 @@ package body Kerberos_Exchange_Tests is
          Realm_Answer_With (ASCII ("krbtgt"), ASCII ("krbtgs")),
          KDC.Mismatched);
       Check_Failure (KDC.Timed_Request, Service_Answer, KDC.Malformed);
+      --  A checksum that is not the request's, and none although the KDC
+      --  says that it can confirm one
+      Check_Failure
+        (KDC.Timed_Request,
+         Realm_Answer_With (Hex ("5d66734a6b"), Hex ("5d66734a6c")),
+         KDC.Mismatched);
+      Check_Failure
+        (KDC.Timed_Request,
+         Realm_Answer_With (Hex ("a10402020095"), Hex ("a10402020096")),
+         KDC.Mismatched);
+      --  Another user and another realm. The first is not encrypted.
+      Check_Failure
+        (KDC.Timed_Request,
+         Replaced (Unconfirmed, Hex ("a10c300a1b08") & ASCII ("recorded"),
+                   Hex ("a10c300a1b08") & ASCII ("recorder")),
+         KDC.Other_User);
+      Check_Failure
+        (KDC.Timed_Request,
+         Changed_Realm_Answer
+           (Changed_Realm_Answer
+              (Unconfirmed, Hex ("a90d1b0b") & ASCII ("ADASMB.TEST"),
+               Hex ("a90d1b0b") & ASCII ("OTHERS.TEST")),
+            ASCII ("krbtgt") & Hex ("1b0b") & ASCII ("ADASMB.TEST"),
+            ASCII ("krbtgt") & Hex ("1b0b") & ASCII ("OTHERS.TEST")),
+         KDC.Other_Realm, Realm => "OTHERS.TEST");
 
       Check_Failure (KDC.Service_Request, Realm_Answer, KDC.Malformed);
       Check_Failure
@@ -277,6 +318,11 @@ package body Kerberos_Exchange_Tests is
             Hex ("1b06") & ASCII ("krbtgt") & Hex ("1b0d")
             & ASCII ("BERLIN.AZTEST")),
          KDC.Other_Realm, Realm => "BERLIN.AZTEST");
+      Check_Failure
+        (KDC.Service_Request,
+         Service_Answer_With (Hex ("a90d1b0b") & ASCII ("ADASMB.TEST"),
+                              Hex ("a90d1b0b") & ASCII ("OTHERS.TEST")),
+         KDC.Mismatched);
 
       Check_Failure
         (KDC.Logon, Hex (Kerberos_Recorded.Logon_Error), KDC.Refused, 37);
@@ -293,7 +339,7 @@ package body Kerberos_Exchange_Tests is
       Check_Failure
         (KDC.Logon,
          Logon_Answer_With (ASCII (Kerberos_Recorded.Logon_Time),
-                            ASCII ("20261230142046Z")), KDC.Mismatched);
+                            ASCII ("20261230163407Z")), KDC.Mismatched);
       Check_Failure
         (KDC.Logon,
          Logon_Answer_With (Hex ("a22b3029a003020112"),
@@ -320,17 +366,17 @@ package body Kerberos_Exchange_Tests is
             and then KDC.Is_Waiting (Item) = (Size >= Needed)
             and then KDC.Failure_Of (Item) =
               (if Size >= Needed then KDC.None else KDC.Too_Long)
-            and then First = Integer'Max (Size - Needed, First)
             and then
-              (if Size < Needed then (for all B of Buffer => B = 0)),
+              (if Size >= Needed then First = Size - Needed
+               else (for all B of Buffer => B = 0)),
             Stage'Image & " in" & Size'Image & " bytes");
       end Check_Short;
    begin
-      for Size in 0 .. 140 loop
-         Check_Short (KDC.First_Request, Error, Size, 138);
+      for Size in 0 .. 156 loop
+         Check_Short (KDC.First_Request, Error, Size, 154);
       end loop;
-      for Size in 219 .. 220 loop
-         Check_Short (KDC.Timed_Request, Error, Size, 220);
+      for Size in 231 .. 232 loop
+         Check_Short (KDC.Timed_Request, Error, Size, 232);
       end loop;
       for Size in 1_486 .. 1_487 loop
          Check_Short (KDC.Service_Request, Realm_Answer, Size, 1_487);
@@ -352,16 +398,20 @@ package body Kerberos_Exchange_Tests is
 
       Password : constant SMB.Bytes := ASCII (Kerberos_Recorded.Password);
       Subkey : constant SMB.Bytes (1 .. 32) := (others => 16#A5#);
+
+      function Holds_Names return Boolean is
+        (Holds (ASCII (Kerberos_Recorded.User))
+         or else Holds (ASCII (Kerberos_Recorded.Realm))
+         or else Holds (ASCII (Kerberos_Recorded.Host)));
    begin
       Start (Item);
-      Check (Holds (Password), "password after Start");
+      --  The second is the password in UTF-16, to which it is converted to
+      --  see whether it is UTF-8.
+      Check (Holds (Password) and then not Holds (Hex ("4100750066006e00")),
+             "password after Start");
       KDC.Erase (Item);
-      Check
-        (not Holds (Password)
-         and then not Holds (ASCII (Kerberos_Recorded.User))
-         and then not Holds (ASCII (Kerberos_Recorded.Realm))
-         and then not Holds (ASCII (Kerberos_Recorded.Host)),
-         "names after Erase");
+      Check (not Holds (Password) and then not Holds_Names,
+             "names after Erase");
 
       Go_To (Item, KDC.Timed_Request);
       Check (Holds (Hex (Kerberos_Recorded.Password_Key)), "password's key");
@@ -371,6 +421,19 @@ package body Kerberos_Exchange_Tests is
          and then not Holds (Hex (Kerberos_Recorded.Password_Key)),
          "password after its last use");
       Check (Holds (Hex (Kerberos_Recorded.Realm_Key)), "realm's key");
+      KDC.Erase (Item);
+      Check (not Holds_Names, "names in the messages after Erase");
+
+      --  An account for which the KDC does not ask for the encrypted time
+      Go_To (Item, KDC.First_Request);
+      Check (Holds (Password), "password until the first answer");
+      Take (Item, Unconfirmed);
+      Check
+        (KDC.Stage_Of (Item) = KDC.Service_Request
+         and then KDC.Failure_Of (Item) = KDC.None
+         and then not Holds (Password)
+         and then not Holds (Hex (Kerberos_Recorded.Password_Key)),
+         "password after the first answer");
 
       Go_To (Item, KDC.Logon);
       Check
@@ -378,7 +441,10 @@ package body Kerberos_Exchange_Tests is
          and then not Holds (Hex (Kerberos_Recorded.Realm_Key)),
          "server's key");
       Take (Item, Logon_Answer);
-      Check (Holds (Hex (Kerberos_Recorded.Logon_Subkey)), "session key");
+      Check
+        (Holds (Hex (Kerberos_Recorded.Logon_Subkey))
+         and then not Holds (Hex (Kerberos_Recorded.Service_Key)),
+         "session key");
       KDC.Erase (Item);
       Check
         (KDC.Stage_Of (Item) = KDC.Not_Started
