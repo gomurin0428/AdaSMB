@@ -4440,6 +4440,29 @@ fixtures with Python's `hashlib` and `hmac`, with 8 sensitivity checks. In
 the library build a password's key takes about 8 ms at Kerberos' default of
 4,096 iterations, and 0.2 s at 100,000.
 
+## Kerberos' encryption (`SMB.Kerberos_Crypto`) and AES decryption
+
+`SMB.Kerberos_Crypto` is Kerberos' encryption types 17 and 18 (RFC 3961, RFC
+3962): the password's key, and encryption and checksums under the keys that
+each usage derives from a protocol key. It is the first unit that runs AES
+backwards, so `SMB.AES` gains `Decrypt`, whose inverse S-box is computed from
+the same inversion in GF(2^8). The contracts state the bounds of the lengths,
+and that `Open` leaves zeros when it rejects the checksum. Nothing in the
+library calls the unit yet.
+
+```sh
+gnatprove -P proof.gpr -u smb-kerberos_crypto.adb smb-aes.adb --mode=all --level=2 --proof=progressive --report=fail --steps=1000000 --checks-as-errors=on --prover=cvc5,z3,altergo -j12
+```
+
+GNATprove 16.1.0 on Windows proved all **272 checks** of the two units in 140
+seconds, with nothing justified and no `pragma Assume`. `test_suite` checks
+the vectors of RFC 3961 (n-fold) and RFC 3962 (keys, ciphertext stealing) and
+FIPS 197's inverse cipher, and rejects messages with another key, usage or
+byte. `kerberos_crypto_conformance.py` compares 2,287 fixtures with an
+implementation in Python that takes AES-CBC from `cryptography` and is first
+checked with the same vectors, with 13 sensitivity checks; `aes-test` now
+also decrypts each of its 2,701 blocks.
+
 ## GNATprove 16.1.0
 
 The proof moves from gnatprove 14.1.1 (with GNAT 14.2.1 and gprbuild 25.0.1)

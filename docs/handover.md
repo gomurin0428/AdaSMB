@@ -109,6 +109,7 @@ of date.
 | after 0.4.0 | 0.5.0 on the Alire index | merged (alire-project/alire-index#2575) |
 | after 0.5.0 | Kerberos phase 1: the design ([kerberos-design.md](kerberos-design.md)) | merged (#175) |
 | after 0.5.0 | Kerberos phase 2: SHA-1, HMAC-SHA1 and PBKDF2 (`SMB.SHA1`) | merged (#176) |
+| after 0.5.0 | Kerberos phase 3: AES decryption and Kerberos' encryption (`SMB.Kerberos_Crypto`) | merged (#177) |
 
 * Mutation testing: [AdaMutant](https://github.com/gomurin0428/AdaMutant)
   came in with #103. The first full run over `src/*.adb` was triaged in
@@ -192,6 +193,21 @@ that a key leads to, so PBKDF2 pads the key once and then takes two
 compressions per iteration and output block. `make sha1-test` compares the
 three with Python's `hashlib`. The unit tests of the Kerberos primitives are
 in `Kerberos_Crypto_Tests`, which `test_suite kerberos-crypto` runs alone.
+
+## Kerberos' encryption (#177)
+
+`SMB.Kerberos_Crypto` is phase 3 of [kerberos-design.md](kerberos-design.md):
+`String_To_Key`, `Seal` and `Open` in place, and `Checksum`. A message's part
+is 16 bytes of confounder, the plain text and 12 bytes of checksum, so `Seal`
+takes a buffer that already has room for the first and the last.
+
+* Every use of a key derives two others (n-fold and AES), so sealing a short
+  message takes more AES blocks for the keys than for the message. A logon
+  has fewer than ten such parts, and nothing is cached.
+* `N_Fold`, `Encrypt_CTS` and `Decrypt_CTS` are visible only because the RFCs'
+  vectors are about them.
+* The comparison (`make kerberos-crypto-test`) runs messages above 4,096 bytes
+  at one array bound instead of two, which took it from 27 seconds to 5.
 
 ## AES-128-CCM (#118)
 
