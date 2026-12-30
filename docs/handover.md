@@ -112,6 +112,7 @@ of date.
 | after 0.5.0 | Kerberos phase 3: AES decryption and Kerberos' encryption (`SMB.Kerberos_Crypto`) | merged (#177) |
 | after 0.5.0 | Kerberos phase 4: DER and the messages (`SMB.Core_DER`, `SMB.Core_Kerberos`) | merged (#178) |
 | after 0.5.0 | Kerberos phase 5: the exchange with the KDC (`SMB.Core_KDC`) | merged (#179) |
+| after 0.5.0 | `Connect` to a numeric address that has no name in DNS | merged (#181) |
 
 * Mutation testing: [AdaMutant](https://github.com/gomurin0428/AdaMutant)
   came in with #103. The first full run over `src/*.adb` was triaged in
@@ -795,6 +796,18 @@ opens a received one. It is a stateless SPARK unit, like
   specifications on every length up to 300 bytes and on 8,192 and 70,000
   bytes.
 * Next: HMAC (RFC 2104) over the models, then `KDF` and the signatures.
+
+## A numeric address without a name (#181)
+
+* `GNAT.Sockets.Get_Host_By_Name` takes a numeric address too, but asks the
+  name service for its name and fails if there is none. So `Connect` to
+  10.99.0.1 failed on a network without a reverse zone, on Windows after five
+  seconds. Active Directory does not make that zone by itself. The review of
+  the Kerberos logon found it, whose KDC may be given as an address.
+* `SMB.Transport.Address_Of` now takes such an address as it is. Names go to
+  `Get_Host_By_Name` as before, which uses the first address it gets.
+* `transport_integration.py` connects to 127.7.7.7 and to ::1. macOS has no
+  127.7.7.7 and says so in the output.
 
 ## An empty DNS name sent as one NUL (#173)
 
