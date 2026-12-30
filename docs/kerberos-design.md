@@ -235,15 +235,18 @@ New, all in SPARK:
 * `SMB.Core_Kerberos`: the messages.
 * `SMB.Core_KDC`: the exchange with the KDC as a state machine without
   input or output.
+* `SMB.Core_Logon`: the SESSION_SETUP that takes the token to the server, and
+  its response.
 
 Extended:
 
 * `SMB.AES` (decryption), `SMB.KDF` (a 32-byte key).
-* `SMB.Core_Client` and `SMB.Engine`: a logon in one round. With NTLMv2 the
-  key is known before the last request is sent. With Kerberos it arrives in
-  the very response whose signature it verifies, so the new transition
-  reads the token, checks the AP-REP, installs the key, verifies the
-  signature, and only then is the session authenticated.
+* `SMB.Engine`: a logon in one round. With NTLMv2 the key is known before the
+  last request is sent. With Kerberos it arrives in the very response whose
+  signature it verifies. So the engine reads that response before it has a
+  key, `SMB.Core_Logon` checks the AP-REP in it, and the session is
+  authenticated only when the engine has then verified the signature with the
+  new key.
 * `SMB.Client`: the connection to the KDC, the new call, wiping the password
   and the keys.
 

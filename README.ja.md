@@ -186,6 +186,7 @@ make sha1-test              # Python の hashlib と SHA-1・HMAC-SHA1・PBKDF2�
 make kerberos-crypto-test   # Python の cryptography と Kerberos の AES 暗号化の差分試験
 make kerberos-message-test  # Python での実装と Kerberos のログオンのメッセージの差分試験
 make kerberos-exchange-test # Python の KDC を相手に、Kerberos のログオン全体を Python のクライアントと照合
+make kerberos-logon-test    # Kerberos のログオンの SESSION_SETUP と鍵を Python と照合
 make signing-test           # SMB 2.1・3.1.1（CMAC と GMAC）の署名の組立て・改ざん拒否を Python と照合
 make clock-test             # FILETIME の全暦日・秒・100ns 端数を Python と照合
 make check                  # warnings-as-errors と依存関係検査（stack-check を含む）
@@ -315,7 +316,8 @@ GMAC は、GCM 仕様と NIST の CAVP にある平文なしの tag、10 ブロ�
 SP 800-108）を同じパッケージの `KBKDFHMAC` と比較します。Microsoft が公開して
 いる 3.1.1 の署名鍵・暗号化鍵・復号鍵 12 個、全ビット 0 と全ビット 1 の入力、
 シード固定の乱数のセッション鍵と preauth ハッシュを、3 つのラベルすべてで、
-16 バイト鍵と AES-256 用の 32 バイト鍵の両方について検査します。
+16 バイト鍵と AES-256 用の 32 バイト鍵の両方について検査します。後者は
+32 バイトのセッション鍵からの導出も検査します。
 
 `make sha1-test` は SHA-1、HMAC-SHA1、PBKDF2 を Python の `hashlib`・`hmac` と
 比較します。RFC 2202 と RFC 6070 の試験値、200 バイトまでのすべての長さと
@@ -343,6 +345,15 @@ RFC 3962）を、同じ `cryptography` パッケージの AES-CBC と `hashlib` 
 クライアントと比較します。対象は、時計が何年もずれている場合やいろいろな
 種類のアカウントでの正常なログオン、応答の誤り方ごとに 1 つずつの
 ログオン、シード固定の乱数で壊した応答です。
+
+`make kerberos-logon-test` は、その続きとして SMB サーバーへのログオンを
+試験します。SESSION_SETUP 要求は、Python が組み立てたものと 1 バイトずつ
+比較します。応答は、その応答自身が運ぶ鍵で署名されています。受け取った後の
+セッションの鍵は、Python が導出した鍵と一致しなければなりません。対象は、
+SMB 2.1 と 3.1.1、すべての暗号と署名アルゴリズム、2 通りの長さの
+セッション鍵を乱数で組み合わせたログオンです。さらに、応答の誤り方ごとに
+1 つずつの応答と、1 バイトだけ壊した応答も受け取らせます。壊した応答から
+セッションができてはなりません。
 ここまでの Kerberos の試験の対象は、
 [docs/kerberos-design.md](docs/kerberos-design.md) で計画しているログオンの
 ための部品で、ライブラリはまだ使っていません。

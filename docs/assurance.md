@@ -8,11 +8,12 @@ replace a successful GNATprove run.
 
 ## Executable proof scope
 
-`proof.gpr` explicitly includes twenty-nine units (twenty-eight bodies plus
+`proof.gpr` explicitly includes thirty units (twenty-nine bodies plus
 `SMB`'s types). These are the implementations called by `SMB.Client` and
 `SMB.Transport`, not a parallel model (`SMB.SHA1`, `SMB.Kerberos_Crypto`,
-`SMB.Core_DER`, `SMB.Core_Kerberos` and `SMB.Core_KDC` are not called yet:
-they are for the Kerberos logon of [kerberos-design.md](kerberos-design.md)).
+`SMB.Core_DER`, `SMB.Core_Kerberos`, `SMB.Core_KDC` and `SMB.Core_Logon` are
+not called yet: they are for the Kerberos logon of
+[kerberos-design.md](kerberos-design.md)).
 It also includes the specification packages (`SMB.Spec` and its children,
 ghost code; see "Complete functional specifications" below), proved free of
 run-time errors like the rest.
@@ -31,6 +32,7 @@ run-time errors like the rest.
 | `SMB.Core_DER` | The part of DER that Kerberos and SPNEGO need: the elements of a received message as offsets into it, and a writer that fills a buffer from its end; run-time safety, parts that lie inside the message, and a mark that stays when something did not fit, not the values |
 | `SMB.Core_Kerberos` | The messages of a Kerberos logon (RFC 4120, RFC 4178, RFC 4121): what an answer holds, as parts of it, decryption in place, and the requests; run-time safety, parts that lie inside the message, and a request marked when a part of it did not fit, not the values |
 | `SMB.Core_KDC` | The state machine of a Kerberos logon, from the user name and the password to the session key, without input or output: which request is next, and the checks on each answer; run-time safety, one request at a time, an answer that only leads to a later stage without a failure, and a finished logon only after the server's answer; that the checks are the right ones is tested, not stated |
+| `SMB.Core_Logon` | The SESSION_SETUP of a Kerberos logon: the whole request, every byte but the token's against `SMB.Spec.SMB2`, and the acceptance of its response, which is signed with the key that its own token brings; an authenticated session only after the token, the signature and the status agree, and no state left in any other case |
 | `SMB.Core_Text` | Strict UTF-8/UTF-16 conversion, NTLM ASCII username uppercase; exact lexical path/share acceptance, byte-preserving slash normalization, and zeroed invalid-path output |
 | `SMB.Core_NTLM` | Strict DER/SPNEGO challenge extraction, directional mechanism-list MIC and final-token validation |
 | `SMB.Core_Auth` | Bounded credential preflight, Type 2/security-buffer/AV validation, NTLMv2 proof, Type 3 and its MIC, session key and SPNEGO output |
@@ -47,7 +49,7 @@ run-time errors like the rest.
 | `SMB.Core_Resize` | SET_INFO FileEndOfFileInformation lifecycle on an open handle that may write: a size no larger than 2**63 - 1, request construction/signing for a live writable handle only, send acknowledgement and response acceptance; as for `SMB.Core_Query`, `Complete` either succeeds, changes nothing (`Invalid_State_Status`), or fails the operation and invalidates the connection |
 | `SMB.Core_Request` | The header and signature of a request whose body is in place, shared by `SMB.Core_Query` and `SMB.Core_Resize`: the header fields written from the engine's expectation, and only the signature field changed by signing |
 | `SMB.Core_Connection` | Bounded NEGOTIATE, TREE_CONNECT, TREE_DISCONNECT, and LOGOFF lifecycle; request construction/signing, send acknowledgement, response correlation, receipt consumption, and phase-specific transitions; an SMB 3.1.1 NEGOTIATE with negotiate contexts, a negotiated dialect of 3.1.1, or 2.1 only when it was offered, and AES-GMAC signing only when it was offered |
-| `SMB.Engine` | Phases, pending requests, signed final-response acceptance (HMAC-SHA256 for SMB 2.1, AES-128-CMAC or AES-128-GMAC, as negotiated, with the derived key for 3.1.1), the negotiated dialect, cipher, signing algorithm and preauth hash, 3.1.1 encryption (cipher keys, a nonce counter that advances once per sealed request and never wraps, and acceptance of decrypted responses only), SMB 2.x async-interim correlation, single-use response receipts and handle identity/lifetime; the credit count (one on connection, each request's charge spent, each response's grant added up to 8,192), a READ's charge of one credit per 64 KiB, only with SMB2_GLOBAL_CAP_LARGE_MTU and, above one credit, only with the credits on hand, and message ids that advance by the charge |
+| `SMB.Engine` | Phases, pending requests, signed final-response acceptance (HMAC-SHA256 for SMB 2.1, AES-128-CMAC or AES-128-GMAC, as negotiated, with the derived key for 3.1.1), the response to a logon in one round (Kerberos), read first and accepted when its signature is right under the key its own token brought, the negotiated dialect, cipher, signing algorithm and preauth hash, 3.1.1 encryption (cipher keys, a nonce counter that advances once per sealed request and never wraps, and acceptance of decrypted responses only), SMB 2.x async-interim correlation, single-use response receipts and handle identity/lifetime; the credit count (one on connection, each request's charge spent, each response's grant added up to 8,192), a READ's charge of one credit per 64 KiB, only with SMB2_GLOBAL_CAP_LARGE_MTU and, above one credit, only with the credits on hand, and message ids that advance by the charge |
 
 Supported response bodies are parsed in the core after header/correlation and
 required signature validation. A successful final Session Setup also needs the
@@ -387,7 +389,7 @@ Where each unit stands, from the survey at 0.4.0 and the phases since:
   and `Core_Auth`'s NTLMv2 response, Type 3 message
   and session key.
 * **Partial frames over large state:** `Engine`, `Core_Connection`,
-  `Core_Client`, `Core_KDC`.
+  `Core_Client`, `Core_KDC`, `Core_Logon`.
 
 ## Remaining non-SPARK code: complete subprogram inventory
 
