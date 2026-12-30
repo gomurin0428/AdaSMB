@@ -5,8 +5,8 @@
 
 ## 接続状態
 
-`Disconnected` から TCP 接続、negotiate、NTLMv2 session setup、
-tree connect の順に遷移します。negotiate は SMB 3.1.1 を提示し、
+`Disconnected` から TCP 接続、negotiate、session setup（NTLMv2 または
+Kerberos）、tree connect の順に遷移します。negotiate は SMB 3.1.1 を提示し、
 `Dialects => SMB_311_Or_21` のときだけ SMB 2.1 も提示します。dialect が
 提示したものでない、3.1.1 の negotiate context が不正（
 `SMB.Core_Negotiate.Check_Response_Contexts`）、signing が有効でない、
@@ -225,12 +225,68 @@ MS-NLMP 2.2.2.1 は名前を NUL 終端しないと定めていますが、DNS �
 * [MS-NLMP timestamp, LM response and MIC AV flag](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-nlmp/c0250a97-2940-40c7-82fb-20d208c71e96)
 * [MS-NLMP CHALLENGE_MESSAGE fields](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-nlmp/801a4681-8809-4be9-ab0d-61dcfe762786)
 
+## Kerberos/SPNEGO
+
+`Authenticate_Kerberos` は、KDC（ドメインコントローラー）から realm のチケット、
+サーバーのチケットの順に取得し、SESSION_SETUP 1 往復でログオンします。NTLM は
+提示しません。失敗しても NTLMv2 には切り替えません。設計の理由と確かめた事実は
+[kerberos-design.md](kerberos-design.md) にあります。
+
+KDC とのやり取り（`SMB.Core_KDC`、`SMB.Core_Kerberos`）は次のとおりです。
+
+* TCP で、要求ごとに新しい接続を使います。長さの 4 byte は SMB のフレームと
+  同じ形なので、同じ転送層と timeout を使います。応答は 128 KiB までです。
+* 暗号化タイプは 18 と 17 だけを提示し、それ以外で暗号化された応答は拒否
+  します。
+* 1 回目の AS-REQ は事前認証なしで送ります。error 25 の ETYPE-INFO2 が示す
+  タイプ、salt、反復回数でパスワードの鍵を作り、2 回目に時刻を暗号化して
+  送ります。反復回数が 4,096〜100,000 の範囲になければ拒否します。
+* 送る時刻は、クライアントの時計に KDC との差を足したものです。差は error 25 の
+  `stime`、その後は AS-REP の `authtime` から求めます。システムの時計は
+  変えません。
+* AS-REP と TGS-REP の暗号化部分は、要求と同じ nonce を持ち、頼んだサービス
+  （`krbtgt/<realm>`、`cifs/<server>`）のものでなければなりません。名前の
+  大文字と小文字は区別しません。サーバーのチケットは、AS-REP が示した realm の
+  ものでなければなりません。
+* AS-REQ には PA-REQ-ENC-PA-REP を付け、受け取った要求の確認を KDC に求め
+  ます（RFC 6806 11 節）。確認の checksum が合ったときだけ、KDC が訂正した
+  ユーザー名と realm を受け入れます。確認しない KDC の応答では、どちらも
+  頼んだものと同じ（A〜Z の大文字と小文字の違いは除く）でなければなりません。
+* 別の realm のチケット（referral）は、その realm の名前を示すエラーに
+  します。
+* DER は長さと入れ子を検査します。壊れた応答は拒否します。
+
+SMB サーバーとのやり取り（`SMB.Core_Logon`）は次のとおりです。
+
+* 要求のトークンは NegTokenInit です。MS-KRB5 と KRB5 の 2 つの OID を提示し、
+  AP-REQ を入れます。AP-REQ では相互認証を求め、新しい subkey を渡します。
+  トークンは 65,535 byte までです。
+* 成功と認めるのは、STATUS_SUCCESS、accept-completed、AP-REP（送った時刻を
+  返すもの）、応答の署名の 4 つがそろったときだけです。署名は、その AP-REP で
+  決まるセッション鍵で検証します。もう 1 往復を求めるサーバーはエラーにします。
+  mechListMIC は読みません。
+* セッション鍵は AP-REP の subkey、なければクライアントの subkey です。先頭
+  16 byte が SMB 2.1 の署名鍵になり、3.1.1 の署名鍵と AES-128 の暗号鍵の導出元に
+  なります。AES-256 の暗号鍵は全体から導出します。
+* KRB-ERROR の番号は `Last_Kerberos_Error` に残ります。KRB-ERROR なしで拒否した
+  サーバーの NTSTATUS は `Last_Unverified_Authentication_Status` に残ります。
+  どちらも認証されていない値です。どの失敗でも接続を破棄します。
+
+公式仕様:
+
+* [RFC 4120 The Kerberos Network Authentication Service (V5)](https://www.rfc-editor.org/rfc/rfc4120)
+* [RFC 3961 Encryption and Checksum Specifications for Kerberos 5](https://www.rfc-editor.org/rfc/rfc3961)
+* [RFC 3962 AES Encryption for Kerberos 5](https://www.rfc-editor.org/rfc/rfc3962)
+* [RFC 4121 Kerberos V5 GSS-API Mechanism: Version 2](https://www.rfc-editor.org/rfc/rfc4121)
+* [RFC 4178 SPNEGO](https://www.rfc-editor.org/rfc/rfc4178)
+* [RFC 6806 Kerberos Principal Name Canonicalization](https://www.rfc-editor.org/rfc/rfc6806)
+* [MS-SMB2 3.2.5.3.1 Handling a New Authentication](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/7fd079ca-17e6-4f02-8449-46b606ea289c)
+
 ## 暗号と入力制限
 
 MD4、MD5、SHA-256、SHA-512、HMAC-MD5、HMAC-SHA256、AES-128 と AES-256、
 AES-128-CMAC、AES-CCM、AES-GCM（GMAC を含む）、SMB 3.1.1 の鍵導出
-（SP 800-108）、SHA-1、HMAC-SHA1、PBKDF2、Kerberos の AES 暗号化（RFC 3962。
-この 4 つは今後の Kerberos 用で、まだ使っていない）は
+（SP 800-108）、SHA-1、HMAC-SHA1、PBKDF2、Kerberos の AES 暗号化（RFC 3962）は
 Ada の整数演算だけで実装しています。既定エントロピーはUnixで `/dev/urandom`、Windowsで
 `BCryptGenRandom(NULL, buffer, length, BCRYPT_USE_SYSTEM_PREFERRED_RNG)`です。
 短い読み取りやOS API失敗を成功扱いにせず、疑似乱数にフォールバックしません。UTF-8 の overlong、surrogate、範囲外 scalar、
@@ -250,7 +306,7 @@ UNC、drive-qualified、空 component、`..` escape の share-relative path
 OS乱数・GNAT socket環境は信頼境界です。Windows既定乱数はOS標準APIを使う
 Adaアダプターだけに分離し、他の暗号処理には利用しません。
 
-最終SESSION_SETUPの未署名エラーは引き続き認証失敗として切断します。
+NTLMv2の最終SESSION_SETUPの未署名エラーは引き続き認証失敗として切断します。
 要求ID・SessionId・TreeId・コマンド・エラー構造を検査したうえで、error severityの
 NTSTATUSだけを `Last_Unverified_Authentication_Status` に診断用として残します。
 この値の真正性は保証せず、署名済み応答の `Last_NT_Status` と分離します。

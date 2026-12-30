@@ -4561,6 +4561,28 @@ server in Python that signs with the new key: 300 sound logons, 110 with one
 fault, for 29 ways in which a response can be wrong, and 500 with one damaged
 byte. It has 10 sensitivity checks.
 
+## The Kerberos logon in `SMB.Client` (tests)
+
+`Authenticate_Kerberos` is facade code outside SPARK, so the evidence for it is
+tests:
+
+* `kerberos_integration.py` logs on 54 times over sockets, with the KDC and the
+  server of `kerberos_kdc.py`: nine sound logons that go on to a share, one
+  whose ticket then ends, and one for each way in which the KDC, the server or
+  the network fails, with the exact exception, message, error number and state
+  of the connection. It passes on Windows and Linux.
+* `samba_dc_integration.py` passed with Samba 4.19.5 as the domain controller of
+  a domain that refuses NTLM: all file operations of the integration client over
+  SMB 3.1.1 with encryption and over SMB 2.1 with signing, 14 logons with other
+  names, wrong clocks and errors (one of them the refusal of NTLM), and one
+  logon with each cipher and without one.
+* `make stack-check`: 72,048 bytes for the call in the library build and 101,808
+  with every contract checked, below the 262,144 allowed. The messages of up to
+  128 KiB are on the heap.
+
+Not tried: a Windows domain controller, and a Windows server with this code (the
+prototype before it logged on to one).
+
 ## GNATprove 16.1.0
 
 The proof moves from gnatprove 14.1.1 (with GNAT 14.2.1 and gprbuild 25.0.1)

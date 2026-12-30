@@ -41,9 +41,9 @@ of date.
   * The client encrypts whenever the server supports a cipher, and a
     "require encryption" option refuses servers that do not.
   * AES-128 only in 0.2.0; AES-256 is offered since #130.
-  * Out of scope: compression, multichannel and Kerberos. AES-GMAC
-    signing and READs and WRITEs above 64 KiB, first out of scope, came in
-    with #132, #137 and #138.
+  * Out of scope: compression and multichannel. AES-GMAC signing, READs and
+    WRITEs above 64 KiB and Kerberos, first out of scope, came in with #132,
+    #137 and #138, and #175 to #181.
 * Phase status (the phases are listed in the design document):
 
 | Phase | Item | State |
@@ -113,6 +113,7 @@ of date.
 | after 0.5.0 | Kerberos phase 4: DER and the messages (`SMB.Core_DER`, `SMB.Core_Kerberos`) | merged (#178) |
 | after 0.5.0 | Kerberos phase 5: the exchange with the KDC (`SMB.Core_KDC`) | merged (#179) |
 | after 0.5.0 | Kerberos phase 6, first part: the SESSION_SETUP (`SMB.Core_Logon`) | merged (#180) |
+| after 0.5.0 | Kerberos phase 6, second part: `SMB.Client.Authenticate_Kerberos`, tested against a Samba domain controller | merged (#181) |
 
 * Mutation testing: [AdaMutant](https://github.com/gomurin0428/AdaMutant)
   came in with #103. The first full run over `src/*.adb` was triaged in
@@ -315,6 +316,33 @@ one has two rounds and knows the key before it sends the second.
   token is refused, or a request for more with a token that is complete.
 * `Engine_Fixtures.Negotiate` puts an engine into the state after NEGOTIATE,
   for the unit tests and `kerberos_probe`.
+
+## `Authenticate_Kerberos` (#181)
+
+The call in `SMB.Client` is the second part of phase 6. It carries the messages
+of `SMB.Core_KDC` and `SMB.Core_Logon` and turns each failure into an exception
+whose message says what to repair (`Require_Progress`, `Meaning`).
+
+* The KDC gets a new connection for each request, through `SMB.Transport`: a
+  Kerberos message over TCP has the same four bytes in front as an SMB frame.
+* Any failure closes the SMB connection, except names that cannot be right,
+  which are refused before anything is sent.
+* `kerberos_client` logs on once and prints how that ended. Two scripts drive
+  it.
+  * `tests/kerberos_integration.py` (`make kerberos-client-test`, in CI on
+    Linux and Windows) puts the KDC and the server of `tests/kerberos_kdc.py`
+    behind ports. Its table `CASES` has every message that a caller can get.
+  * `tests/samba_dc_integration.py` (in CI on Linux) makes a domain with
+    `samba-tool domain provision` and runs `samba` as its domain controller, in
+    12 seconds. `unshare` gives it a network, mounts and processes of its own,
+    because the KDC's port, `/etc/hosts` and Samba's directories cannot be
+    chosen freely. `samba-tool` does not keep `ntlm auth` when it is given as an
+    option, so a second `[global]` section follows in `smb.conf`.
+* The integration client logs on with Kerberos when `SMB_TEST_REALM` is set
+  (`tests/test_logon.adb`), and then goes through the same file operations as
+  with NTLM.
+* `faketime` shifts the client's clock in the test against Samba. The KDC and
+  the server there share the machine's clock.
 
 ## AES-128-CCM (#118)
 
@@ -581,7 +609,8 @@ opens a received one. It is a stateless SPARK unit, like
 
 ## Next steps
 
-* Kerberos: follow the phases of [kerberos-design.md](kerberos-design.md).
+* Kerberos: what is left of [kerberos-design.md](kerberos-design.md) are the
+  tests against Windows in phase 6. "Later" there lists what could follow.
 * The features after it, in the maintainer's order of 2026-11-18: several
   requests in flight, several shares per connection, DFS, share listing
   (DCE/RPC), then the remaining file operations (times and attributes,

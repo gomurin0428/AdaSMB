@@ -5,8 +5,9 @@
 AdaSMB は、GNAT の通常の Ada ランタイムだけを使って実装した、SMB
 3.1.1 (dialect `0x0311`) と SMB 2.1 (`0x0210`) の同期型クライアント
 ライブラリです。これは
-SMB パケットを生成するだけのサンプルではなく、NTLMv2 認証、署名済み
-セッション、ファイル I/O、ディレクトリ操作までを実装します。
+SMB パケットを生成するだけのサンプルではなく、NTLMv2 と Kerberos での
+ログオン、署名・暗号化したセッション、ファイル I/O、ディレクトリ操作までを
+実装します。
 
 ## 対応範囲
 
@@ -30,10 +31,31 @@ SMB パケットを生成するだけのサンプルではなく、NTLMv2 認証
   Samba では AES-256 の各 cipher を、Windows では 4 つの cipher を順に
   唯一の cipher にして試験します。`Negotiated_Cipher` で cipher が
   分かります。署名鍵はどの cipher でも AES-128 です。
-* SPNEGO 内の NTLMv2 のみ。Unicode ユーザー名の完全な Windows
-  大文字化表を持たないため、ユーザー名は ASCII に限定します。
-  パスワード、ドメイン、ファイル名は UTF-8 から厳密に UTF-16LE に
-  変換し、非 BMP 文字の surrogate pair も扱います。
+* ログオンは NTLMv2（`Authenticate`）か Kerberos（`Authenticate_Kerberos`）
+  で、どちらも SPNEGO を使います。どちらにするかは呼び出し側が選び、一方が
+  失敗してももう一方には切り替えません。NTLMv2 のユーザー名は ASCII に限り
+  ます（Unicode の完全な Windows 大文字化表を持たないため）。Kerberos には
+  この制限がありません。文字列はすべて UTF-8 で渡します。ファイル名と、
+  NTLMv2 のパスワード・ドメインは UTF-16LE に厳密に変換し、非 BMP 文字の
+  surrogate pair も扱います。
+* Kerberos は Active Directory ドメインのアカウントに、ユーザー名と
+  パスワードでログオンします。チケットはライブラリ自身が TCP 88 番ポートで
+  取得します。相手は、呼び出し側が指定したドメインコントローラーか、
+  ドメインの DNS 名の最初のアドレスです。
+  * 暗号は AES だけです（暗号化タイプ 17 と 18）。AES 鍵のないアカウントは
+    ログオンできません。
+  * チケットは `cifs/` と `Connect` に渡したホスト名の組に対するもので、
+    サーバーはそれを開けることを証明しなければなりません。IP アドレスや別名
+    など、ドメインの知らない名前で接続するときは、`Service_Host` に
+    サーバーの本来の名前を指定します。
+  * クライアントの時計は合っていなくても構いません。
+  * セッションはチケットの期限（既定で 10 時間）で終わります。それ以降の操作は
+    STATUS_NETWORK_SESSION_EXPIRED（`16#C000035C#`）の `SMB.NT_Status_Error`
+    になるので、接続し直してください。
+  * keytab、チケットキャッシュ、証明書、ユーザーと別のドメインにある
+    サーバーには対応していません。
+  * CI では、NTLM を拒否する Samba のドメインコントローラーを相手に試験して
+    います。Windows のドメインコントローラーでは試していません。
 * 最終 Session Setup 応答と認証後の通信に SMB signing を必須とします。
   SMB 3.1.1 は、セッション鍵とセッションの preauth integrity hash から
   導出（SP 800-108）した鍵を使い、AES-128-CMAC で署名します。SMB 2.1 は
@@ -68,7 +90,7 @@ SMB パケットを生成するだけのサンプルではなく、NTLMv2 認証
   クレジットの範囲で読み書きします。それ以外は 1 要求 64 KiB までです。`Connect` の `Timeout_Seconds` は
   要求一つ全体の送信と応答一つ全体の待ち時間の上限で、どちらも 960 KiB に
   なりうるので、1 Mbit/s 程度より遅い回線では大きくしてください。受信オフセット・長さ・加算の範囲を検査します。SMB1、SMB 3.0・3.0.2、
-  compression、compound、Kerberos、guest/null fallback は実装していません。
+  compression、compound、guest/null fallback は実装していません。
 * スタック使用量は証明の対象外です。フレーム・転送・要求・ディレクトリ
   一覧のバッファはヒープに置き、ソケットは 16 KiB 単位で読みます。応答の
   署名検証と NTLM 認証は HMAC-SHA256 / HMAC-MD5 を 64 byte のブロック単位で
@@ -104,7 +126,7 @@ Ada パッケージ属性を意味しません。GNAT.Sockets、Ada Stream_IO、
 GNAT の通常ランタイムに依存します。既定のエントロピー源は Unix の
 `/dev/urandom`、Windows の `BCryptGenRandom` (OS標準CSPRNG) です。
 Windows版だけがOS乱数取得のために `bcrypt` をリンクし、AdaのOSアダプターで
-直接呼び出します。ハッシュ・HMAC・NTLM・SMB署名は引き続きPure Adaです。
+直接呼び出します。ハッシュ・HMAC・NTLM・Kerberos・SMB署名は引き続きPure Adaです。
 `Connect` の既存entropy callbackも利用できます。CSPRNG失敗時は代替せず
 fail closedします。プロジェクトは実験的な段階です。
 
@@ -117,10 +139,15 @@ Windowsでは `OS=Windows_NT` からアダプターを自動選択します。
 これは**未認証の相手による主張**です。`Last_NT_Status`には混ぜず、認証成功や
 自動再試行の判断に使いません。値0は診断なし、Connect/Disconnectで消去します。
 
+`Authenticate_Kerberos` の後は、ドメインコントローラーやサーバーがログオンを
+拒否したエラーの番号を `Last_Kerberos_Error` で、その意味を例外メッセージで
+確認できます。たとえば 24 はパスワードの誤り、7 はその名前のサーバーを
+ドメインが知らないことを表します。これらのエラーも認証されていません。
+
 ## SPARK による保証範囲
 
-公開 API が実際に使う暗号計算、UTF 変換、NTLMv2/SPNEGO 認証、SMB
-ヘッダー・操作本文・フレームの解析／生成、転送の進捗計算、状態・ハンドル
+公開 API が実際に使う暗号計算、UTF 変換、認証（NTLMv2、Kerberos、SPNEGO）、
+SMB ヘッダー・操作本文・フレームの解析／生成、転送の進捗計算、状態・ハンドル
 管理を SPARK コアに置いています。別途作ったモデルだけの証明ではありません。
 証明対象は実行時エラー不在と明記した境界・状態契約です。
 
@@ -136,8 +163,9 @@ WRITE は開始時に入力を private snapshot へ一度だけコピーし、�
 再試行せず Engine を無効化し、ファサードが Channel を閉じます。ソケット I/O、
 返却スライスの転送、割当て、例外処理、コンテナ寿命は信頼境界です。
 認証、ディレクトリ列挙、DISPOSITION／RENAME も型付きコアを通り、
-QUERY_INFO は `SMB.Core_Query`、ファイルサイズの設定は `SMB.Core_Resize` を
-通ります。接続・共有接続・切断は `SMB.Core_Connection` が要求と応答に基づく
+QUERY_INFO は `SMB.Core_Query`、ファイルサイズの設定は `SMB.Core_Resize`、
+Kerberos のログオンは `SMB.Core_KDC` と `SMB.Core_Logon` を通ります。
+接続・共有接続・切断は `SMB.Core_Connection` が要求と応答に基づく
 状態更新を管理します。
 
 ソケット経路は `SMB.Core_Transport` を使い、実際に送るネイティブ配列の
@@ -161,7 +189,8 @@ QUERY_INFO は `SMB.Core_Query`、ファイルサイズの設定は `SMB.Core_Re
 
 ## API とビルド
 
-主要 API は `SMB.Client` の `Connect`、`Authenticate`、
+主要 API は `SMB.Client` の `Connect`、`Authenticate`
+（または `Authenticate_Kerberos`）、
 `Connect_Share`、`Open_File`、`Read`、`Write`、`Close`、
 `Query_Information`、`Set_Size`、`List_Directory`、`Make_Directory`、
 `Remove_File`、
@@ -187,6 +216,7 @@ make kerberos-crypto-test   # Python の cryptography と Kerberos の AES 暗�
 make kerberos-message-test  # Python での実装と Kerberos のログオンのメッセージの差分試験
 make kerberos-exchange-test # Python の KDC を相手に、Kerberos のログオン全体を Python のクライアントと照合
 make kerberos-logon-test    # Kerberos のログオンの SESSION_SETUP と鍵を Python と照合
+make kerberos-client-test   # Python の KDC とサーバーを相手に、ソケット経由で Authenticate_Kerberos を試験
 make signing-test           # SMB 2.1・3.1.1（CMAC と GMAC）の署名の組立て・改ざん拒否を Python と照合
 make clock-test             # FILETIME の全暦日・秒・100ns 端数を Python と照合
 make check                  # warnings-as-errors と依存関係検査（stack-check を含む）
@@ -355,18 +385,26 @@ SMB 2.1 と 3.1.1、すべての暗号と署名アルゴリズム、2 通りの�
 セッション鍵を乱数で組み合わせたログオンです。さらに、応答の誤り方ごとに
 1 つずつの応答と、1 バイトだけ壊した応答も受け取らせます。壊した応答から
 セッションができてはなりません。
-ここまでの Kerberos の試験の対象は、
-[docs/kerberos-design.md](docs/kerberos-design.md) で計画しているログオンの
-ための部品で、ライブラリはまだ使っていません。
+
+`make kerberos-client-test`
+（[`tests/kerberos_integration.py`](tests/kerberos_integration.py)）は、同じ
+KDC とサーバーをこのマシンのポートで待ち受けさせ、
+`SMB.Client.Authenticate_Kerberos` を呼び出します。share への接続まで進む
+正常なログオンのほか、KDC・サーバー・ネットワークの失敗の仕方ごとに 1 つ
+ずつログオンし、呼び出し側が受け取るメッセージも確かめます。
 
 example はホスト、share、パスを引数に取れますが、パスワードを引数に
 取りません。`SMB_USER`、`SMB_DOMAIN`、`SMB_PASSWORD` 環境変数を使います。
+`SMB_REALM` に Active Directory ドメインの DNS 名を設定すると、NTLMv2 ではなく
+Kerberos でログオンします。`SMB_KDC` でドメインコントローラーも指定できます。
 環境変数はプロセス環境から参照可能な場合があるため、共有ホスト上で
 使う場合は注意してください。
 
 ```sh
 SMB_USER=alice SMB_PASSWORD='...' SMB_DOMAIN=WORKGROUP \
   build/bin/smb_example 127.0.0.1 public README.txt
+SMB_USER=alice SMB_PASSWORD='...' SMB_REALM=example.com \
+  build/bin/smb_example files.example.com public README.txt
 ```
 
 `make integration` は root 権限があるローカル Linux でだけ実行して
@@ -382,6 +420,16 @@ READ・WRITE 応答（Python の `cryptography` が必要）を使います。AE
 いる Samba では、`ADASMB_SMB311_ONLY=1 ADASMB_SMB_SIGNING=AES-128-GMAC` とすると、
 サーバーを AES-GMAC に限定し、それを許可したクライアントを試験します。CI の
 Samba には AES-GMAC がもうないので、CI では実行しません。
+
+`make integration` の最後に動く
+[`tests/samba_dc_integration.py`](tests/samba_dc_integration.py) は、Samba で
+Active Directory ドメインを作り、そのドメインコントローラーに Kerberos で
+ログオンします。SMB 3.1.1 と 2.1 でのファイル操作、すべての cipher、ユーザーと
+サーバーの別の名前、狂った時計、KDC の各エラーを試験します。ドメインは専用の
+ネットワーク・マウント・プロセスの名前空間の中に作るので、終了後には何も
+残らず、マシン自身の Samba にも触れません。Ubuntu では `samba-ad-dc`、
+`samba-ad-provision`、`samba-dsdb-modules`、`samba-vfs-modules`、`winbind`、
+`faketime` パッケージも必要です。
 
 [`tests/windows_integration.py`](tests/windows_integration.py) は、同じ統合
 試験クライアントを、実行したマシン自身の Windows SMB サーバーに対して動かし
@@ -400,12 +448,14 @@ Alire 2.1.1 で GNAT 16.1.0・gprbuild 26.0.1・gnatprove 16.1.0 を導入しま
 * `ci.yml`（main への push、pull request、手動実行。文書だけの変更では
   動きません）
   * Linux: `make check`（`stack-check` を含む）、`make test`、各照合試験、
-    `make transport-test`、使い捨ての VM 上での Samba 統合試験
+    `make transport-test`、`make kerberos-client-test`、使い捨ての VM 上での
+    Samba 統合試験と、Samba のドメインコントローラーへの Kerberos ログオン
   * Windows: 警告をエラー扱いにしたビルド、ソース・スタック検査、単体試験、
     ランナー自身の SMB サーバーに対する統合試験（cipher をネゴシエーション
     した SMB 3.1.1、同じ設定で AES-GMAC 署名を許可した場合、続いて
     AES-128-GCM・AES-128-CCM・AES-256-GCM・AES-256-CCM をそれぞれ唯一の
-    cipher にして暗号化を必須にした場合）、各照合試験、TCP 転送試験
+    cipher にして暗号化を必須にした場合）、各照合試験、TCP 転送試験、
+    Kerberos クライアントの試験
   * macOS（ARM64）: 警告をエラー扱いにしたビルド
   * pull request のみ: 証明キャッシュへの全体証明（通らなければ失敗）の後、
     その pull request が変えた `src/*.adb` の行に対する、試験と証明による
@@ -428,8 +478,13 @@ key は
 [MS-NLMP NTOWFv2](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-nlmp/5e550938-91d4-459f-b67d-75d70009e3f3)
 を、timestamp、zero LM response、MIC/AV flags は
 [MS-NLMP timestamp and MIC](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-nlmp/c0250a97-2940-40c7-82fb-20d208c71e96)
-を参照しています。各リンクは実装可能な対応範囲を広げるものではなく、
-上記の 2.1/NTLMv2 限定プロファイルを維持します。
+を参照しています。Kerberos は
+[RFC 4120](https://www.rfc-editor.org/rfc/rfc4120)、その AES 暗号化は
+[RFC 3962](https://www.rfc-editor.org/rfc/rfc3962)、トークンは
+[RFC 4121](https://www.rfc-editor.org/rfc/rfc4121) と
+[RFC 4178](https://www.rfc-editor.org/rfc/rfc4178)、セッションの鍵は
+[MS-SMB2 3.2.5.3.1](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/7fd079ca-17e6-4f02-8449-46b606ea289c)
+に従います。各リンクは上記の対応範囲を広げるものではありません。
 
 詳細な状態遷移、拒否する入力、制限事項は
 [`docs/protocol.md`](docs/protocol.md) を参照してください。

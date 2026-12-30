@@ -20,7 +20,7 @@ import subprocess
 import threading
 import time
 
-from kerberos_exchange_conformance import entries, entry, refuse, set_parts
+from kerberos_exchange_conformance import add, entries, entry, refuse, set_parts
 from kerberos_kdc import HOUR, KDC, Account, Server, new_user
 from kerberos_logon_conformance import (
     FROM_SERVER, GUEST, LOGON_FAILURE, MORE_PROCESSING, SIGNED, SMB_210, SMB_311, SUCCESS,
@@ -374,7 +374,7 @@ CASES = (
     ("a server without the ticket's key", failed("the server did not prove its identity"),
      {"at": "logon answer", "change": set_parts(key=bytes(32))}),
     ("an old answer", failed("the server did not prove its identity"),
-     {"at": "logon answer", "change": set_parts(time=now())}),
+     {"at": "logon answer", "change": add("time", -HOUR)}),
     ("no Kerberos from the server", malformed("the server sent a malformed Kerberos answer"),
      {"response": set_parts(token=b"")}),
     ("signed with another key",

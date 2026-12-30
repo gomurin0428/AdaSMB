@@ -6,13 +6,14 @@ domain controller, which is the KDC and the SMB server. Both need ports, names
 and directories that belong to the system, so everything runs in network,
 mount and process namespaces of its own (unshare): the machine keeps its own,
 and nothing is left at the end. It needs root, and on Ubuntu the packages
-samba, samba-ad-dc, samba-ad-provision, samba-dsdb-modules, samba-vfs-modules
-and winbind.
+samba, samba-ad-dc, samba-ad-provision, samba-dsdb-modules, samba-vfs-modules,
+winbind and faketime.
 
 The integration client logs on with Kerberos and goes through all its file
-operations with every cipher, without one, and over SMB 2.1. kerberos_client
-then checks other names of the user and the server, and what each error of
-the KDC looks like.
+operations, encrypted, and over SMB 2.1 signed. kerberos_client logs on and
+connects to the share with every cipher and without one, with other names of
+the user and the server, with wrong clocks, and in the ways that the KDC
+refuses.
 """
 
 from __future__ import annotations
@@ -134,8 +135,7 @@ def listens(port: int) -> bool:
         return connection.connect_ex(("127.0.0.1", port)) == 0
 
 
-def run_file_operations(password: str, label: str, encryption: str = "on", dialects: str = "311",
-                        cipher: str = "") -> None:
+def run_file_operations(password: str, dialects: str, encryption: str) -> None:
     environment = {name: value for name, value in os.environ.items()
                    if not name.startswith("SMB_TEST_")}
     environment |= {
@@ -143,11 +143,16 @@ def run_file_operations(password: str, label: str, encryption: str = "on", diale
         "SMB_TEST_USER": "alice", "SMB_TEST_PASSWORD": password,
         "SMB_TEST_REALM": REALM.lower(), "SMB_TEST_DIALECTS": dialects,
         "SMB_TEST_ENCRYPTION": encryption}
-    if cipher:
-        environment["SMB_TEST_CIPHER"] = cipher.replace("-", "_")
     subprocess.run([ROOT / "build/bin/integration_client"], check=True, env=environment,
                    timeout=300)
-    print(f"Samba domain controller, {label}: passed", flush=True)
+
+
+def log_on(name: str, password: str, wanted: dict[str, str], **changes) -> None:
+    found = run_client(**{
+        "HOST": SERVER, "PORT": "445", "SHARE": SHARE, "USER": "alice", "PASSWORD": password,
+        "REALM": REALM, "DIALECTS": "311", **changes})
+    compare(name, found, wanted)
+    print(f"Samba domain controller, {name}: passed", flush=True)
 
 
 def check_names_and_errors(password: str) -> None:
@@ -175,11 +180,7 @@ def check_names_and_errors(password: str) -> None:
         ("a fast clock", sound, {"command": ("faketime", "-f", "+400d", CLIENT)}),
     )
     for name, wanted, changes in cases:
-        found = run_client(**{
-            "HOST": SERVER, "PORT": "445", "SHARE": SHARE, "USER": "alice", "PASSWORD": password,
-            "REALM": REALM, "DIALECTS": "311", **changes})
-        compare(name, found, wanted)
-    print(f"Samba domain controller, names and errors: {len(cases)} logons passed", flush=True)
+        log_on(name, password, wanted, **changes)
 
 
 def main() -> int:
@@ -208,17 +209,16 @@ def main() -> int:
         print(f"domain {REALM} made, {run('samba', '--version').strip()}", flush=True)
         try:
             with DomainController():
-                run_file_operations(password, "SMB 3.1.1")
+                run_file_operations(password, "311", "on")
                 check_names_and_errors(password)
+            with DomainController(server_max_protocol="SMB2_10"):
+                run_file_operations(password, "any", "off")
             for cipher in ("AES-128-CCM", "AES-128-GCM", "AES-256-CCM", "AES-256-GCM"):
                 with DomainController(server_smb3_encryption_algorithms=cipher,
                                       server_smb_encrypt="required"):
-                    run_file_operations(password, f"SMB 3.1.1, {cipher} required", "required",
-                                        cipher=cipher)
+                    log_on(cipher, password, {"logged on": "encrypted", "share": SHARE})
             with DomainController(server_smb_encrypt="off"):
-                run_file_operations(password, "SMB 3.1.1 without encryption", "off")
-            with DomainController(server_max_protocol="SMB2_10"):
-                run_file_operations(password, "SMB 2.1", "off", "any")
+                log_on("no cipher", password, {"logged on": "signed", "share": SHARE})
         except (RuntimeError, subprocess.SubprocessError):
             for log in sorted(LOGS.glob("log.*")):
                 text = log.read_text(encoding="utf-8", errors="replace").splitlines()

@@ -24,6 +24,7 @@ IO_UNITS = {"smb-client.adb", "smb-transport.adb"}
 # a host, path or name string or by an exception message, never by a frame,
 # packet or transfer length.
 DYNAMIC_ALLOWED = {
+    ("smb-client.adb", "ANOTHER_REALM"),
     ("smb-client.adb", "AUTHENTICATE_KERBEROS"),
     ("smb-client.adb", "CHECK_HANDLE"),
     ("smb-client.adb", "CONNECT"),

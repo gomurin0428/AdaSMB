@@ -10,10 +10,7 @@ replace a successful GNATprove run.
 
 `proof.gpr` explicitly includes thirty units (twenty-nine bodies plus
 `SMB`'s types). These are the implementations called by `SMB.Client` and
-`SMB.Transport`, not a parallel model (`SMB.SHA1`, `SMB.Kerberos_Crypto`,
-`SMB.Core_DER`, `SMB.Core_Kerberos`, `SMB.Core_KDC` and `SMB.Core_Logon` are
-not called yet: they are for the Kerberos logon of
-[kerberos-design.md](kerberos-design.md)).
+`SMB.Transport`, not a parallel model.
 It also includes the specification packages (`SMB.Spec` and its children,
 ghost code; see "Complete functional specifications" below), proved free of
 run-time errors like the rest.
@@ -95,6 +92,16 @@ authorization, and no server-side effect, rollback, or exactly-once guarantee
 is claimed. The public `Open_File`, `Close`, `Make_Directory`, `Remove_File`,
 and `Remove_Directory` wrappers use typed CREATE/CLOSE/SET_INFO flows while
 retaining trusted path and object-lifetime orchestration.
+
+`Authenticate_Kerberos` alternates `SMB.Core_KDC.Put_Request` and
+`Take_Answer`, each time over a new connection to the KDC, until the exchange
+has a ticket for the server. `SMB.Core_Logon` then builds the one
+SESSION_SETUP request and takes its response. The proof covers each of these
+steps and the order that the exchange allows. That the facade sends every
+request to the right peer, passes on the whole answer and stops at the first
+failure is trusted and tested, as is what the exception's message says. That
+the checks on the answers are the right ones is tested, not stated, against a
+client in Python and against Samba.
 
 `Query_Information` uses the `SMB.Core_Query.Query_Operation` lifecycle in
 the same way. `Complete`'s postcondition proves that a successful query
@@ -413,13 +420,13 @@ remain trusted.
 | Package | Subprograms | Trusted responsibility |
 | --- | --- | --- |
 | `SMB.Transport` | `Wait_For`, `Read_Exact`, `Write_Exact`, `Connect`, `Send_Frame`, `Receive_Frame`, `Close`, `Is_Open` | GNAT sockets/selectors, nonblocking I/O, deadlines, allocation/initialization, slice dispatch, retry and exception cleanup. Native frame copying and progress use `Core_Transport`; frame type/length use `Core_Framing`. DNS resolution is outside the deadline. |
-| `SMB.Heap_Owner` | `Release`, `Finalize` | Frees the heap buffers and coordinators of `SMB.Client` and `SMB.Transport` when their subprogram is left, also by an exception, and erases authentication requests first. Ada finalization and deallocation are trusted. |
+| `SMB.Heap_Owner` | `Release`, `Finalize` | Frees the heap buffers and coordinators of `SMB.Client` and `SMB.Transport` when their subprogram is left, also by an exception, and erases authentication requests and the state of a Kerberos logon first. Ada finalization and deallocation are trusted. |
 | `SMB.Clock` | `Current_Filetime` | OS calendar retrieval/UTC splitting, core dispatch and exception translation; date/seconds/subseconds arithmetic uses `Core_Clock` |
 | `SMB.NTLM` | `Negotiate_Token`, `Authenticate` | Allocation, `Core_Auth` dispatch and exceptions |
 | `SMB.Text` | `Check`, `Output_Capacity`, `To_UTF16LE`, `From_UTF16LE`, `NTLM_Username` | Public input-limit checks before multiplication/allocation, allocation/exception adapters to `Core_Text` |
 | `SMB.Wire` | `Check`, `U16`, `U32`, `U64`, `Put_U16`, `Put_U32`, `Put_U64`, `Initialize_Header`, `Validate_Header`, `Sign`, `Verify_Signature` | Public exception adapters to `Core_Wire` |
 | `SMB.Client` | `Slice`, `Encode_Name`, `Decode_Name`, `Read.Checked_Length`, `Write.Checked_Length` | Allocation, checked copying/slicing and text-container conversion |
-| `SMB.Client` | `Last_NT_Status`, `Last_Unverified_Authentication_Status`, `Is_Connected` | Accessors to engine state or facade diagnostics |
+| `SMB.Client` | `Last_NT_Status`, `Last_Unverified_Authentication_Status`, `Last_Kerberos_Error`, `Is_Connected` | Accessors to engine state or facade diagnostics |
 | `SMB.Entropy`, `SMB.Client` | `Generate`, `Get_Entropy` | Unix Stream_IO or Windows BCryptGenRandom OS binding, ABI and OS CSPRNG or caller-provided callback; no deterministic fallback |
 | `SMB.Client` | `Clear_State`, `Clear_State_Preserving_Status`, `Require_Status`, `Require_Transfer_Status`, `Require_Authentication_Status`, `Cleanup_Close`, `Finalize` | Cleanup and exception/NTSTATUS translation; finalization cannot report exceptions |
 | `SMB.Client` | `Check_Handle`, `Validated_Path`, `Require_Relative_Share` | Core dispatch for handle/path validation and error translation |
@@ -427,6 +434,7 @@ remain trusted.
 | `SMB.Client` | `Create_Internal`, `Close_Internal` | Socket send/receive orchestration around the typed coordinator, exact returned packet slicing, status/exception translation and abort cleanup |
 | `SMB.Client` | `Read`, `Write` | I/O pump around the typed coordinator, exact returned packet forwarding, allocation, exception/NTSTATUS translation, and cleanup of invalidated transports |
 | `SMB.Client` | `Authenticate` | I/O pump for `SMB.Core_Client` authentication steps; caller/OS entropy, clock input, exception/NTSTATUS translation and transport cleanup |
+| `SMB.Client` | `Authenticate_Kerberos`, `Ask_KDC`, `Require_Progress`, `Meaning`, `Another_Realm` | I/O pump for `SMB.Core_KDC` and `SMB.Core_Logon`: a connection to the KDC for each request, under the connection's timeout; caller/OS entropy, clock input, the message for each failure, exception translation and transport cleanup |
 | `SMB.Client` | `List_Directory` | Trusted folder lifetime and cleanup, UTF-16 decoding, dot-entry filtering, vector allocation/insertion, exception translation and socket pumping around the typed directory coordinator. |
 | `SMB.Client` | `Open_File`, `Close`, `Make_Directory`, `Remove_File`, `Remove_Directory` | Public wrappers over typed CREATE/CLOSE/SET_INFO flows; path validation/conversion, local object and temporary-handle lifetime, cleanup, and exception/NTSTATUS translation remain trusted. |
 | `SMB.Client` | `Connect`, `Connect_Share`, `Disconnect`, `Execute_Connection` | Trusted OS socket/entropy setup, share path encoding, exact returned packet slicing and socket pumping, exception/NTSTATUS translation, best-effort TREE_DISCONNECT/LOGOFF ordering, and transport cleanup. |
@@ -518,6 +526,13 @@ still rejects the response and invalidates keys/state. The trusted facade saves
 the hint separately across that failure cleanup and labels the exception text
 "unverified". `Last_NT_Status` semantics and all signature/MIC requirements remain
 unchanged. Connect/Disconnect clear the hint. This is not a verified server error.
+
+`Last_Kerberos_Error` is another such hint: the number in the KRB-ERROR with
+which the KDC or the server ended `Authenticate_Kerberos`, or zero. RFC 4120 has
+no key for these errors. If the server refuses the logon without one, its
+NTSTATUS becomes the hint above. Neither the errors nor their absence ever make
+a logon succeed: for that, `SMB.Core_KDC` needs an answer under a key that comes
+from the password, and `SMB.Core_Logon` a signature under the new session key.
 
 The Windows OS binding is outside SPARK, like the Unix entropy adapter. The source
 audit permits only that named `BCryptGenRandom` import rather than permitting

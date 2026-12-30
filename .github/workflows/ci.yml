@@ -44,8 +44,8 @@ jobs:
         run: make test
       - name: Conformance tests
         run: make crypto-test aes-test cmac-test ccm-test gcm-test kdf-test sha1-test kerberos-crypto-test kerberos-message-test kerberos-exchange-test kerberos-logon-test signing-test ntlm-test unicode-test clock-test
-      - name: Transport test
-        run: make transport-test
+      - name: Transport and Kerberos client tests
+        run: make transport-test kerberos-client-test
       - name: Samba integration (SMB 2.1, proxy tests)
         # Creates a test-only account and a private smbd on 127.0.0.1:1445.
         run: sudo env "PATH=$PATH" python3 tests/samba_integration.py
@@ -59,6 +59,12 @@ jobs:
         run: sudo env "PATH=$PATH" ADASMB_SMB311_ONLY=1 ADASMB_SMB_ENCRYPT=required ADASMB_SMB_CIPHER=AES-256-GCM python3 tests/samba_integration.py
       - name: Samba integration (SMB 3.1.1 only, encryption required, AES-256-CCM only)
         run: sudo env "PATH=$PATH" ADASMB_SMB311_ONLY=1 ADASMB_SMB_ENCRYPT=required ADASMB_SMB_CIPHER=AES-256-CCM python3 tests/samba_integration.py
+      - name: Kerberos logon to a Samba domain controller
+        # Makes a throw-away domain inside namespaces of its own. The packages
+        # come last because they start services on the runner itself.
+        run: |
+          sudo apt-get install -y --no-install-recommends samba-ad-dc samba-ad-provision samba-dsdb-modules samba-vfs-modules winbind faketime
+          sudo env "PATH=$PATH" python3 tests/samba_dc_integration.py
 
   mutation:
     name: Mutation testing (changed lines)
@@ -218,8 +224,10 @@ jobs:
           python tests/ntlm_challenge_fields.py
           python tests/unicode_conformance.py
           python tests/clock_conformance.py
-      - name: Transport test
-        run: python tests/transport_integration.py
+      - name: Transport and Kerberos client tests
+        run: |
+          python tests/transport_integration.py
+          python tests/kerberos_integration.py
 
   macos:
     name: macOS (build)
