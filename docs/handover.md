@@ -114,6 +114,7 @@ of date.
 | after 0.5.0 | Kerberos phase 5: the exchange with the KDC (`SMB.Core_KDC`) | merged (#179) |
 | after 0.5.0 | Kerberos phase 6, first part: the SESSION_SETUP (`SMB.Core_Logon`) | merged (#180) |
 | after 0.5.0 | `Connect` to a numeric address that has no name in DNS | merged (#181) |
+| after 0.5.0 | The Unix entropy source leaves no copy of the random bytes in freed memory | merged (#182) |
 | after 0.5.0 | Kerberos phase 6, second part: `SMB.Client.Authenticate_Kerberos`, tested against a Samba domain controller | merged (#183) |
 
 * Mutation testing: [AdaMutant](https://github.com/gomurin0428/AdaMutant)

@@ -135,7 +135,7 @@ out of scope.
 
 "Pure Ada" means that the implementation is written in Ada and links no C
 crypto library or `libsmbclient`; it does not refer to the Ada package
-property `pragma Pure`. The library depends on GNAT.Sockets, Ada Stream_IO and
+property `pragma Pure`. The library depends on GNAT.Sockets, GNAT.OS_Lib and
 GNAT's regular runtime. The default entropy source is `/dev/urandom` on Unix
 and `BCryptGenRandom` (the OS standard CSPRNG) on Windows. Only the Windows
 build links `bcrypt`, to obtain OS random numbers, and calls it directly from

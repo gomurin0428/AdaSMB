@@ -1,37 +1,25 @@
-with Ada.Exceptions;
-with Ada.Streams;
-with Ada.Streams.Stream_IO;
+with GNAT.OS_Lib;
 
 package body SMB.Entropy is
+   --  The random bytes go straight into Output. Stream_IO would leave a copy
+   --  of them in a buffer that it frees.
    procedure Generate (Output : out SMB.Bytes) is
-      use Ada.Streams;
-      use Ada.Streams.Stream_IO;
-      File : File_Type;
-      Data : Stream_Element_Array
-        (1 .. Stream_Element_Offset (Output'Length));
-      Last : Stream_Element_Offset;
+      use GNAT.OS_Lib;
+      File : constant File_Descriptor := Open_Read ("/dev/urandom", Binary);
+      Count : Integer;
    begin
-      Open (File, In_File, "/dev/urandom");
-      Read (File, Data, Last);
-      if Last < Data'Last then
-         Close (File);
-         raise SMB.Authentication_Error with "operating-system entropy source failed";
-      end if;
-      for I in Output'Range loop
-         Output (I) := SMB.Byte (Data (Data'First
-           + Stream_Element_Offset (I - Output'First)));
-      end loop;
-      Close (File);
-   exception
-      when SMB.Authentication_Error =>
-         raise;
-      when E : others =>
-         if Is_Open (File) then
-            Close (File);
-         end if;
+      if File = Invalid_FD then
          raise SMB.Authentication_Error with
-           "cannot read operating-system entropy: "
-           & Ada.Exceptions.Exception_Message (E);
+           "cannot open the operating-system entropy source: "
+           & Errno_Message;
+      end if;
+      Count := Read (File, Output'Address, Output'Length);
+      Close (File);
+      if Count /= Output'Length then
+         Output := (others => 0);
+         raise SMB.Authentication_Error with
+           "operating-system entropy source failed";
+      end if;
    end Generate;
 
 end SMB.Entropy;
