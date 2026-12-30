@@ -4482,8 +4482,8 @@ date and second in which the FILETIME lies, by `To_Filetime`'s own formula.
 gnatprove -P proof.gpr -u smb-core_der.adb smb-core_kerberos.adb smb-core_clock.adb --mode=all --level=2 --proof=progressive --report=fail --steps=1000000 --checks-as-errors=on --prover=cvc5,z3,altergo -j14
 ```
 
-GNATprove 16.1.0 on Windows proved all **638 checks** of the three units in
-69 seconds, with nothing justified and no `pragma Assume`. `From_Filetime` in
+GNATprove 16.1.0 on Windows proved all **670 checks** of the three units in
+101 seconds, with nothing justified and no `pragma Assume`. `From_Filetime` in
 one piece left its postcondition unproved after five minutes; with the year
 and the month found by procedures of their own, the clock unit takes 9
 seconds.
@@ -4493,11 +4493,12 @@ the requests of that logon into buffers of every size, and checks the limits
 of lengths, numbers and times. It also reads every truncation of the two
 errors, the AS-REP, the server's token and the plain text of the TGS-REP, and
 three changes of each of their bytes. `kerberos_message_conformance.py`
-compares 29,994 messages with `kerberos_reference.py`, with 58 sensitivity
+compares 29,771 messages with `kerberos_reference.py`, with 60 sensitivity
 checks, and `clock-test` now also takes each of its 3,067,671 calendar days
 back to a date.
 
 ## The exchange with the KDC (`SMB.Core_KDC`)
+
 `SMB.Core_KDC` puts those messages in order: it says which request is next,
 checks each answer, and keeps what the next request needs. The contracts state
 that a request is only written when no other waits for its answer, that an
@@ -4510,20 +4511,55 @@ library calls the unit yet.
 gnatprove -P proof.gpr -u smb-core_kdc.adb smb-core_kerberos.adb smb-core_der.adb --mode=all --level=2 --proof=progressive --report=fail --steps=1000000 --checks-as-errors=on --prover=cvc5,z3,altergo -j14
 ```
 
-GNATprove 16.1.0 on Windows proved all **715 checks** of the three units in
-101 seconds, with nothing justified and no `pragma Assume`; 199 of them are
-`SMB.Core_KDC`'s, which takes 43 seconds alone.
+GNATprove 16.1.0 on Windows proved all **805 checks** of the three units in
+183 seconds, with nothing justified and no `pragma Assume`; 257 of them are
+`SMB.Core_KDC`'s, which takes 63 seconds alone.
 
 `test_suite` plays the logon that was recorded against Samba 4.19.5, writes
-its requests into buffers of every size, changes one part of an answer at a
-time and encrypts it again, and looks for the password and the keys in the
+its first request into buffers of every size, changes one part of an answer at
+a time and encrypts it again, and looks for the password and the keys in the
 memory of an erased exchange. `kerberos_exchange_conformance.py` compares
-1,768 cases with a client in Python: 172 logons with one fault, for 86 ways in
-which an answer can be wrong, 20 at the end of the calendar, 400 sound ones,
-1,000 with random damage, and 176 names. It has 21 sensitivity checks. By hand, a small program sent the requests to a Samba 4.19.5 domain
-controller: it got its ticket for the file server, also with a clock ten years
-ahead, the realm's NetBIOS name and a Japanese user name, and the errors 6, 7,
-14, 18, 23 and 24 for the reasons that the design lists.
+1,819 cases with a client in Python: 202 logons with one fault, for 101 ways
+in which an answer can be wrong, 18 in which the KDC corrects a name or
+somebody changes the request on its way, 23 at the limits, 400 sound ones,
+1,000 with random damage, and 176 names. It has 21 sensitivity checks. By
+hand, a small program sent the requests to a Samba 4.19.5 domain controller:
+it got its ticket for the file server, also with a clock ten years ahead, the
+realm's NetBIOS name and a Japanese user name, and the errors 6, 7, 14, 18, 23
+and 24 for the reasons that the design lists.
+
+## The SESSION_SETUP of a Kerberos logon (`SMB.Core_Logon`, `SMB.Engine`)
+
+`SMB.Core_Logon` takes the exchange's last token to the SMB server and reads
+the response, which is signed with the key that its own token brings. So
+`SMB.Engine` reads the response before anything in it can be verified, the
+exchange checks the token, and `Accept_Logon` starts again from the packet
+with the new key. The contracts state every byte of the request but the
+token's. They state that a session is authenticated only by a response with
+STATUS_SUCCESS and the flag for a signature whose token has finished the
+exchange, and which keys the session then has, and that nothing else leaves a
+key, a session or a pending request behind. That the signature is compared
+with the right one is tested, not stated. Nothing in the library calls the
+unit yet.
+
+```sh
+gnatprove -P proof.gpr -u smb-core_logon.adb smb-engine.adb smb-kdf.adb --mode=all --level=2 --proof=progressive --report=fail --steps=1000000 --checks-as-errors=on --prover=cvc5,z3,altergo -j18
+```
+
+GNATprove 16.1.0 on Windows proved all **488 checks** of the three units in
+707 seconds, with nothing justified and no `pragma Assume`. The units that
+use the engine were proved again with it: all 2,223 checks of
+`SMB.Core_Client`, `SMB.Core_Connection`, `SMB.Core_Query` and
+`SMB.Core_Resize`, in 1,644 seconds.
+
+`test_suite` checks the keys of a session for both dialects, every cipher and
+signing algorithm and both lengths of the session key, and that a response
+with a wrong signature, status, token, id or flag, or at the wrong time,
+leaves nothing of the connection's state. `kerberos_logon_conformance.py`
+compares 910 requests, byte for byte, and what the response leads to, with a
+server in Python that signs with the new key: 300 sound logons, 110 with one
+fault, for 29 ways in which a response can be wrong, and 500 with one damaged
+byte. It has 10 sensitivity checks.
 
 ## GNATprove 16.1.0
 

@@ -26,6 +26,7 @@ package body SMB.Core_Kerberos is
    Request_Method : constant := 1;
    Time_Method : constant := 2;
    Key_Description_Method : constant := 19;
+   Confirmation_Method : constant := 149;
 
    function Type_Number (Kind : Crypto.Encryption_Type) return Natural is
      (if Kind = Crypto.AES_128 then 17 else 18);
@@ -209,29 +210,35 @@ package body SMB.Core_Kerberos is
         + Natural (Data (At_Byte + 2)) * 2**8 + Natural (Data (At_Byte + 3));
    end Iterations;
 
-   function Read_Key_Description
-     (Data : SMB.Bytes; Methods : DER.Part) return Key_Description
+   --  The value of the first PA-DATA of this Kind in a list
+   function Method_Value
+     (Data : SMB.Bytes; Methods : DER.Part; Kind : Natural) return DER.Part
+     with Pre => DER.Is_Message (Data) and then DER.Inside (Methods, Data),
+       Post => DER.Inside (Method_Value'Result, Data)
    is
       Rest : DER.Part := Methods;
-      Entries : DER.Part := DER.Missing;
       Item : DER.Part;
-      Kind : Crypto.Encryption_Type;
-      Known : Boolean;
    begin
-      --  The PA-DATA with the ETYPE-INFO2
       loop
          pragma Loop_Invariant (DER.Inside (Rest, Data));
          pragma Loop_Variant (Decreases => Rest.Length);
          DER.Next (Data, Rest, DER.Sequence_Tag, Item);
-         exit when not Item.Present;
-         if Number_Field (Data, Item, 1) = Key_Description_Method then
-            Entries := DER.Element
-              (Data, DER.Field (Data, Item, 2, DER.Octet_String_Tag),
-               DER.Sequence_Tag);
-            exit;
-         end if;
+         exit when not Item.Present
+           or else Number_Field (Data, Item, 1) = Kind;
       end loop;
-      --  Its first entry for AES
+      return DER.Field (Data, Item, 2, DER.Octet_String_Tag);
+   end Method_Value;
+
+   function Read_Key_Description
+     (Data : SMB.Bytes; Methods : DER.Part) return Key_Description
+   is
+      Entries : DER.Part := DER.Element
+        (Data, Method_Value (Data, Methods, Key_Description_Method),
+         DER.Sequence_Tag);
+      Item : DER.Part;
+      Kind : Crypto.Encryption_Type;
+      Known : Boolean;
+   begin
       loop
          pragma Loop_Invariant (DER.Inside (Entries, Data));
          pragma Loop_Variant (Decreases => Entries.Length);
@@ -297,6 +304,18 @@ package body SMB.Core_Kerberos is
       return (Present => True, Key => Key);
    end Read_Key;
 
+   --  Whether the TicketFlags in field 4 have enc-pa-rep, bit 15. The first
+   --  byte of a BIT STRING says how many bits at its end are not used.
+   function Has_Confirmation_Flag
+     (Data : SMB.Bytes; Fields : DER.Part) return Boolean
+     with Pre => DER.Is_Message (Data) and then DER.Inside (Fields, Data)
+   is
+      Flags : constant DER.Part :=
+        DER.Field (Data, Fields, 4, DER.Bit_String_Tag);
+   begin
+      return Flags.Length > 2 and then Data (Flags.First + 2) mod 2 = 1;
+   end Has_Confirmation_Flag;
+
    function Read_Details
      (Data : SMB.Bytes; Plain : DER.Part) return Reply_Details
    is
@@ -314,7 +333,16 @@ package body SMB.Core_Kerberos is
          Realm => DER.Field (Data, Fields, 9, DER.General_String_Tag),
          Names => DER.Field
            (Data, DER.Field (Data, Fields, 10, DER.Sequence_Tag), 1,
-            DER.Sequence_Tag));
+            DER.Sequence_Tag),
+         Confirms => Has_Confirmation_Flag (Data, Fields),
+         Confirmation => DER.Field
+           (Data,
+            DER.Element
+              (Data,
+               Method_Value
+                 (Data, DER.Field (Data, Fields, 12, DER.Sequence_Tag),
+                  Confirmation_Method), DER.Sequence_Tag), 1,
+            DER.Octet_String_Tag));
    end Read_Details;
 
    function Upper (Value : SMB.Byte) return SMB.Byte is
@@ -463,26 +491,30 @@ package body SMB.Core_Kerberos is
       DER.Wrap (Buffer, Room, DER.Sequence_Tag, Before);
    end Put_Body;
 
-   --  What stands in front of the body in a KDC-REQ, after its padata
+   --  The start of a KDC-REQ. What has been written since Before_Methods is
+   --  its list of PA-DATA.
    procedure Put_Request_Head
      (Buffer : in out SMB.Bytes;
       Room : in out DER.Space;
       Kind : DER.Tag_Number;
-      Before : Natural)
+      Before_Methods, Before : Natural)
      with Pre => DER.Can_Write (Buffer, Room)
+         and then Before_Methods in Room.Free .. Buffer'Length
          and then Before in Room.Free .. Buffer'Length,
        Post => DER.Can_Write (Buffer, Room)
          and then Room.Free <= Room'Old.Free
          and then (if Room.Enough then Room'Old.Enough)
    is
    begin
+      DER.Wrap (Buffer, Room, DER.Sequence_Tag, Before_Methods);
+      DER.Wrap (Buffer, Room, DER.Context (3), Before_Methods);
       Put_Number (Buffer, Room, 2, Kind);
       Put_Number (Buffer, Room, 1, 5);
       DER.Wrap (Buffer, Room, DER.Sequence_Tag, Before);
       DER.Wrap (Buffer, Room, DER.Application (Kind), Before);
    end Put_Request_Head;
 
-   --  Makes everything written since Before the only PA-DATA of a KDC-REQ.
+   --  A PA-DATA whose value is everything written since Before
    procedure Wrap_Method
      (Buffer : in out SMB.Bytes;
       Room : in out DER.Space;
@@ -499,8 +531,6 @@ package body SMB.Core_Kerberos is
       DER.Wrap (Buffer, Room, DER.Context (2), Before);
       Put_Number (Buffer, Room, 1, Kind);
       DER.Wrap (Buffer, Room, DER.Sequence_Tag, Before);
-      DER.Wrap (Buffer, Room, DER.Sequence_Tag, Before);
-      DER.Wrap (Buffer, Room, DER.Context (3), Before);
    end Wrap_Method;
 
    --  EncryptedData: leaves room for the checksum, and after the plain text
@@ -556,11 +586,13 @@ package body SMB.Core_Kerberos is
       Time : Time_Text)
    is
       Before : constant Natural := Room.Free;
-      Before_Method : Natural;
+      Before_Methods, Before_Method : Natural;
    begin
       Put_Body
         (Buffer, Room, User, Realm, Realm_Service, Realm, Nonce_Of (Random));
       DER.Wrap (Buffer, Room, DER.Context (4), Before);
+      Before_Methods := Room.Free;
+      Wrap_Method (Buffer, Room, Confirmation_Method, Before_Methods);
       if With_Time then
          Before_Method := Room.Free;
          --  PA-ENC-TS-ENC
@@ -576,7 +608,7 @@ package body SMB.Core_Kerberos is
          End_Secret (Buffer, Room, Key, Time_Usage, Random, Before_Method);
          Wrap_Method (Buffer, Room, Time_Method, Before_Method);
       end if;
-      Put_Request_Head (Buffer, Room, AS_Request, Before);
+      Put_Request_Head (Buffer, Room, AS_Request, Before_Methods, Before);
    end Put_Realm_Request;
 
    --  AP-REQ with the ticket of Reply. With_Subkey also asks for mutual
@@ -673,7 +705,7 @@ package body SMB.Core_Kerberos is
       Time : Time_Text)
    is
       Before : constant Natural := Room.Free;
-      Before_Method : Natural;
+      Before_Methods : Natural;
       Checksum : Crypto.Checksum_96;
    begin
       Put_Body
@@ -682,14 +714,14 @@ package body SMB.Core_Kerberos is
       Checksum := Crypto.Checksum
         (Key, Request_Checksum_Usage, Buffer (Room.Free .. Before - 1));
       DER.Wrap (Buffer, Room, DER.Context (4), Before);
-      Before_Method := Room.Free;
+      Before_Methods := Room.Free;
       Put_AP_Request
         (Buffer, Room, Answer, Reply, Key, Request_Authenticator_Usage,
          Random, Time,
          Checksum_Kind => (if Key.Kind = Crypto.AES_128 then 15 else 16),
          Checksum => Checksum, With_Subkey => False);
-      Wrap_Method (Buffer, Room, Request_Method, Before_Method);
-      Put_Request_Head (Buffer, Room, TGS_Request, Before);
+      Wrap_Method (Buffer, Room, Request_Method, Before_Methods);
+      Put_Request_Head (Buffer, Room, TGS_Request, Before_Methods, Before);
    end Put_Service_Request;
 
    --  Object identifiers, as whole elements: SPNEGO, and the two of Kerberos,

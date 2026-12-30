@@ -27,7 +27,7 @@ MINUTE = 60 * SECOND
 HOUR = 60 * MINUTE
 
 NOT_FOUND, SERVICE_NOT_FOUND, NO_KEY, WRONG_PASSWORD, PREAUTHENTICATION = 6, 7, 14, 24, 25
-CLOCK_SKEW, WRONG_TICKET = 37, 41
+WRONG_CLIENT, CLOCK_SKEW, WRONG_TICKET = 36, 37, 41
 ACCEPTED, UNFINISHED, REJECTED, MIC_WANTED = 0, 1, 2, 3
 
 
@@ -121,17 +121,21 @@ def write_reply(kind: int, parts: dict) -> bytes:
         context(1, sequence(sequence(context(0, integer(0)),
                                      context(1, clock_text(parts["end"]))))),
         optional(2, parts["nonce"], integer),
-        context(4, flags(0x40E10000)),
+        optional(4, parts["flags"], flags),
         optional(5, parts["time"], clock_text),
         context(7, clock_text(parts["end"])),
         optional(9, parts["realm"], string),
-        optional(10, parts["service"], lambda names: principal(2, *names))))
+        optional(10, parts["service"], lambda names: principal(2, *names)),
+        optional(12, parts["confirmed"], lambda request: sequence(
+            reference.method(136, b""), reference.method(reference.CONFIRMATION, sequence(
+                context(0, integer({16: 15, 32: 16}[len(parts["key"])])),
+                context(1, octets(checksum(parts["key"], 56, request)))))))))
     secret = encrypted(parts["key"], parts["usage"], parts["confounder"], part)
     return application(kind, sequence(
         context(0, integer(5)), context(1, integer(kind)),
         b"" if parts["methods"] is None else context(2, parts["methods"]),
         optional(3, parts["client_realm"], string),
-        optional(4, parts["client"], lambda name: principal(1, name)),
+        optional(4, parts["client"], lambda names: principal(1, *names)),
         b"" if parts["ticket"] is None else context(5, parts["ticket"]),
         optional(6, parts.get("secret", secret), bytes)))
 
@@ -180,6 +184,7 @@ class Request:
     kinds: list[int]
     methods: dict[int, bytes]
     body: bytes
+    data: bytes
 
     @classmethod
     def read(cls, data: bytes) -> Request:
@@ -196,7 +201,7 @@ class Request:
             strings(field(inner, 3, SEQUENCE, 0xA1, SEQUENCE)), number(field(inner, 7, INTEGER)),
             [number(content) for _, content in elements(field(inner, 8, SEQUENCE))],
             {number(field(item, 1, INTEGER)): field(item, 2, OCTET_STRING)
-             for _, item in elements(field(message, 3, SEQUENCE))}, body)
+             for _, item in elements(field(message, 3, SEQUENCE))}, body, data)
 
 
 @dataclasses.dataclass
@@ -237,20 +242,22 @@ class Authenticated:
             int.from_bytes(field(message, 2, reference.BIT_STRING)[1:], "big"))
         if (field(inner, 1, STRING), field(inner, 2, SEQUENCE, 0xA1, SEQUENCE, STRING)) != (
                 found.client_realm, found.client):
-            raise ValueError("the authenticator names another client than the ticket")
+            raise Refusal(WRONG_CLIENT)
         if abs(found.time - now) > 5 * MINUTE:
             raise Refusal(CLOCK_SKEW)
         return found
 
 
 class KDC:
-    """The accounts of one realm. aliases are other names for it, and
-    session_size is the length of the keys that it draws for a ticket."""
+    """The accounts of one realm. aliases are other names for it, session_size is
+    the length of the keys that it draws for a ticket, and confirms says whether
+    it knows RFC 6806 11."""
 
     def __init__(self, realm: bytes, clock, draw=os.urandom, change=unchanged):
         self.realm, self.clock, self.draw, self.change = realm, clock, draw, change
         self.aliases = {realm.lower()}
         self.session_size = 32
+        self.confirms = True
         self.users: dict[bytes, Account] = {}
         self.services: dict[bytes, Account] = {}
         self.key = draw(32)
@@ -307,8 +314,12 @@ class KDC:
         parts = {
             "tag": 25 if kind == 11 else 26, "session": session, "nonce": request.nonce,
             "time": now, "end": now + life, "realm": self.realm, "service": service,
-            "client_realm": client_realm, "client": client, "methods": methods,
+            "client_realm": client_realm, "client": [client], "methods": methods,
             "key": key, "usage": usage, "confounder": self.draw(16),
+            # RFC 6806 11: the flag also without being asked for the checksum
+            "flags": 0x40E10000 if self.confirms else 0x40E00000,
+            "confirmed": (request.data if self.confirms
+                          and reference.CONFIRMATION in request.methods else None),
             "ticket": ticket(self.realm, service, service_key, session, client_realm, client,
                              now, now + life, self.draw(16))}
         self.change("realm reply" if kind == 11 else "service reply", parts)

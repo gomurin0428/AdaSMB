@@ -10,6 +10,8 @@ write the same requests, byte for byte, and end in the same way.
 
 * FAULTS is a table of answers in which one thing is wrong, with the outcome
   that the design wants for it.
+* NAMES has logons in which the KDC corrects the user or the realm, or
+  somebody changes them on the way to it.
 * Random logons vary the names, the encryption types, the salt, the iteration
   count, the clocks and what the KDC leaves out.
 * In others a random part of an answer is wrong or missing, or a random byte
@@ -28,7 +30,7 @@ import subprocess
 import sys
 
 import kerberos_reference as reference
-from kerberos_crypto_conformance import string_to_key
+from kerberos_crypto_conformance import checksum, string_to_key
 from kerberos_kdc import (
     HOUR, KDC, SECOND, Account, Refusal, Server, key_methods, new_user, unseal, write_error)
 from kerberos_message_conformance import damaged
@@ -89,7 +91,7 @@ def client(user: bytes, password: bytes, realm: bytes, host: bytes, moments):
         return field(message, 2, SEQUENCE), parts[:3], parts[3]
 
     def opened(sealed, key: bytes, usage: int, *tags: int) -> bytes | None:
-        plain = unseal(key, usage, sealed[1]) if sealed and sealed[0] == key_type(key) else None
+        plain = unseal(key, usage, sealed[1]) if sealed[0] == key_type(key) else None
         if plain is None:
             raise Failed("Not_Decrypted")
         return next((part for tag in tags if (part := find(plain, tag, SEQUENCE)) is not None),
@@ -107,10 +109,29 @@ def client(user: bytes, password: bytes, realm: bytes, host: bytes, moments):
     def same(names: list[bytes], *expected: bytes) -> bool:
         return [name.lower() for name in names] == [name.lower() for name in expected]
 
+    def check_names(request: bytes, part: bytes, key: bytes, client_realm: bytes,
+                    client_name: bytes) -> bytes:
+        """The realm of an AS-REP, which must be for the names in the request
+        unless the KDC confirms that it has received just that request"""
+        named = field(part, 9, STRING) or b""
+        if not 1 <= len(named) <= 255 or not same(names, b"krbtgt", named):
+            raise Failed("Mismatched")
+        confirms, confirmation = reference.confirmation(part)
+        if confirms or confirmation is not None:
+            if confirmation != checksum(key, 56, request):
+                raise Failed("Mismatched")
+        elif not same([named], realm):
+            raise Failed("Other_Realm", 0, named)
+        elif not same([find(client_realm, STRING) or b"",
+                       *strings(field(find(client_name, SEQUENCE), 1, SEQUENCE))], realm, user):
+            raise Failed("Other_User")
+        return named
+
     # The realm's ticket, after an error that describes the password's key or
     # without one
     random_part, time = next(moments)
-    answer, arrived = yield "First_Request", reference.realm_request(user, realm, random_part)
+    request = reference.realm_request(user, realm, random_part)
+    answer, arrived = yield "First_Request", request
     key = None
     error = find(answer, 0x7E, SEQUENCE)
     if number(field(error, 6, INTEGER)) == 25:
@@ -120,16 +141,15 @@ def client(user: bytes, password: bytes, realm: bytes, host: bytes, moments):
         key = password_key(key_description(field(error, 12, OCTET_STRING, SEQUENCE)))
         difference = server_time - arrived
         random_part, time = next(moments)
-        answer, arrived = yield "Timed_Request", reference.realm_request(
-            user, realm, random_part, key, corrected(time))
+        request = reference.realm_request(user, realm, random_part, key, corrected(time))
+        answer, arrived = yield "Timed_Request", request
     methods, granted, sealed = reply(answer, 0x6B)
     description = key_description(methods)
     if description or key is None:
         key = password_key(description or (sealed[0], None, 4_096))
-    key, part, names = reply_details(sealed, key, 3, random_part.number)
-    realm = field(part, 9, STRING)
-    if not realm or not same(names, b"krbtgt", realm):
-        raise Failed("Mismatched")
+    session, part, names = reply_details(sealed, key, 3, random_part.number)
+    realm = check_names(request, part, key, *granted[:2])
+    key = session
     server_time = filetime(field(part, 5, TIME))
     if server_time == 0:
         raise Failed("Malformed")
@@ -140,10 +160,10 @@ def client(user: bytes, password: bytes, realm: bytes, host: bytes, moments):
     answer, _ = yield "Service_Request", reference.service_request(
         *granted, realm, host, key, random_part, corrected(time))
     _, granted, sealed = reply(answer, 0x6D)
-    key, _, names = reply_details(sealed, key, 8, random_part.number)
+    key, part, names = reply_details(sealed, key, 8, random_part.number)
     if same(names[:1], b"krbtgt"):
         raise Failed("Other_Realm", 0, names[1] if len(names) > 1 else None)
-    if not same(names, b"cifs", host):
+    if not same(names, b"cifs", host) or not same([field(part, 9, STRING) or b""], realm):
         raise Failed("Mismatched")
 
     # The logon
@@ -158,7 +178,10 @@ def client(user: bytes, password: bytes, realm: bytes, host: bytes, moments):
     state = number(field(response, 0, ENUMERATED))
     if state != 0:
         raise Failed({1: "Another_Round", 2: "Refused", 3: "Another_Round"}.get(state, "Malformed"))
-    part = opened(secret(find(message, 0x6F, SEQUENCE), 2), key, 12, 0x7B)
+    sealed = secret(find(message, 0x6F, SEQUENCE), 2)
+    if sealed is None:
+        raise Failed("Malformed")
+    part = opened(sealed, key, 12, 0x7B)
     if ((field(part, 0, TIME), number(field(part, 1, INTEGER)))
             != (time_text(time), random_part.microseconds)):
         raise Failed("Mismatched")
@@ -190,8 +213,9 @@ class Clock:
 
 @dataclasses.dataclass
 class Logon:
-    """What the caller gives and who answers. disturb changes an answer after
-    it is written. Whoever then no longer understands a request says error 60."""
+    """What the caller gives and who answers. on_the_way changes an AS-REQ, and
+    disturb an answer after it is written. Whoever then no longer understands a
+    request says error 60."""
     user: bytes
     password: bytes
     realm: bytes
@@ -199,9 +223,12 @@ class Logon:
     kdc: KDC
     server: Server
     clock: Clock
+    on_the_way: object = None
     disturb: object = None
 
     def answer(self, stage: str, request: bytes) -> bytes:
+        if self.on_the_way and stage in ("First_Request", "Timed_Request"):
+            request = self.on_the_way(request)
         try:
             answer = (self.server if stage == "Logon" else self.kdc).answer(request)
         except (AttributeError, IndexError, KeyError, TypeError, ValueError):
@@ -252,20 +279,23 @@ def play(logon: Logon) -> tuple[str, tuple]:
             return " ".join(fields), ("Finished", "None", 0, b"")
 
 
-NAMES = (b"alice", b"Administrator", "加藤".encode(), "Jörg Größe".encode(), b"a")
+USERS = (b"alice", b"Administrator", "加藤".encode(), "Jörg Größe".encode(), b"a")
 OFFSETS = (0, 0, SECOND, -90 * 60 * SECOND, DAY, 3_650 * DAY, -3_650 * DAY, -NOW + DAY,
            END - NOW - 3 * DAY)
 
 
-def new_logon(size: int = 32, session_size: int = 32, service_size: int = 32, **account) -> Logon:
+def new_logon(size: int = 32, session_size: int = 32, service_size: int = 32,
+              confirms: bool = True, **account) -> Logon:
     """A logon that nothing disturbs. The caller's names may have another
-    letter case than the KDC's, or name the realm in another way."""
+    letter case than the KDC's, or if it confirms the request, name the realm
+    in another way."""
     realm = generator.choice((b"ADASMB.TEST", b"EXAMPLE.COM", b"X"))
-    name = generator.choice(NAMES)
+    name = generator.choice(USERS)
     password = generator.choice((b"secret", "パスワード".encode(), b"", draw(20).hex().encode()))
     clock = Clock(generator.choice(OFFSETS))
     kdc = KDC(realm, clock.servers, draw)
     kdc.session_size = session_size
+    kdc.confirms = confirms
     kdc.aliases.add(b"nt4name")
     default_salt = account.get("salt") is None
     known = new_user(name, password, realm, size, **account)
@@ -277,13 +307,18 @@ def new_logon(size: int = 32, session_size: int = 32, service_size: int = 32, **
                   clock)
     logon.host = generator.choice((host, host.upper()))
     if not default_salt:
-        logon.realm = generator.choice((realm, realm.lower(), b"NT4NAME"))
+        logon.realm = generator.choice((realm, realm.lower(), *[b"NT4NAME"][:confirms]))
         logon.user = generator.choice((name, name.upper()))
     return logon
 
 
 def set_parts(**parts):
     return lambda known: known.update(parts)
+
+
+def unconfirmed(**parts):
+    """An answer from a KDC that knows nothing of RFC 6806 11"""
+    return set_parts(flags=0x40E00000, confirmed=None, **parts)
 
 
 def add(name: str, value: int):
@@ -314,9 +349,6 @@ def other_byte(known: dict) -> None:
     known["confounder"] = known["confounder"][:15] + bytes([known["confounder"][15] ^ 1])
 
 
-OLD_KEY = reference.sequence(reference.context(0, reference.integer(23)),
-                             reference.context(1, reference.octets(bytes(16))))
-
 # The answer that is wrong, what is wrong, and the failure, the code and the
 # realm that the logon at that stage ends with
 FAULTS = (
@@ -328,7 +360,9 @@ FAULTS = (
     ("error", set_parts(code=68, client_realm=b"R" * 256), "Refused", 68, b""),
     ("error", set_parts(code=68, client_realm="東京".encode()), "Refused", 68, b""),
     ("error", set_parts(code=68, client_realm=b"A\nB"), "Refused", 68, b""),
-    ("error", set_parts(code=68, client_realm=b"A B"), "Refused", 68, b""),
+    ("error", set_parts(code=68, client_realm=b"!~"), "Refused", 68, b"!~"),
+    ("error", set_parts(code=68, client_realm=b" "), "Refused", 68, b""),
+    ("error", set_parts(code=68, client_realm=b"\x7f"), "Refused", 68, b""),
     ("error", set_parts(code=68), "Refused", 68, b""),
     ("error", set_parts(code=6, client_realm=b"OTHER.TEST"), "Refused", 6, b""),
     ("error", set_parts(code=None), "Malformed", 0, b""),
@@ -367,6 +401,18 @@ FAULTS = (
     ("realm reply", set_parts(service=[b"krbtgt", b"OTHER.TEST"]), "Mismatched", 0, b""),
     ("realm reply", lambda known: known["service"].append(b"x"), "Mismatched", 0, b""),
     ("realm reply", lambda known: known["service"].__setitem__(0, b"cifs"), "Mismatched", 0, b""),
+    ("realm reply", set_parts(realm=b"R" * 256, service=[b"krbtgt", b"R" * 256]), "Mismatched", 0,
+     b""),
+    ("realm reply", set_parts(confirmed=None), "Mismatched", 0, b""),
+    ("realm reply", set_parts(confirmed=b"another request"), "Mismatched", 0, b""),
+    ("realm reply", set_parts(confirmed=b"another request", flags=None), "Mismatched", 0, b""),
+    ("realm reply", unconfirmed(client=[b"someone"]), "Other_User", 0, b""),
+    ("realm reply", unconfirmed(client=[]), "Other_User", 0, b""),
+    ("realm reply", lambda parts: unconfirmed(client=[*parts["client"], b"admin"])(parts),
+     "Other_User", 0, b""),
+    ("realm reply", unconfirmed(client_realm=b"OTHER.TEST"), "Other_User", 0, b""),
+    ("realm reply", unconfirmed(realm=b"OTHER.TEST", service=[b"krbtgt", b"OTHER.TEST"]),
+     "Other_Realm", 0, b"OTHER.TEST"),
     ("realm reply", set_parts(client_realm=None), "Malformed", 0, b""),
     ("realm reply", set_parts(client=None), "Malformed", 0, b""),
     ("realm reply", set_parts(ticket=None), "Malformed", 0, b""),
@@ -388,6 +434,8 @@ FAULTS = (
     ("service reply", set_parts(service=[b"cifs", b"other"]), "Mismatched", 0, b""),
     ("service reply", set_parts(service=[b"cifs"]), "Mismatched", 0, b""),
     ("service reply", set_parts(service=None), "Mismatched", 0, b""),
+    ("service reply", set_parts(realm=b"OTHER.TEST"), "Mismatched", 0, b""),
+    ("service reply", set_parts(realm=None), "Mismatched", 0, b""),
     ("service reply", lambda known: known["service"].append(b""), "Mismatched", 0, b""),
     ("service reply", lambda known: known["service"].__setitem__(0, b"host"), "Mismatched", 0,
      b""),
@@ -398,13 +446,15 @@ FAULTS = (
 
     ("logon answer", set_parts(code=37, state=1), "Refused", 37, b""),
     ("logon answer", set_parts(code=41, state=None), "Refused", 41, b""),
+    ("logon answer", set_parts(code=41, state=2), "Refused", 41, b""),
+    ("logon answer", set_parts(code=0, state=1), "Refused", 0, b""),
     ("logon answer", set_parts(code=68, client_realm=b"OTHER.TEST"), "Refused", 68, b""),
     ("logon answer", set_parts(state=2, token=None), "Refused", 0, b""),
     ("logon answer", set_parts(state=1), "Another_Round", 0, b""),
     ("logon answer", set_parts(state=3), "Another_Round", 0, b""),
     ("logon answer", set_parts(state=4), "Malformed", 0, b""),
     ("logon answer", set_parts(state=None), "Malformed", 0, b""),
-    ("logon answer", set_parts(token=None), "Not_Decrypted", 0, b""),
+    ("logon answer", set_parts(token=None), "Malformed", 0, b""),
     ("logon answer", set_parts(usage=11), "Not_Decrypted", 0, b""),
     ("logon answer", set_parts(key=bytes(32)), "Not_Decrypted", 0, b""),
     ("logon answer", add("time", SECOND), "Mismatched", 0, b""),
@@ -441,8 +491,86 @@ def fault_records():
             yield record
 
 
+FINISHED = "Finished", "None", 0, b""
+
+
+def changed(old: bytes, new: bytes):
+    return lambda request: request.replace(old, new)
+
+
+# What the caller gives, the change of the AS-REQ on its way, that of the
+# AS-REP, and how the logon ends if the KDC confirms the request and if it
+# does not. alice and admin have the same password, which alice also has in the
+# realm OTHERS.TEST. There somebody else holds the key of cifs/server.
+NAMES = (
+    (dict(user=b"ALICE", realm=b"adasmb.test"), None, {}, FINISHED, FINISHED),
+    (dict(realm=b"NT4NAME"), None, {}, FINISHED,
+     ("Timed_Request", "Other_Realm", 0, b"ADASMB.TEST")),
+    (dict(user=b"alice.miller"), None, {}, FINISHED, ("Timed_Request", "Other_User", 0, b"")),
+    ({}, changed(b"alice", b"admin"), {}, ("Timed_Request", "Mismatched", 0, b""),
+     ("Timed_Request", "Other_User", 0, b"")),
+    ({}, changed(b"alice", b"admin"), dict(client=[b"alice"]),
+     ("Timed_Request", "Mismatched", 0, b""), ("Service_Request", "Refused", 36, b"")),
+    ({}, changed(b"ADASMB.TEST", b"OTHERS.TEST"), {}, ("Timed_Request", "Mismatched", 0, b""),
+     ("Timed_Request", "Other_Realm", 0, b"OTHERS.TEST")),
+    ({}, changed(b"ADASMB.TEST", b"OTHERS.TEST"), dict(client_realm=b"ADASMB.TEST"),
+     ("Timed_Request", "Mismatched", 0, b""), ("Timed_Request", "Other_Realm", 0, b"OTHERS.TEST")),
+    # Only a KDC that confirms the request shows that it was sent without the
+    # number of AES-256, or without the wish to have it confirmed.
+    ({}, changed(bytes.fromhex("020112020111"), bytes.fromhex("020111020111")), {},
+     ("Timed_Request", "Mismatched", 0, b""), FINISHED),
+    ({}, changed(bytes.fromhex("a10402020095"), bytes.fromhex("a10402020096")), {},
+     ("Timed_Request", "Mismatched", 0, b""), FINISHED),
+)
+
+
+def name_change_records():
+    for given, on_the_way, reply, *outcomes in NAMES:
+        for confirms, wanted in zip((True, False), outcomes):
+            clock = Clock(0)
+            asked = {"user": b"alice", "realm": b"ADASMB.TEST", **given}
+            realm = (on_the_way or bytes)(b"ADASMB.TEST")
+            kdc = KDC(realm, clock.servers, draw)
+            kdc.confirms = confirms
+            kdc.aliases.add(b"nt4name")
+            for name in (b"alice", b"admin"):
+                kdc.users[name] = new_user(name, b"the same", realm, 16, realm + name)
+            kdc.users[b"alice.miller"] = kdc.users[b"alice"]
+            service = Account(b"cifs/server", draw(32))
+            kdc.services[service.name] = service
+            logon = Logon(asked["user"], b"the same", asked["realm"], b"server", kdc,
+                          Server(realm, service.key, clock.servers, draw), clock, on_the_way)
+            record, outcome = play(with_change(logon, "realm reply", set_parts(**reply)))
+            if outcome != wanted:
+                raise RuntimeError(f"{given} with {reply} should lead to {wanted}, not {outcome}")
+            yield record
+
+
+def limit_records():
+    """What is just within the limits"""
+    yield finished(new_logon(iterations=100_000))
+    logon = new_logon()
+    logon.disturb = lambda stage, answer: answer.ljust(131_072, b"\0")
+    yield finished(logon)
+    # The client takes over a realm of 255 bytes, but no KDC knows it.
+    longest = b"R" * 255
+    record, outcome = play(with_change(new_logon(), "realm reply", set_parts(
+        realm=longest, service=[b"krbtgt", longest])))
+    if outcome != ("Service_Request", "Refused", 68, b""):
+        raise RuntimeError(f"a realm of 255 bytes leads to {outcome}")
+    yield record
+
+
+def finished(logon: Logon) -> str:
+    record, outcome = play(logon)
+    if outcome != FINISHED:
+        raise RuntimeError(f"a logon that nothing disturbs ends with {outcome}")
+    return record
+
+
 def random_account() -> dict:
     return {
+        "confirms": generator.random() < 0.7,
         "size": generator.choice((16, 32)), "session_size": generator.choice((16, 32)),
         "service_size": generator.choice((16, 32)),
         "salt": generator.choice((None, b"", b"salt", draw(1_024), draw(40))),
@@ -457,10 +585,12 @@ def loose_change(kind: str, parts: dict) -> None:
         "time": lambda: generator.choice((None, 0, SECOND, NOW, END - SECOND)),
         "code": lambda: generator.choice((None, 6, 24, 25, 68)),
         "client_realm": lambda: generator.choice((None, b"", b"OTHER", draw(3))),
-        "client": lambda: generator.choice((None, b"", b"someone")),
+        "client": lambda: generator.choice((None, [], [b"someone"], [b"alice", b"admin"])),
         "ticket": lambda: generator.choice((None, b"", draw(200))),
         "nonce": lambda: generator.choice((None, 0, 2 ** 31 - 1)),
         "session": lambda: generator.choice((None, draw(16), draw(32))),
+        "flags": lambda: generator.choice((None, 0, 0x10000)),
+        "confirmed": lambda: generator.choice((None, b"", draw(150))),
         "realm": lambda: generator.choice((b"", b"OTHER", b"krbtgt")),
         "service": lambda: generator.choice(([], [b"krbtgt", b"OTHER"], [b"cifs", b"server"])),
         "methods": lambda: generator.choice((None, reference.sequence(), draw(30))),
@@ -501,10 +631,7 @@ def random_records():
                 parts["subkey"] = generator.choice((None, draw(16), draw(32)))
 
         logon.kdc.change = logon.server.change = change
-        record, outcome = play(logon)
-        if outcome[0] != "Finished":
-            raise RuntimeError(f"a logon that nothing disturbs ends with {outcome}")
-        yield record
+        yield finished(logon)
 
 
 def disturbed_records():
@@ -531,7 +658,7 @@ def clock_records():
         record, outcome = play(with_change(logon, "error", set_parts(time=END - SECOND)))
         ends.add(outcome)
         yield record
-    if ends != {("Finished", "None", 0, b""), ("Timed_Request", "Refused", 37, b"")}:
+    if ends != {FINISHED, ("Timed_Request", "Refused", 37, b"")}:
         raise RuntimeError(f"the last second of the calendar leads to {ends}")
 
 
@@ -577,8 +704,8 @@ def altered(record: str):
 def main() -> None:
     whole = play(new_logon())[0]
     changes = list(altered(whole))
-    cases = [*fault_records(), *clock_records(), *name_records(), *random_records(),
-             *disturbed_records()]
+    cases = [*fault_records(), *name_change_records(), *limit_records(), *clock_records(),
+             *name_records(), *random_records(), *disturbed_records()]
     count = os.cpu_count() or 1
     with concurrent.futures.ThreadPoolExecutor(count) as pool:
         for part, result in [(cases[at::count], pool.submit(run, cases[at::count]))
