@@ -4418,6 +4418,27 @@ keys, with 27 sensitivity checks, including each of the twelve published keys
 under the other two labels. A changed-line AdaMutant run detected all 64
 mutants and marks none.
 
+## SHA-1, HMAC-SHA1 and PBKDF2 (`SMB.SHA1`)
+
+The parts of Kerberos' AES encryption types (RFC 3962) that rest on SHA-1.
+`Hash` and `HMAC` take up to a frame's length, `PBKDF2` a salt of up to
+1,024 bytes and a key of 1 to 64. Their contracts state those bounds and
+nothing about the values. Nothing in the library calls them yet.
+
+```sh
+gnatprove -P proof.gpr -u smb-sha1.adb --mode=all --level=2 --proof=progressive --report=fail --steps=1000000 --checks-as-errors=on --prover=cvc5,z3,altergo -j12
+```
+
+GNATprove 16.1.0 on Windows proved all **88 checks** (12 flow, 76 prover) in
+19 seconds, with nothing justified and no `pragma Assume`. On the first
+version it found that the last index of a block could pass `Natural'Last`
+when the message ends there. `test_suite` checks 31 published values (FIPS
+180-4, RFC 2202, RFC 6070 without its case of 16,777,216 iterations, and the
+PBKDF2 outputs of RFC 3962), and `sha1_conformance.py` compares 2,031
+fixtures with Python's `hashlib` and `hmac`, with 8 sensitivity checks. In
+the library build a password's key takes about 8 ms at Kerberos' default of
+4,096 iterations, and 0.2 s at 100,000.
+
 ## GNATprove 16.1.0
 
 The proof moves from gnatprove 14.1.1 (with GNAT 14.2.1 and gprbuild 25.0.1)

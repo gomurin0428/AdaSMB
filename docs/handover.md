@@ -102,6 +102,7 @@ of date.
 | after 0.4.0 | AES-GMAC signing only when the caller allows it (CVE-2026-126983) | merged (#172) |
 | after 0.4.0 | An empty DNS name sent as one NUL in the NTLM challenge (Samba 4.11 and 4.13 without a DNS domain) | merged (#173) |
 | after 0.4.0 | Release 0.5.0 (`alire.toml`, tag, GitHub release); callers in Ada 2012 can use the library again | merged (#174) |
+| after 0.5.0 | Kerberos phase 2: SHA-1, HMAC-SHA1 and PBKDF2 (`SMB.SHA1`) | merged (#176) |
 
 * Mutation testing: [AdaMutant](https://github.com/gomurin0428/AdaMutant)
   came in with #103. The first full run over `src/*.adb` was triaged in
@@ -176,6 +177,15 @@ SESSION_SETUP response, with the NTLM ExportedSessionKey and the session's
 final preauth hash. The tests use Microsoft's twelve published 3.1.1 keys;
 the same posts also give 3.0 and ApplicationKey vectors, which this API
 deliberately cannot produce.
+
+## SHA-1, HMAC-SHA1 and PBKDF2 (#176)
+
+`SMB.SHA1` is phase 2 of [kerberos-design.md](kerberos-design.md), apart from
+`SMB.Crypto` so that its proof stays small. HMAC keeps the two hash states
+that a key leads to, so PBKDF2 pads the key once and then takes two
+compressions per iteration and output block. `make sha1-test` compares the
+three with Python's `hashlib`. The unit tests of the Kerberos primitives are
+in `Kerberos_Crypto_Tests`, which `test_suite kerberos-crypto` runs alone.
 
 ## AES-128-CCM (#118)
 

@@ -45,6 +45,7 @@ with Core_Client_Tests;
 with Core_Query_Tests;
 with Core_Resize_Tests;
 with Credit_Tests;
+with Kerberos_Crypto_Tests;
 with Engine_Fixtures;
 with SMB.Heap_Owner_Tests;
 
@@ -12375,7 +12376,8 @@ begin
                  and then Ada.Command_Line.Argument (1) /= "core-client"
                  and then Ada.Command_Line.Argument (1) /= "core-query"
                  and then Ada.Command_Line.Argument (1) /= "core-resize"
-                 and then Ada.Command_Line.Argument (1) /= "credits")
+                 and then Ada.Command_Line.Argument (1) /= "credits"
+                 and then Ada.Command_Line.Argument (1) /= "kerberos-crypto")
       then
          raise Program_Error with "unknown unit-test selection";
       end if;
@@ -12393,6 +12395,8 @@ begin
          Core_Resize_Tests.Run;
       elsif Ada.Command_Line.Argument (1) = "credits" then
          Credit_Tests.Run;
+      elsif Ada.Command_Line.Argument (1) = "kerberos-crypto" then
+         Kerberos_Crypto_Tests.Run;
       elsif Ada.Command_Line.Argument (1) = "async-responses" then
          Async_Engine_Tests.Run;
          Ada.Text_IO.Put_Line ("AdaSMB async response tests passed");
@@ -12508,6 +12512,7 @@ begin
    Core_Query_Tests.Run;
    Core_Resize_Tests.Run;
    Credit_Tests.Run;
+   Kerberos_Crypto_Tests.Run;
    SMB.Heap_Owner_Tests.Run;
    Test_Text_And_Wire;
    Test_UTF8_To_UTF16_Specification;

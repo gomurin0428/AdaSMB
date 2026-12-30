@@ -182,6 +182,7 @@ make cmac-test              # Python の cryptography と AES-128-CMAC の差分
 make ccm-test               # Python の cryptography と AES-CCM（128・256 ビット鍵）の差分試験
 make gcm-test               # Python の cryptography と AES-GCM（128・256 ビット鍵）の差分試験
 make kdf-test               # Python の cryptography と SMB 3.1.1 の鍵導出の差分試験
+make sha1-test              # Python の hashlib と SHA-1・HMAC-SHA1・PBKDF2（Kerberos 用）の差分試験
 make signing-test           # SMB 2.1・3.1.1（CMAC と GMAC）の署名の組立て・改ざん拒否を Python と照合
 make clock-test             # FILETIME の全暦日・秒・100ns 端数を Python と照合
 make check                  # warnings-as-errors と依存関係検査（stack-check を含む）
@@ -312,6 +313,13 @@ SP 800-108）を同じパッケージの `KBKDFHMAC` と比較します。Micros
 いる 3.1.1 の署名鍵・暗号化鍵・復号鍵 12 個、全ビット 0 と全ビット 1 の入力、
 シード固定の乱数のセッション鍵と preauth ハッシュを、3 つのラベルすべてで、
 16 バイト鍵と AES-256 用の 32 バイト鍵の両方について検査します。
+
+`make sha1-test` は SHA-1、HMAC-SHA1、PBKDF2 を Python の `hashlib`・`hmac` と
+比較します。RFC 2202 と RFC 6070 の試験値、200 バイトまでのすべての長さと
+フレーム上限までの大きなブロック境界前後の長さ、導出する鍵のすべての長さ、
+シード固定の乱数のパスワードと salt を検査します。
+[docs/kerberos-design.md](docs/kerberos-design.md) で計画している Kerberos の
+ログオンのための部品で、ライブラリはまだ使っていません。
 
 example はホスト、share、パスを引数に取れますが、パスワードを引数に
 取りません。`SMB_USER`、`SMB_DOMAIN`、`SMB_PASSWORD` 環境変数を使います。

@@ -7,6 +7,7 @@ with SMB.AES.CMAC;
 with SMB.AES.GCM;
 with SMB.Crypto;
 with SMB.KDF;
+with SMB.SHA1;
 with SMB.Core_NTLM;
 with SMB.Core_Negotiate;
 with SMB.Core_Wire;
@@ -559,6 +560,68 @@ procedure Crypto_Probe is
       end loop;
    end Check_HMAC;
 
+   --  SHA-1 of Data and HMAC-SHA1 of it under Key, at the lower bounds 1 (as
+   --  Hex gives them) and 0, and with both ending at Natural'Last.
+   procedure Check_SHA1 (Key, Data, Digest, MAC : SMB.Bytes) is
+
+      procedure Check (Input_Key, Input_Data : SMB.Bytes) is
+      begin
+         if SMB.SHA1.Hash (Input_Data) /= Digest then
+            raise Program_Error with "SHA-1 mismatch";
+         end if;
+         if SMB.SHA1.HMAC (Input_Key, Input_Data) /= MAC then
+            raise Program_Error with "HMAC-SHA1 mismatch";
+         end if;
+      end Check;
+
+      procedure Check_At (Key_First, Data_First : Natural) is
+         Input_Key, Input_Data : Bytes_Access := null;
+      begin
+         Input_Key := new SMB.Bytes (Key_First .. Key_First + (Key'Length - 1));
+         Input_Data :=
+           new SMB.Bytes (Data_First .. Data_First + (Data'Length - 1));
+         Input_Key.all := Key;
+         Input_Data.all := Data;
+         Check (Input_Key.all, Input_Data.all);
+         Free_Bytes (Input_Data);
+         Free_Bytes (Input_Key);
+      exception
+         when others =>
+            Free_Bytes (Input_Data);
+            Free_Bytes (Input_Key);
+            raise;
+      end Check_At;
+
+      function At_The_End (Length : Natural) return Natural is
+        (if Length = 0 then Natural'Last else Natural'Last - (Length - 1));
+   begin
+      Check (Key, Data);
+      Check_At (0, 0);
+      Check_At (At_The_End (Key'Length), At_The_End (Data'Length));
+   end Check_SHA1;
+
+   --  PBKDF2 of the length of Expected. Password, Salt and the output are at
+   --  the lower bound 1 and then end at Natural'Last.
+   procedure Check_PBKDF2
+     (Password, Salt : SMB.Bytes; Iterations : Positive; Expected : SMB.Bytes)
+   is
+      subtype Low is Positive range 1 .. Expected'Length;
+      subtype High is Positive range
+        Natural'Last - (Expected'Length - 1) .. Natural'Last;
+      Key : SMB.Bytes (Low) := (others => 16#A5#);
+      High_Key : SMB.Bytes (High) := (others => 16#A5#);
+      High_Password : constant SMB.Bytes
+        (Natural'Last - Password'Length .. Natural'Last - 1) := Password;
+      High_Salt : constant SMB.Bytes
+        (Natural'Last - Salt'Length .. Natural'Last - 1) := Salt;
+   begin
+      SMB.SHA1.PBKDF2 (Password, Salt, Iterations, Key);
+      SMB.SHA1.PBKDF2 (High_Password, High_Salt, Iterations, High_Key);
+      if Key /= Expected or else High_Key /= Expected then
+         raise Program_Error with "PBKDF2 mismatch";
+      end if;
+   end Check_PBKDF2;
+
    procedure Check_MIC (Key : SMB.Bytes; From_Server : Boolean;
                         Expected : SMB.Bytes) is
    begin
@@ -727,6 +790,14 @@ begin
               Check_HMAC
                 (Hex (Field (2)), Hex (Field (3)),
                  Hex (Field (4)), Hex (Field (5)));
+            elsif Field (1) = "H1" then
+               Check_SHA1
+                 (Hex (Field (2)), Hex (Field (3)),
+                  Hex (Field (4)), Hex (Field (5)));
+            elsif Field (1) = "P" then
+               Check_PBKDF2
+                 (Hex (Field (2)), Hex (Field (3)),
+                  Positive'Value (Field (4)), Hex (Field (5)));
             elsif Field (1) = "M" then
                if Field (5) /= "-" then
                   raise Program_Error with "invalid MIC fixture";
