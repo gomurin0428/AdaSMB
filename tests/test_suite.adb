@@ -139,6 +139,7 @@ procedure Test_Suite is
       Check ("user", "", "", SMB.Unsupported_Feature, Host => "");
       Check ("user", "", "", SMB.Unsupported_Feature, Host => Invalid_UTF8);
       Check ("user", "", "", SMB.Unsupported_Feature, Host => Nul);
+      Check ("", "", "", SMB.Unsupported_Feature, Host => "");
    end Test_Authentication_Preflight;
 
    procedure Test_NTLM_Uppercase is
@@ -4952,6 +4953,8 @@ procedure Test_Suite is
                    Host => "", Want => SMB.Unsupported_Feature);
             Check (Expected'Length + 1, Rebased, True,
                    Host => Invalid_UTF8, Want => SMB.Unsupported_Feature);
+            Check (Expected'Length + 1, Rebased, True, User => "",
+                   Host => "", Want => SMB.Unsupported_Feature);
             Check (Expected'Length + 1, Rebased, True,
                    Token => SMB.Bytes'(0 .. 15 => 0),
                    Want => SMB.Invalid_Encoding);
@@ -6467,6 +6470,7 @@ procedure Test_Suite is
             Used : out Natural;
             Result : out SMB.Core_Status;
             Host : String := "files";
+            Random : SMB.Bytes := Nonce;
             Install_Key_First : Boolean := False)
          is
             Edge_State : SMB.Engine.Engine_State;
@@ -6494,7 +6498,7 @@ procedure Test_Suite is
             end if;
             Output := (others => 16#EE#);
             SMB.Core_Client.Prepare_Authenticate
-              (Edge_Value, Edge_State, User, Password, Domain, Host, Nonce, 0,
+              (Edge_Value, Edge_State, User, Password, Domain, Host, Random, 0,
                Output, Used, Result);
             if Result /= SMB.Ok then
                Assert
@@ -6555,6 +6559,7 @@ procedure Test_Suite is
             Exact : SMB.Bytes (0 .. Size - 1);
             Short : SMB.Bytes (0 .. Size - 2);
             Tiny : SMB.Bytes (0 .. 62);
+            High : SMB.Bytes (Natural'Last - 63 .. Natural'Last);
          begin
             Authenticate_Into
               ("User", "Password", "Domain", Exact, Edge_Used, Status);
@@ -6568,6 +6573,10 @@ procedure Test_Suite is
               ("User", "Password", "Domain", Tiny, Edge_Used, Status);
             Assert (Status = SMB.Resource_Limit,
                     "authenticate into less than a header");
+            Authenticate_Into
+              ("User", "Password", "Domain", High, Edge_Used, Status);
+            Assert (Status = SMB.Resource_Limit,
+                    "authenticate output at the top of Natural");
          end;
          Authenticate_Into (Limit, "Password", "Domain", Probe, Edge_Used, Status);
          Assert (Status = SMB.Ok, "user at the length limit");
@@ -6593,6 +6602,14 @@ procedure Test_Suite is
            ("User", "Password", "Domain", Probe, Edge_Used, Status,
             Host => "");
          Assert (Status = SMB.Unsupported_Feature, "empty host");
+         for Length in 7 .. 9 loop
+            Authenticate_Into
+              ("User", "Password", "Domain", Probe, Edge_Used, Status,
+               Random => SMB.Bytes'(1 .. Length => 16#AA#));
+            Assert
+              (Status = (if Length = 8 then SMB.Ok else SMB.Resource_Limit),
+               "nonce of" & Length'Image & " bytes");
+         end loop;
          Authenticate_Into
            ("User", "Password", "Domain", Probe, Edge_Used, Status,
             Install_Key_First => True);
