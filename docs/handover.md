@@ -121,10 +121,15 @@ of date.
 * Mutation testing: [AdaMutant](https://github.com/gomurin0428/AdaMutant)
   came in with #103. The first full run over `src/*.adb` was triaged in
   #104 to #111, so `main` had no known surviving mutants after #112. Since
-  #137 a person judges the survivors, by the triage rules below. Of the
-  Kerberos pull requests, #176 left 15 and #177 left 7, none of which changes
-  a result; #185 says why. The runs of #178 to #184 had not ended on
-  2026-12-31. Their `mutation-report` artifacts are still to be judged.
+  #137 a person judges the survivors, by the triage rules below. #185 judges
+  those of #176 and #177, and #187 those of #178 to #184. Six of the 120
+  showed a gap in the tests, which is closed. One leaves a copy of a session
+  key in memory, which no test and no proof can see. The others change no
+  result. The runs of #178 and #179 reached the limit of 200 minutes with 245
+  and 343 mutants still to be tried. They are left to the weekly run, which has
+  failed since 2026-11-21, because `actions/cache/save` does not save the proof
+  cache that its shards need. The run of #186 had not ended on 2026-12-31. Its
+  `mutation-report` artifact is still to be judged.
 
 ## AES-128 (#113)
 

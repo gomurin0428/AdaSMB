@@ -416,7 +416,8 @@ package body Kerberos_Exchange_Tests is
       end loop;
    end Test_Buffers;
 
-   --  Which secrets the memory of Item holds
+   --  Which secrets the memory of Item holds, and that Erase leaves nothing of
+   --  an error
    procedure Test_Erase (Item : in out KDC.Exchange) is
       Memory : SMB.Bytes (0 .. Item'Size / 8 - 1)
       with Import, Volatile, Address => Item'Address;
@@ -485,6 +486,16 @@ package body Kerberos_Exchange_Tests is
          and then not Holds (Hex (Kerberos_Recorded.Service_Key))
          and then not Holds (Hex (Kerberos_Recorded.Logon_Subkey))
          and then not Holds (Subkey), "keys after Erase");
+
+      Go_To (Item, KDC.First_Request);
+      Take (Item, Locked);
+      Check
+        (KDC.Error_Code (Item) = 18
+         and then KDC.Error_Status (Item) = 16#C000_0234#, "an error");
+      KDC.Erase (Item);
+      Check
+        (KDC.Error_Code (Item) = 0 and then KDC.Error_Status (Item) = 0,
+         "an error after Erase");
    end Test_Erase;
 
    procedure Run is

@@ -493,6 +493,15 @@ package body Kerberos_Logon_Tests is
            (Good (Nt_Status => SMB.Status_Pending), SMB.Invalid_Protocol, 0,
             "interim");
          Check_Read ((1 .. 63 => 0), SMB.Invalid_Length, 0, "too short");
+         Check_Read ((1 .. 0 => 0), SMB.Invalid_Length, 0, "empty");
+         Check_Read
+           (Response (Message_Id, Token) (0 .. 63), SMB.Invalid_Length, 0,
+            "only a header");
+         Check_Read
+           (Response (Message_Id + 1, Token) (0 .. 63),
+            SMB.Correlation_Error, 0, "only a header, with another message id");
+         Check_Read
+           (Changed (36, 5), SMB.Ok, SMB.Success, "any tree id");
          Check_Read
            (Response (Message_Id + 1, Token), SMB.Correlation_Error, 0,
             "message id");
@@ -508,6 +517,10 @@ package body Kerberos_Logon_Tests is
            (State, 3, True, True, Message_Id, Expected, Status);
          Check_Read
            (Good, SMB.Invalid_State_Status, 0, "another request");
+         Begin_Logon (SMB.SMB2_Dialect_0311);
+         SMB.Engine.Invalidate (State, Status);
+         Check_Read
+           (Good, SMB.Invalid_State_Status, 0, "the connection is gone");
       end;
    end Test_Engine;
 
