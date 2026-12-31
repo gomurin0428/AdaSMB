@@ -495,6 +495,12 @@ package body Kerberos_Logon_Tests is
          Check_Read ((1 .. 63 => 0), SMB.Invalid_Length, 0, "too short");
          Check_Read ((1 .. 0 => 0), SMB.Invalid_Length, 0, "empty");
          Check_Read
+           (Response (Message_Id, Token) (0 .. 63), SMB.Invalid_Length, 0,
+            "only a header");
+         Check_Read
+           (Response (Message_Id + 1, Token) (0 .. 63),
+            SMB.Correlation_Error, 0, "only a header, with another message id");
+         Check_Read
            (Changed (36, 5), SMB.Ok, SMB.Success, "any tree id");
          Check_Read
            (Response (Message_Id + 1, Token), SMB.Correlation_Error, 0,

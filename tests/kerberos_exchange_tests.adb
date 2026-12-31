@@ -266,15 +266,14 @@ package body Kerberos_Exchange_Tests is
         (KDC.First_Request,
          Replaced (Error, Hex ("a603020119"), Hex ("a603020106")),
          KDC.Refused, 6);
+      Check_Failure
+        (KDC.First_Request, Locked, KDC.Refused, 18,
+         Nt_Status => 16#C000_0234#);
       --  The number of KERB_ERR_TYPE_EXTENDED
       Check_Failure
         (KDC.First_Request,
          Replaced (Locked, Hex ("a103020103a2"), Hex ("a103020102a2")),
          KDC.Refused, 18);
-      Check_Failure
-        (KDC.First_Request, Locked, KDC.Refused, 18,
-         Nt_Status => 16#C000_0234#);
-      --  Another failure, for which the NTSTATUS above no longer counts
       Check_Failure
         (KDC.First_Request,
          Replaced (Error, Hex ("a003020112a1"), Hex ("a003020117a1")),
@@ -417,7 +416,8 @@ package body Kerberos_Exchange_Tests is
       end loop;
    end Test_Buffers;
 
-   --  Which secrets the memory of Item holds
+   --  Which secrets the memory of Item holds, and that Erase leaves nothing of
+   --  an error
    procedure Test_Erase (Item : in out KDC.Exchange) is
       Memory : SMB.Bytes (0 .. Item'Size / 8 - 1)
       with Import, Volatile, Address => Item'Address;
@@ -486,6 +486,16 @@ package body Kerberos_Exchange_Tests is
          and then not Holds (Hex (Kerberos_Recorded.Service_Key))
          and then not Holds (Hex (Kerberos_Recorded.Logon_Subkey))
          and then not Holds (Subkey), "keys after Erase");
+
+      Go_To (Item, KDC.First_Request);
+      Take (Item, Locked);
+      Check
+        (KDC.Error_Code (Item) = 18
+         and then KDC.Error_Status (Item) = 16#C000_0234#, "an error");
+      KDC.Erase (Item);
+      Check
+        (KDC.Error_Code (Item) = 0 and then KDC.Error_Status (Item) = 0,
+         "an error after Erase");
    end Test_Erase;
 
    procedure Run is
