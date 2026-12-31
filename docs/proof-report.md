@@ -4648,6 +4648,59 @@ neither a token nor a key. What the answer says is not proved but tested:
 * `samba_integration.py` and `samba_dc_integration.py` passed with Samba 4.19.5,
   which does not look at the name.
 
+## AES on four blocks at once (`SMB.AES`)
+
+`SMB.AES` now works on eight 64-bit words that hold the bits of four blocks.
+The S-box is the circuit of J. Boyar and R. Peralta, "A New Combinational Logic
+Minimization Technique with Applications to Cryptology" (SEA 2010), with 32
+products and 83 sums, and the round keys stand in the schedule in the same
+form. `Encrypt_Four` is new; `Key_Stream` in `SMB.AES.CCM` and `SMB.AES.GCM`
+calls it with four counter blocks. The proof target is still the absence of
+run-time errors, the `Ready` contracts, and in CCM and GCM the zeros after a
+rejected tag. That the result is AES comes from the tests.
+
+```sh
+gnatprove -P proof.gpr -u smb-aes.adb smb-aes-cmac.adb smb-aes-ccm.adb smb-aes-gcm.adb smb-kerberos_crypto.adb smb-core_transform.adb --mode=all --level=2 --proof=progressive --report=statistics --steps=1000000 --checks-as-errors=on --prover=cvc5,z3,altergo -j12
+```
+
+GNATprove 16.1.0 on Windows proved all **835 checks** of the six units in 106
+seconds, with nothing justified and no `pragma Assume`. No check of the AES
+units took more than 0.1 seconds or 913 steps. Before, `smb-aes.adb` and
+`smb-kerberos_crypto.adb` alone took 88 seconds there. On the Mac `smb-aes.adb`
+took 8.5 minutes, and its hardest check 14 seconds: the range check where the
+S-box put bit planes back into bytes, which the new code does not have.
+
+* `aes_conformance.py` has the same 2,701 fixtures. For each of them
+  `crypto_probe` now also calls `Encrypt_Four` with the plaintext in each of the
+  four places beside three other blocks, and compares all four results.
+* `test_suite` adds the four blocks of SP 800-38A F.1.1 and F.1.5, one by one
+  and at once.
+* The comparison tests of CMAC (1,073 fixtures), CCM (710), GCM (909, and 368 of
+  GMAC), the signatures (6,473) and Kerberos' encryption (2,287) passed
+  unchanged, and so did `samba_integration.py` with Samba 4.19.5 in the six
+  forms that CI runs.
+* Each of the 108 named gates of the circuit was replaced by each of the two
+  other operations, and the outputs got an "or" for a "xor" or lost their "not".
+  The AES comparison found all but one of these 223 variants: "or" for "xor" in
+  T37, which gives the same S-box for all 256 bytes.
+* Of 82 other mistakes in `SMB.AES`, `SMB.AES.CCM` and `SMB.AES.GCM` (a mask, a
+  distance, a rotation, a step left out, a block or a counter confused) the
+  comparisons found all but three, which change no result. One numbers the
+  columns differently, on the way in and on the way out. The other two only
+  touch the places that `Decrypt` leaves empty.
+* The deepest static call chains on Windows in the default build: `Encrypt`
+  1,184 bytes (704 before), `Expand_Key` 1,536 (944), `CMAC.MAC` 2,784 (1,472),
+  `GCM.Open` 3,200 (1,728), `CCM.Open` 3,168 (1,904). Of the public calls only
+  `Authenticate_Kerberos` needs more than before, 73,328 bytes instead of
+  72,016.
+* Milliseconds for 960 KiB on Windows with GNAT 16.1.0, the least of five runs:
+
+  | | default build | before | `-O2` | before |
+  | --- | --- | --- | --- | --- |
+  | CMAC | 60 | 682 | 19 | 424 |
+  | GCM | 47 | 710 | 14 | 422 |
+  | CCM | 88 | 1,359 | 24 | 834 |
+
 ## GNATprove 16.1.0
 
 The proof moves from gnatprove 14.1.1 (with GNAT 14.2.1 and gprbuild 25.0.1)

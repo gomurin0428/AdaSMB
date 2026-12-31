@@ -128,6 +128,21 @@ package body SMB.AES.GCM is
      with Pre => Value < 2**24,
        Post => True;
 
+   --  The encrypted counter blocks First to First + 3.
+   function Key_Stream
+     (Schedule : Key_Schedule; Nonce : Nonce_96; First : Natural)
+      return Four_Blocks
+     with Pre => Ready (Schedule) and then First < 2**24 - 3,
+       Post => True
+   is
+      Blocks : Four_Blocks :=
+        (Counter_Block (Nonce, First), Counter_Block (Nonce, First + 1),
+         Counter_Block (Nonce, First + 2), Counter_Block (Nonce, First + 3));
+   begin
+      Encrypt_Four (Schedule, Blocks);
+      return Blocks;
+   end Key_Stream;
+
    --  Encrypts or decrypts Data in place with the counter blocks from 2 on,
    --  and returns the tag: GHASH of the associated data, the ciphertext
    --  (Data after encryption, or before decryption) and their lengths in
@@ -146,7 +161,9 @@ package body SMB.AES.GCM is
    is
       H : constant Element := To_Element (Encrypt (Schedule, (others => 0)));
       State : Element := (0, 0);
-      Stream : Block;
+      --  Counter block Counter is Stream ((Counter - 1) mod 4).
+      Stream : Four_Blocks := Key_Stream (Schedule, Nonce, 1);
+      Mask : constant Block := Stream (0);
       Cipher : Block;
       Offset : Natural := 0;
       Counter : Natural := 2;
@@ -157,12 +174,14 @@ package body SMB.AES.GCM is
       Absorb_Bytes (State, H, AAD);
       while Offset < Data'Length loop
          Count := Natural'Min (Block'Length, Data'Length - Offset);
-         Stream := Encrypt (Schedule, Counter_Block (Nonce, Counter));
+         if (Counter - 1) mod 4 = 0 then
+            Stream := Key_Stream (Schedule, Nonce, Counter);
+         end if;
          --  GHASH pads the last block of ciphertext with zeros.
          Cipher := (others => 0);
          for J in 0 .. Count - 1 loop
             Input := Data (Data'First + Offset + J);
-            Output := Input xor Stream (J);
+            Output := Input xor Stream ((Counter - 1) mod 4) (J);
             Data (Data'First + Offset + J) := Output;
             Cipher (J) := (if Decrypt then Input else Output);
          end loop;
@@ -176,8 +195,7 @@ package body SMB.AES.GCM is
       Absorb
         (State, H,
          To_Block ((8 * Word (AAD'Length), 8 * Word (Data'Length))));
-      Tag := To_Block
-        (State xor To_Element (Encrypt (Schedule, Counter_Block (Nonce, 1))));
+      Tag := To_Block (State xor To_Element (Mask));
    end Transform;
 
    procedure Seal
