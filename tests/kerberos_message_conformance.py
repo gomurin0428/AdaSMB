@@ -316,6 +316,9 @@ def writing_fixtures():
             yield from written(b"user", b"REALM", b"host", b"ticket", drawn_bytes(size), Drawn(data))
     # Lengths of three bytes
     yield from written(b"user", b"REALM", b"host", drawn_bytes(70_000), drawn_bytes(32), drawn())
+    # User principal names, and an @ where it means nothing
+    for user in (b"alice@mail.test", b"@", b"@alice", b"alice@", b"alice?mail.test"):
+        yield from written(user, b"RE@LM", b"ho@st", b"ticket", drawn_bytes(32), drawn())
 
 
 def written(user: bytes, realm: bytes, host: bytes, ticket: bytes, key: bytes, random_part: Drawn):

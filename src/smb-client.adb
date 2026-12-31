@@ -965,7 +965,8 @@ package body SMB.Client is
               & Another_Realm (Realm);
          when SMB.Core_KDC.Other_User =>
             raise SMB.Authentication_Error with
-              "the KDC answers for another user";
+              "the KDC answers for another user and does not confirm the "
+              & "request; give the account's own name";
          when SMB.Core_KDC.No_AES_Key =>
             raise SMB.Authentication_Error with
               "the KDC offers no AES encryption for the user's account";

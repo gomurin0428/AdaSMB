@@ -19,6 +19,7 @@ Add-ADGroupMember 'Protected Users' guarded
 # The salt of the password's key keeps the first name.
 Set-ADUser oldname -SamAccountName newname
 Set-ADUser dotted -UserPrincipalName first.last@ad.adasmb.test
+Set-ADUser alice -UserPrincipalName alice.miller@mail.test
 Set-ADUser aes128 -KerberosEncryptionType AES128
 Set-ADUser easyaes -KerberosEncryptionType AES128, AES256
 'easy', 'easyaes' | ForEach-Object { Set-ADAccountControl $_ -DoesNotRequirePreAuth $true }

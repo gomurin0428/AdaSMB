@@ -445,8 +445,16 @@ package body SMB.Core_Kerberos is
         (Buffer, Room, Field, DER.Integer_Tag, DER.Integer_Content (Value));
    end Put_Number;
 
-   --  PrincipalName: Service and Name (NT-SRV-INST, 2), or without a Service
-   --  the user Name (NT-PRINCIPAL, 1).
+   --  The type of a PrincipalName (RFC 4120 6.2): NT-SRV-INST for Service and
+   --  Name, and without a Service NT-PRINCIPAL for the user Name. One with an
+   --  @ is a user principal name, which goes to the KDC as an NT-ENTERPRISE
+   --  name (RFC 6806 5).
+   function Name_Type (Service, Name : SMB.Bytes) return Natural is
+     (if Service'Length > 0 then 2
+      elsif (for some Value of Name => Value = Character'Pos ('@')) then 10
+      else 1);
+
+   --  PrincipalName: Service and Name, or without a Service the user Name
    procedure Put_Name
      (Buffer : in out SMB.Bytes;
       Room : in out DER.Space;
@@ -471,7 +479,7 @@ package body SMB.Core_Kerberos is
       end if;
       DER.Wrap (Buffer, Room, DER.Sequence_Tag, Before);
       DER.Wrap (Buffer, Room, DER.Context (1), Before);
-      Put_Number (Buffer, Room, 0, (if Service'Length > 0 then 2 else 1));
+      Put_Number (Buffer, Room, 0, Name_Type (Service, Name));
       DER.Wrap (Buffer, Room, DER.Sequence_Tag, Before);
       DER.Wrap (Buffer, Room, DER.Context (Field), Before);
    end Put_Name;

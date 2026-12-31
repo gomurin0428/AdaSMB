@@ -90,13 +90,19 @@ show. These work:
 
 These do not:
 
-* A user principal name with its suffix, such as `alice@ad.example.com`
-  (error 6). The part before the `@` works if the suffix is the realm's name.
-  With any other suffix only the account's name does.
 * A server in the child domain for a user of the parent, and the other way
   round: the message names the server's realm, see [Later](#later).
 * A domain that requires FAST, an account that needs a smart card, and an
   account whose AS-REP comes in RC4: see [Errors](#errors).
+
+A user principal name such as `alice@ad.example.com` got error 6 there, because
+AdaSMB sent it like the name of an account. It now sends it as a name of another
+type (see [the rules](#the-exchange-with-the-kdc)). In the trial, a script that
+did so got the right answers from Windows: the salt of a user of the domain, and
+for a user of the child domain error 68 with that domain's name. AdaSMB itself
+has logged on that way only to Samba since, also with a suffix that is not the
+realm's name. The cases for Windows are in `tests/windows_dc_integration.py`,
+but have not been run.
 
 Before it was written, on 2026-12-30, a Python prototype that takes only AES,
 HMAC, PBKDF2, CMAC and the AEAD modes from a library was tried with:
@@ -143,9 +149,10 @@ RFC 4120 over TCP port 88, one connection per request. A message has a
    confirm the request (RFC 6806 11), here and in step 3.
 2. KRB-ERROR 25 (preauthentication required). Its ETYPE-INFO2 names the
    encryption type, the salt and the iteration count, and its `stime` the
-   KDC's time. Without a salt it is the realm and the user name, and
-   without a count 4,096. An account that needs no preauthentication gets
-   its AS-REP here, and that names them instead.
+   KDC's time. Without a count it is 4,096. Without a salt it is the realm
+   and the user name as the caller gave them, which then have to be the
+   account's own; Windows and Samba send a salt. An account that needs no
+   preauthentication gets its AS-REP here, and that names them instead.
 3. AS-REQ with the time encrypted under the password's key (key usage 1).
 4. AS-REP (key usage 3): the ticket for the realm, its session key and, if
    the KDC confirms requests, a checksum of the one it has received (key
@@ -162,6 +169,15 @@ Rules:
   ticket that is `krbtgt/<realm>`, with the realm that the answer names:
   asked for the NetBIOS name, Samba answers with the DNS name. The server's
   ticket must come from that realm.
+* **The type of the user's name** is NT-PRINCIPAL. One with an `@` is a user
+  principal name and goes to the KDC whole, as an NT-ENTERPRISE name (RFC 6806
+  5). The domain controller decides whose it is. By MS-KILE 3.3.5.6.1 and
+  MS-ADTS 3.1.1.13.7 that is the account with this user principal name, or if
+  there is none, the one whose name stands before the `@`, whatever follows it.
+  So `alice@partner.example` can log on the realm's own `alice`. Samba 4.19.5
+  takes the name before the `@` only if its own domain's name follows. The realm
+  stays the one that the caller gives, because the suffix of a user principal
+  name need not be a domain's name.
 * **The user and the realm.** The KDC may correct their names, and the AS-REP
   alone does not tell that from a request that somebody changed on its way.
   With the password's key it opens for every account that has the same
@@ -171,7 +187,7 @@ Rules:
   ticket's flags that it can do so must have done it. From any other KDC the
   client accepts the names that it asked for, in any letter case of A to Z,
   but neither the DNS name of the realm for its NetBIOS name nor the account's
-  name for an alias.
+  name for a user principal name or an alias.
 * The encryption type of that part and of the session key must be ones that
   were offered. The KDC chooses the ticket's own type by the server's key,
   and the client never looks at it.
@@ -337,6 +353,8 @@ procedure Authenticate_Kerberos
 function Last_Kerberos_Error (Client : Connection) return Natural;
 ```
 
+* `User` is the account's name or, with a `KDC` that confirms requests, its user
+  principal name.
 * `Realm` is the domain's DNS name, in any letter case. The NetBIOS name
   will do with a `KDC` that confirms requests, but is weaker: see the security
   notes.
@@ -428,9 +446,6 @@ Each phase is one or more pull requests, each with its proofs passing.
 
 * Logging on again on the same connection when the ticket ends.
 * The second try after error 37.
-* A user principal name with its suffix. It goes to the KDC as a name of
-  another type (NT-ENTERPRISE, RFC 6806 5), and Windows Server 2025 then answers
-  with the account's own name.
 * Accounts in another domain of the same forest (referrals).
 * A keytab, a ticket shared by several connections, the current Windows user
   through SSPI.
