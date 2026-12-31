@@ -485,7 +485,7 @@ Decisions worth keeping for phase 4:
 `SMB.AES.GCM` (`src/smb-aes-gcm.ads`, `src/smb-aes-gcm.adb`) has the same
 `Seal` and `Open` as `SMB.AES.CCM`, with a 12-byte nonce (`Nonce_96`) and a
 16-byte tag. Associated data and data may each be up to
-`Maximum_Frame_Size`. It proves with 126 checks in about 10 seconds.
+`Maximum_Frame_Size`. It proved with 126 checks in about 10 seconds then.
 
 * GHASH multiplied bit by bit (SP 800-38D algorithm 1) with masks, until
   #193 (below).
@@ -612,7 +612,7 @@ them up.
   vector instructions of it at `-O2`, SSE2 on x86-64 and NEON on ARM64, which
   every such processor has. `Bit_Mask` takes the bit from a table of constants
   because SSE2 cannot shift each word by a number of its own; with
-  `Shift_Right (Value, 31 - I)` the loop took almost three times as long.
+  `Shift_Right (Value, 31 - I)` GMAC took more than twice as long.
 * Milliseconds for 960 KiB at `-O2` with GNAT 16.1.0, on the Windows PC and
   on a Mac mini with an Apple M4:
 
@@ -621,8 +621,9 @@ them up.
   | GMAC | 2.4 | 8.0 | 2.0 | 7.1 |
   | GCM | 8.0 | 13.7 | 7.8 | 13.1 |
 
-  At `-O0` it takes as long as before (GMAC 20 ms). The table takes 2 KiB of
-  stack, and a message of 104 bytes is not slower for it either.
+  At `-O0` it takes as long as before (GMAC 20 ms). A message of 104 bytes is
+  not slower either. The table takes 2 KiB of stack: `Seal` needs 4,224 bytes
+  now, 2,176 before, and `Connect_Share` 93,104, 92,432 before.
 * **Integer multiplications** of 64-bit words that hold every fourth bit, as
   in BearSSL's `ghash_ctmul64`, are equally fast (GMAC 2.4 ms on the PC, 1.6
   on the Mac). They were tried first and dropped: the time of a multiplication

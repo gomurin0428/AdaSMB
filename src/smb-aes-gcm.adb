@@ -102,14 +102,12 @@ package body SMB.AES.GCM is
       16#0000_0080#, 16#0000_0040#, 16#0000_0020#, 16#0000_0010#,
       16#0000_0008#, 16#0000_0004#, 16#0000_0002#, 16#0000_0001#);
 
-   --  All ones if bit I of Value is set, else zero. The xor turns the bit
-   --  round; only from zero does "- 1" set the top bit, which the shift then
-   --  copies to all the others. There is no comparison, of which a compiler
-   --  may make a branch, and no shift by I, which not every processor has as
-   --  a vector instruction.
+   --  All ones if bit I of Value is set, else zero: only from zero does
+   --  "- 1" set the top bit, which the shift then copies to all the others.
+   --  There is no comparison, of which a compiler may make a branch, and no
+   --  shift by I, which not every processor has as a vector instruction.
    function Bit_Mask (Value : Word; I : Bit_Index) return Word is
-     (Interfaces.Shift_Right_Arithmetic
-        (((Value and Bit (I)) xor Bit (I)) - 1, 31))
+     (Interfaces.Shift_Right_Arithmetic (((not Value) and Bit (I)) - 1, 31))
      with Post => True;
 
    --  X times the element whose multiples H has: the sum of those for the
