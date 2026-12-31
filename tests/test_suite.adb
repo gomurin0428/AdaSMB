@@ -790,6 +790,9 @@ procedure Test_Suite is
                Data : SMB.Bytes (3 .. 2 + Length);
                Wire : Ada.Streams.Stream_Element_Array
                  (2 .. 5 + Offset (Length));
+               --  What a chunk holds after the bytes that came in
+               Tail : constant Ada.Streams.Stream_Element_Array (1 .. 64) :=
+                 (others => 16#11#);
             begin
                for I in 0 .. Length - 1 loop
                   Data (3 + I) := Pattern (I);
@@ -814,8 +817,8 @@ procedure Test_Suite is
                      At_Byte : Natural := Start;
                   begin
                      SMB.Core_Transport.Receive_Chunk
-                       (Wire (6 .. Wire'Last), Wire'Last, Into, At_Byte,
-                        Status);
+                       (Wire (6 .. Wire'Last) & Tail, Wire'Last, Into,
+                        At_Byte, Status);
                      Assert
                        (Status = SMB.Ok and then At_Byte = Start + Length
                         and then

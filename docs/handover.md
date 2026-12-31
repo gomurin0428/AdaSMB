@@ -2004,7 +2004,9 @@ opens a received one. It is a stateless SPARK unit, like
   whole message, say) in a body's `pragma Assert`: that would run it in
   production, which the run-time policy means to avoid. Find out first
   whether GNAT 16's assertion levels (a ghost level that is never
-  executed) can hold such proof-only steps.
+  executed) can hold such proof-only steps. (A block with
+  `pragma Assertion_Policy (Assert => Ignore)` holds them with every GNAT:
+  [#195](#a-transfers-data-at-run-time-195).)
 * Found in the review and fixed in #151: `Write_U64` kept a loop invariant over
   the whole of `Data` with `Data'Loop_Entry`, which ran in production too, and
   `Prepare_Header` is called on the whole output buffer. Preparing a header

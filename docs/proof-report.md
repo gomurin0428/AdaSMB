@@ -4779,7 +4779,7 @@ GNATprove 16.1.0 proved both units with nothing justified: the 1,517 checks of
 `SMB.Core_Client` in 25 minutes (Mac mini, M4) and the 200 of
 `SMB.Core_Transport` in 40 seconds (Windows).
 
-`test_suite` finds 33 of 48 single mistakes in the new loops. The other 15 only
+`test_suite` finds 34 of 49 single mistakes in the new loops. The other 15 only
 divide the work in another way (blocks of another length, fewer of them, or
 bytes copied twice) and change no result.
 
