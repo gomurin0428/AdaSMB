@@ -126,6 +126,7 @@ of date.
 | after 0.5.0 | The library is built with `-O2`: requests take a third of the time | merged (#192) |
 | after 0.5.0 | GHASH from precomputed multiples: AES-GCM takes three fifths of the time | merged (#193) |
 | after 0.5.0 | An encrypted request is not signed as well | merged (#194) |
+| after 0.5.0 | A transfer's data: no proved assertion reads it at run time, and it is copied in blocks | merged (#195) |
 
 * Mutation testing: [AdaMutant](https://github.com/gomurin0428/AdaMutant)
   came in with #103. The first full run over `src/*.adb` was triaged in
@@ -682,6 +683,42 @@ Now it has neither: the cipher's tag covers the whole request.
   `Seal_Request`. `SMB.Core_Request.Sign_Packet` is gone, too; `Finish` writes
   the header and signs if the request is to be signed.
 
+## A transfer's data at run time (#195)
+
+With #191 to #194 the ciphers no longer took nearly all of the time, and a
+profile showed what else did.
+
+* The library build runs the assertions in the code. Three of `Prepare_Next`
+  and one of `Complete_Read` read all of a request's data, up to 960 KiB.
+  GNATprove proves them, so they are never run now: each stands in a block
+  with `pragma Assertion_Policy (Assert => Ignore)`, as those of `Core_Text`
+  that read a whole text do. The other assertions of the two are still run.
+  An assertion that reads the data belongs in such a block.
+* `Core_Transport` copied a frame byte by byte, with the checks for each byte,
+  because the elements of `Ada.Streams`' arrays have another type than a
+  packet's. It converts blocks of 64 bytes now and only the rest byte by byte.
+* Milliseconds for a request of 960 KiB to Samba 4.19.5 in a container on the
+  same PC, with GNAT Commons 27.0, as `smb.gpr` built the library after each
+  step:
+
+  | | before | #191 | #192 | #193 | #194 | #195 |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | signed WRITE | 758 | 74 | 26 | 27 | 26 | 22 |
+  | signed READ | 755 | 70 | 23 | 23 | 23 | 22 |
+  | encrypted WRITE | 1,548 | 127 | 41 | 34 | 16 | 12 |
+  | encrypted READ | 770 | 61 | 19 | 12 | 12 | 9 |
+
+  What is left is almost only the ciphers: CMAC takes 19 ms for 960 KiB and GCM
+  8 ms. So a session without encryption is the slower one now.
+* Over a simulated line of 1 Gbit/s an encrypted request takes 20 ms with a
+  round trip of 0.5 ms and 40 ms with one of 20 ms, that is 48 and 24 MB/s.
+  The line needs 8 ms for 960 KiB, but nothing overlaps: neither the cipher
+  with the line nor one request with the next. That is what several requests
+  in flight can save.
+* Tried and dropped, since they made no difference that could be measured:
+  AES's round steps inlined, and whole blocks instead of bytes in the loops of
+  `CMAC.Update` and of GCM's `Transform`.
+
 ## SMB 3.1.1 negotiate contexts (#120)
 
 `SMB.Core_Negotiate` (`src/smb-core_negotiate.ads`, `.adb`) is the first
@@ -892,12 +929,13 @@ opens a received one. It is a stateless SPARK unit, like
 
 * Kerberos is done as [kerberos-design.md](kerberos-design.md) planned it.
   "Later" there lists what could follow.
-* Faster transfers come before the next feature, by the maintainer's decision
-  of 2026-12-31. [AES](#aes-on-four-blocks-at-once-191),
+* Faster transfers came before the next feature, by the maintainer's decision
+  of 2026-12-31: [AES](#aes-on-four-blocks-at-once-191),
   [`-O2`](#the-library-is-built-with--o2-192),
-  [GHASH](#ghash-from-precomputed-multiples-193) and
-  [the double signature](#an-encrypted-request-is-not-signed-as-well-194) are
-  done. Of a signed transfer's time CMAC takes the most now.
+  [GHASH](#ghash-from-precomputed-multiples-193),
+  [the double signature](#an-encrypted-request-is-not-signed-as-well-194) and
+  [a transfer's data](#a-transfers-data-at-run-time-195), whose section has
+  the times. What is left is almost only the ciphers, and then the line.
 * The features after it, in the maintainer's order of 2026-11-18: several
   requests in flight, several shares per connection, DFS, share listing
   (DCE/RPC), then the remaining file operations (times and attributes,
@@ -972,7 +1010,8 @@ opens a received one. It is a stateless SPARK unit, like
   library.
 * So a unit that uses Ada 2022 starts with `pragma Ada_2022`: seven specs
   and two bodies did. (Since #194 it is six specs: `Core_Request`'s, and no
-  longer those of `Core_Query` and `Core_Resize`.)
+  longer those of `Core_Query` and `Core_Resize`. Since #195 it is three
+  bodies, with `Core_Transport`'s.)
 * Tests: `make check` and Windows CI build the library a second time with
   `-gnat2012` (and without `contracts.adc`, which could set the mode as
   well), which fails without any one of these pragmas.
@@ -1965,7 +2004,9 @@ opens a received one. It is a stateless SPARK unit, like
   whole message, say) in a body's `pragma Assert`: that would run it in
   production, which the run-time policy means to avoid. Find out first
   whether GNAT 16's assertion levels (a ghost level that is never
-  executed) can hold such proof-only steps.
+  executed) can hold such proof-only steps. (A block with
+  `pragma Assertion_Policy (Assert => Ignore)` holds them with every GNAT:
+  [#195](#a-transfers-data-at-run-time-195).)
 * Found in the review and fixed in #151: `Write_U64` kept a loop invariant over
   the whole of `Data` with `Data'Loop_Entry`, which ran in production too, and
   `Prepare_Header` is called on the whole output buffer. Preparing a header

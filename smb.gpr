@@ -13,10 +13,10 @@ library project SMB is
    for Library_Kind use "static";
    for Languages use ("Ada");
 
-   --  "proved", the default, checks at run time only the preconditions of the
-   --  SPARK core, whose other contracts GNATprove proves (contracts.adc);
-   --  "all" checks every contract, as the test build does, but those the
-   --  source marks as never run (see contracts.adc).
+   --  "proved", the default, does not check the postconditions of the SPARK
+   --  core at run time, since GNATprove proves them; "all" checks every
+   --  contract, as the test build does. Neither runs what the source marks as
+   --  never run (see contracts.adc).
    type Contract_Checks_Kind is ("proved", "all");
    Contract_Checks : Contract_Checks_Kind :=
      external ("ADASMB_CONTRACT_CHECKS", "proved");

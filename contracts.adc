@@ -6,13 +6,17 @@
 --  SHA-256 of the message" would compute the hash again on every call). Ghost
 --  code stays (Check) because some preconditions call ghost functions; it
 --  runs only where a precondition, an assertion or a ghost statement uses it.
+--
 --  -XADASMB_CONTRACT_CHECKS=all, and the test build, check everything but
---  the contracts the source itself marks as never run, whose specifications
---  recurse: over the whole input, as Core_Text.UTF8_To_UTF16's postcondition
---  does, or over a block's rounds and a message, as the hashes' do (the
---  Crypto body's from SHA256_Compress on, Crypto's hash declarations,
---  Core_Preauth.Update; the stack check rejects recursion
---  reachable from SMB.Client).
+--  what the source itself marks as never run, in any build:
+--  * assertions that read a whole text (Core_Text) or all of a transfer's
+--    data (Core_Client) or belong to a hash's specification (Crypto), and
+--    invariants of loops that would read the same data again and again;
+--  * contracts whose specifications recurse: over the whole input, as
+--    Core_Text.UTF8_To_UTF16's postcondition does, or over a block's rounds
+--    and a message, as the hashes' do (the Crypto body's from
+--    SHA256_Compress on, Crypto's hash declarations, Core_Preauth.Update;
+--    the stack check rejects recursion reachable from SMB.Client).
 --
 --  It applies to every source of smb.gpr, including the trusted units that
 --  GNATprove does not prove (SMB.Client, SMB.Transport, the platform units);

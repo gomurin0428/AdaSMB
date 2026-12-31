@@ -283,8 +283,8 @@ The test programs, and the library with them, are built with
 leaves an output unset then fails the tests in most cases, instead of passing
 whenever a stale value happens to be the expected one.
 
-The library build (`smb.gpr`) checks the preconditions and assertions of the
-SPARK core at run time, but not its postconditions: GNATprove proves them,
+The library build (`smb.gpr`) checks the preconditions and most assertions of
+the SPARK core at run time, but not its postconditions: GNATprove proves them,
 and as the plan in [docs/platinum-design.md](docs/platinum-design.md)
 progresses they state results in terms of specifications that would be
 costly to run ([`contracts.adc`](contracts.adc)). The test programs compile
