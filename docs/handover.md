@@ -508,9 +508,9 @@ Decisions worth keeping for phase 4:
 
 ## AES on four blocks at once (#191)
 
-On 2026-12-31 a request of 960 KiB to Samba on the same PC took 0.77 s in the
-default build, nearly all of it AES. Several requests in flight, the next
-feature in the maintainer's order, can only save round trips, so on a
+On 2026-12-31 a request of 960 KiB to Samba on the same PC took 0.77 s with the
+library as it was built then, nearly all of it AES. Several requests in flight,
+the next feature in the maintainer's order, can only save round trips, so on a
 connection with a round trip of 20 ms it would have saved 20 of 790 ms. The
 maintainer decided to make AES faster first.
 
@@ -530,7 +530,7 @@ maintainer decided to make AES faster first.
   result for the next one and cannot use it.
 * Milliseconds for 960 KiB, on Windows with GNAT 16.1.0:
 
-  | | default build | before | `-O2` | before |
+  | | `-O0` | before | `-O2` | before |
   | --- | --- | --- | --- | --- |
   | CMAC | 60 | 682 | 19 | 424 |
   | GCM | 47 | 710 | 14 | 422 |
@@ -540,14 +540,14 @@ maintainer decided to make AES faster first.
 * Milliseconds for a request of 960 KiB to Samba 4.19.5 in a container on the
   same PC, with GNAT Commons 27.0:
 
-  | | default build | before | `-O2` | before |
+  | | `-O0` | before | `-O2` | before |
   | --- | --- | --- | --- | --- |
   | signed WRITE | 74 | 758 | 26 | 444 |
   | signed READ | 70 | 755 | 22 | 413 |
   | encrypted WRITE | 127 | 1,548 | 40 | 870 |
   | encrypted READ | 61 | 770 | 18 | 429 |
 
-* What takes the time after that: `smb.gpr` sets no `-O` (#192, below); a
+* What takes the time after that: `smb.gpr` set no `-O` (#192, below); a
   request that gets encrypted is also signed, so it is computed over twice;
   CMAC goes block by block; GHASH goes bit by bit.
 * Taking whole pieces of a block instead of single bytes in CMAC's `Update`
@@ -561,15 +561,15 @@ a request of 960 KiB to Samba on the same PC takes 18 to 40 ms instead of 61
 to 127, and `test_suite` 4 s instead of 16. The optimizer needed three things
 looked at:
 
-* **Clearing.** GCC drops an assignment that nothing reads. In
-  `Core_Logon.Take_Response` that was the clearing of the session key of a
-  Kerberos logon. Every place that clears a secret in a local variable, or in
-  a parameter that inlining can turn into one, now has a
-  `pragma Inspection_Point` (Ada RM H.3.2) after it, which GNAT turns into an
-  empty `asm` that reads the object. The machine code of GNAT 16.1.0 (Windows
-  on x86-64, macOS on ARM64) and of GNAT Commons 27.0 (Linux on x86-64) has
-  the clearing at each of them. New code that clears a local secret needs one
-  too.
+* **Clearing.** GCC drops an assignment that nothing reads. Here that was the
+  clearing of a Kerberos logon's session key in `Core_Logon.Take_Response` and
+  of the keys in the answers that `Core_KDC.Take_Answer` takes. Every place
+  that clears a secret in a local variable, or in a parameter that inlining
+  can turn into one, now has a `pragma Inspection_Point` (Ada RM H.3.2) after
+  it, which GNAT turns into an empty `asm` that reads the object. The machine
+  code of GNAT 16.1.0 (Windows on x86-64, macOS on ARM64) and of GNAT Commons
+  27.0 (Linux on x86-64) has the clearing at each of them. New code that
+  clears a local secret needs one too.
 * **Branches and addresses that depend on secrets.** The code avoids them, but
   the optimizer may put them back. A program outside the repository ran the
   library's code on Linux one instruction at a time (`ptrace`) and compared,
@@ -585,11 +585,16 @@ looked at:
   so the list of subprograms that must have a static frame no longer matched.
   `make stack-check` now checks the budget with the build that users get
   (`--budget`), and the single frames with a second build that has
-  `-fno-inline`, as the build with all contracts has. The largest call is
-  still `Authenticate`, 229,904 bytes (232,880 before).
+  `-fno-inline`, as the build with all contracts has. In the first it still
+  asks that a listed subprogram's frame is static if there is one, and that no
+  unit's call graph is missing. The largest call is still `Authenticate`,
+  229,904 bytes (232,880 before).
 
-For a debugger, `gprbuild -P smb.gpr -cargs:Ada -O0 -g` builds the library as
-before: switches after `-cargs:Ada` come last, and the last `-O` counts.
+For a debugger, a caller adds `-cargs:Ada -O0 -g` to the `gprbuild` command of
+their own project. Switches after `-cargs:Ada` reach the library too and come
+last, and the last `-O` counts. Building `smb.gpr` alone that way does not
+last: gprbuild 26 compiles the library again with `-O2` when the caller's
+project is built without them.
 
 ## SMB 3.1.1 negotiate contexts (#120)
 
@@ -1872,21 +1877,20 @@ opens a received one. It is a stateless SPARK unit, like
   production, which the run-time policy means to avoid. Find out first
   whether GNAT 16's assertion levels (a ghost level that is never
   executed) can hold such proof-only steps.
-* Found in the review and fixed in #151: `Write_U64` kept a loop
-  invariant over the whole of `Data` with `Data'Loop_Entry`, which ran in
-  production too, and `Prepare_Header` is called on the whole output
-  buffer. Preparing a header took about 400 microseconds for a 64 KiB
-  buffer and 6 to 8 ms for 1 MiB at `-O2`, and about 2.4 ms and 39 ms in
-  the default build, which has no `-O`. `'Loop_Entry` also put a copy of
-  the whole buffer on the stack (`Write_U64`'s frame was dynamic). Without
-  the invariants GNATprove unrolls the eight iterations, as it does for
-  `Write_U32`'s four. The header now takes well under a microsecond,
-  whatever the buffer's size, and `tests/check_stack_usage.py` requires
-  `Write_U64`'s frame to be static. A loop invariant that compares a whole
-  buffer with its `'Loop_Entry` costs that much on every iteration in the
-  library build. Prefer a short loop without one, or a local
-  `Assertion_Policy (Loop_Invariant => Ignore)` where a long loop needs
-  it, as `Validate_Header`, `Core_Transport` and `Core_Text` do. The
+* Found in the review and fixed in #151: `Write_U64` kept a loop invariant over
+  the whole of `Data` with `Data'Loop_Entry`, which ran in production too, and
+  `Prepare_Header` is called on the whole output buffer. Preparing a header
+  took about 400 microseconds for a 64 KiB buffer and 6 to 8 ms for 1 MiB at
+  `-O2`, and about 2.4 ms and 39 ms at `-O0`, which was the default then.
+  `'Loop_Entry` also put a copy of the whole buffer on the stack (`Write_U64`'s
+  frame was dynamic). Without the invariants GNATprove unrolls the eight
+  iterations, as it does for `Write_U32`'s four. The header now takes well
+  under a microsecond, whatever the buffer's size, and
+  `tests/check_stack_usage.py` requires `Write_U64`'s frame to be static. A
+  loop invariant that compares a whole buffer with its `'Loop_Entry` costs that
+  much on every iteration in the library build. Prefer a short loop without
+  one, or a local `Assertion_Policy (Loop_Invariant => Ignore)` where a long
+  loop needs it, as `Validate_Header`, `Core_Transport` and `Core_Text` do. The
   invariants over the 256-slot handle table in `Engine` (`Validate_Handle`,
   `Close_Handle`) are bounded, not packet-sized, and stay.
 * `Is_Sync_Header` says how a header is encoded, not which headers are

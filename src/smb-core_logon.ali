@@ -1,0 +1,322 @@
+V "GNAT Lib v16"
+A -O2
+A -gnat2022
+A -gnatW8
+A -gnata
+A -mtune=generic
+A -march=x86-64
+P SS ZX
+
+RN
+RV NO_SECONDARY_STACK
+RV NO_DEFAULT_INITIALIZATION
+RV NO_DYNAMIC_SIZED_OBJECTS
+RV NO_IMPLEMENTATION_ASPECT_SPECIFICATIONS
+RV NO_IMPLEMENTATION_PRAGMAS
+
+U smb.core_logon%b	smb-core_logon.adb	e9acb71e NE OO PK IU
+W smb%s			smb.ads			smb.ali
+W smb.core_protocol%s	smb-core_protocol.adb	smb-core_protocol.ali
+W smb.core_request%s	smb-core_request.adb	smb-core_request.ali
+Z system.assertions%s	s-assert.adb		s-assert.ali
+N A20:7 gnatprove unhide_info "Expression_Function_Body" <expr>
+
+U smb.core_logon%s	smb-core_logon.ads	ec32a860 EE NE OO PK IU
+W smb%s			smb.ads			smb.ali
+W smb.core_clock%s	smb-core_clock.adb	smb-core_clock.ali
+W smb.core_kdc%s	smb-core_kdc.adb	smb-core_kdc.ali
+W smb.core_kerberos%s	smb-core_kerberos.adb	smb-core_kerberos.ali
+W smb.core_negotiate%s	smb-core_negotiate.adb	smb-core_negotiate.ali
+W smb.core_preauth%s	smb-core_preauth.adb	smb-core_preauth.ali
+W smb.core_wire%s	smb-core_wire.adb	smb-core_wire.ali
+W smb.engine%s		smb-engine.adb		smb-engine.ali
+W smb.kdf%s		smb-kdf.adb		smb-kdf.ali
+W smb.kerberos_crypto%s	smb-kerberos_crypto.adb	smb-kerberos_crypto.ali
+W smb.spec%s		smb-spec.ads		smb-spec.ali
+W smb.spec.smb2%s	smb-spec-smb2.ads	smb-spec-smb2.ali
+Z system.assertions%s	s-assert.adb		s-assert.ali
+Z system.secondary_stack%s  s-secsta.adb	s-secsta.ali
+
+D ada.ads		20261229072358 76789da1 ada%s
+D a-assert.ads		20261229072344 ba465f5c ada.assertions%s
+D a-unccon.ads		20261229072356 0e9b276f ada.unchecked_conversion%s
+D interfac.ads		20261229072404 9111f9c1 interfaces%s
+D smb.ads		20261231044608 947dc445 smb%s
+D smb-aes.ads		20261231053356 7885afa0 smb.aes%s
+D smb-aes-gcm.ads	20261231053356 35cade4b smb.aes.gcm%s
+D smb-core_clock.ads	20261231044608 ca1add0a smb.core_clock%s
+D smb-core_der.ads	20261231044608 c513bbea smb.core_der%s
+D smb-core_kdc.ads	20261231044608 1332827c smb.core_kdc%s
+D smb-core_kerberos.ads	20261231044608 4f4e4d6f smb.core_kerberos%s
+D smb-core_logon.ads	20261231044608 1c328612 smb.core_logon%s
+D smb-core_logon.adb	20261231054008 53aaa85d smb.core_logon%b
+D smb-core_negotiate.ads  20261231044608 1baccf4e smb.core_negotiate%s
+D smb-core_ntlm.ads	20261231044608 98a1b6b5 smb.core_ntlm%s
+D smb-core_preauth.ads	20261231044608 87241e10 smb.core_preauth%s
+D smb-core_protocol.ads	20261231044608 bc41727f smb.core_protocol%s
+D smb-core_request.ads	20261231044608 1a75eb2e smb.core_request%s
+D smb-core_transform.ads  20261231044608 ccee9c64 smb.core_transform%s
+D smb-core_wire.ads	20261231044608 a4020b4d smb.core_wire%s
+D smb-crypto.ads	20261231044608 148b571d smb.crypto%s
+D smb-engine.ads	20261231044608 4e262828 smb.engine%s
+D smb-kdf.ads		20261231044608 d0354545 smb.kdf%s
+D smb-kerberos_crypto.ads  20261231044608 b00c9047 smb.kerberos_crypto%s
+D smb-sha1.ads		20261231044608 fc9dae85 smb.sha1%s
+D smb-spec.ads		20261231044608 df330ce1 smb.spec%s
+D smb-spec-encoding.ads	20261231044608 7432f913 smb.spec.encoding%s
+D smb-spec-fscc.ads	20261231044608 60fc4bdf smb.spec.fscc%s
+D smb-spec-md4.ads	20261231044608 5e3b070e smb.spec.md4%s
+D smb-spec-md5.ads	20261231044608 a4a11da3 smb.spec.md5%s
+D smb-spec-sha2.ads	20261231044608 522fd404 smb.spec.sha2%s
+D smb-spec-smb2.ads	20261231044608 e48edf17 smb.spec.smb2%s
+D smb-spec-smb2-negotiation.ads  20261231044608 179f2ea2 smb.spec.smb2.negotiation%s
+D smb-spec-smb2-transform.ads  20261231044608 d9db6b98 smb.spec.smb2.transform%s
+D system.ads		20261229072416 898beeee system%s
+D s-assert.ads		20261229072404 9c4520c7 system.assertions%s
+D s-exctab.ads		20261229072406 91bef6ef system.exception_table%s
+D s-parame.ads		20261229072412 a1aeab5c system.parameters%s
+D s-secsta.ads		20261229072414 578279f5 system.secondary_stack%s
+D s-stalib.ads		20261229072414 1c9580f6 system.standard_library%s
+D s-stoele.ads		20261229072414 ccded4e8 system.storage_elements%s
+D ../contracts.adc	20261231044608 00000000
+G a e
+G c Z s b [put_request smb__core_logon 43 14 none]
+G c Z s s [whole_key smb__core_logon 101 13 none]
+G c Z s b [take_response smb__core_logon 111 14 none]
+G c Z b b [lemma_token_inside smb__core_logon 8 14 none]
+G c Z b b [give_up smb__core_logon 71 14 none]
+G c Z b b [erase smb__core_logon 79 14 none]
+G r c none [put_request smb__core_logon 43 14 none] [is_sound smb__core_kdc 90 13 none]
+G r c none [put_request smb__core_logon 43 14 none] [stage_of smb__core_kdc 65 13 none]
+G r c none [put_request smb__core_logon 43 14 none] [failure_of smb__core_kdc 66 13 none]
+G r c none [put_request smb__core_logon 43 14 none] [is_waiting smb__core_kdc 69 13 none]
+G r s request_expectation [put_request smb__core_logon 43 14 none] [request_expectationIP smb__engine 43 9 none]
+G r c none [put_request smb__core_logon 43 14 none] [current_preauth smb__engine 142 13 none]
+G r c none [put_request smb__core_logon 43 14 none] [put_request smb__core_kdc 104 14 none]
+G r c none [put_request smb__core_logon 43 14 none] [begin_request smb__engine 631 14 none]
+G r c none [put_request smb__core_logon 43 14 none] [prepare_header smb__core_request 21 14 none]
+G r c none [put_request smb__core_logon 43 14 none] [build_session_setup smb__core_protocol 111 14 none]
+G r c none [put_request smb__core_logon 43 14 none] [client_session_setup smb__spec__smb2 381 13 none]
+G r c none [put_request smb__core_logon 43 14 none] [is_session_setup_request smb__spec__smb2 347 13 none]
+G r c none [put_request smb__core_logon 43 14 none] [current_dialect smb__engine 132 13 none]
+G r c none [put_request smb__core_logon 43 14 none] [updated smb__core_preauth 37 13 none]
+G r c none [whole_key smb__core_logon 101 13 none] [stage_of smb__core_kdc 65 13 none]
+G r c none [whole_key smb__core_logon 101 13 none] [session_key smb__core_kdc 143 13 none]
+G r c none [whole_key smb__core_logon 101 13 none] [key_length smb__kerberos_crypto 27 13 none]
+G r c none [take_response smb__core_logon 111 14 none] [is_sound smb__core_kdc 90 13 none]
+G r c none [take_response smb__core_logon 111 14 none] [stage_of smb__core_kdc 65 13 none]
+G r c none [take_response smb__core_logon 111 14 none] [is_waiting smb__core_kdc 69 13 none]
+G r c none [take_response smb__core_logon 111 14 none] [read_logon_response smb__engine 1107 14 none]
+G r c none [take_response smb__core_logon 111 14 none] [invalidate smb__engine 1302 14 none]
+G r c none [take_response smb__core_logon 111 14 none] [take_answer smb__core_kdc 126 14 none]
+G r c none [take_response smb__core_logon 111 14 none] [failure_of smb__core_kdc 66 13 none]
+G r c none [take_response smb__core_logon 111 14 none] [session_key smb__core_kdc 143 13 none]
+G r c none [take_response smb__core_logon 111 14 none] [key_length smb__kerberos_crypto 27 13 none]
+G r c none [take_response smb__core_logon 111 14 none] [accept_logon smb__engine 1130 14 none]
+G r c none [lemma_token_inside smb__core_logon 8 14 none] [client_session_setup smb__spec__smb2 381 13 none]
+G r c none [lemma_token_inside smb__core_logon 8 14 none] [is_session_setup_request smb__spec__smb2 347 13 none]
+G r c none [give_up smb__core_logon 71 14 none] [invalidate smb__engine 1302 14 none]
+X 4 interfac.ads
+81M9*Unsigned_8
+84M9*Unsigned_16
+92M9*Unsigned_32
+95M9*Unsigned_64
+X 5 smb.ads
+3K9*SMB 48e8 12|1r6 2r6 3r6 4r6 5r6 6r6 7r6 8r6 9r6 10r6 17r9 19r13 20r13
+. 21r13 22r13 23r13 24r13 25r13 26r13 27r13 28r13 31r24 36r6 45r22 46r16
+. 47r15 50r21 51r20 57r25 61r23 63r22 65r22 66r22 69r22 71r16 72r30 75r21
+. 76r24 77r24 79r33 80r30 81r33 82r22 83r24 84r16 85r19 88r19 88r56 89r31
+. 90r19 98r22 101r56 103r15 113r22 114r16 115r17 116r23 117r20 123r34 125r31
+. 127r23 127r51 130r22 131r15 132r22 133r15 134r22 135r22 136r15 137r22 138r22
+. 139r15 140r26 141r26 143r22 144r22 145r15 146r22 147r16 147r53 149r19 150r18
+. 151r20 152r23 153r23 155r22 156r16 156r53 157r25 158r18 160r19 161r18 162r20
+. 163r45 164r23 165r27 166r20 167r45 168r23 169r27 170r16 171r5 13|1r6 2r6
+. 4r14 8r67 11r17 12r19 13r11 13r47 15r14 16r17 17r9 17r45 22r10 29r22 30r16
+. 31r15 34r21 35r20 37r15 39r20 40r18 44r18 47r20 50r7 52r20 55r7 56r31 57r7
+. 59r18 60r31 62r15 64r10 64r47 66r12 71r38 72r17 74r17 76r7 79r32 89r22
+. 90r16 91r17 92r23 93r20 95r14 96r13 98r7 99r20 104r9 104r23 114r23 119r26
+. 125r20 129r7 131r26 135r5
+6M12*Byte{4|81M9} 12|19r17
+7M12*Word{4|84M9} 12|20r17 85r23 13|13r51 17r49
+8M12*DWord{4|92M9} 12|21r17 116r27 13|92r27
+9M12*QWord{4|95M9} 12|22r17 47r19 13|31r19 39r24
+11A9*Bytes(6M12)<integer> 12|36r10 101r60 114r20 13|8r71 37r19 79r36 90r20
+12E9*Core_Status 25e25 12|51r24 117r24 13|35r24 74r21 93r24
+13n7*Ok{12E9} 12|61r27 125r35 127r27 13|52r24 56r35 60r35 99r24
+18n7*Invalid_Protocol{12E9} 13|125r24
+24n7*Resource_Limit{12E9} 12|98r26 13|47r24
+28m4*SMB2_Dialect_0311{7M12} 12|88r60 147r57 156r57 13|64r51
+29N4*Maximum_Frame_Size 12|123r38
+31m4*Success{8M12} 12|127r55 13|104r13 114r27 119r30
+39m4*Status_More_Processing_Required{8M12} 13|104r27
+X 8 smb-core_clock.ads
+1K13*Core_Clock 104e19 12|1w10 57r29
+89N4*Filetime_Limit 12|57r40
+X 10 smb-core_kdc.ads
+25K13*Core_KDC 206e17 12|2w10 23r17 24r17 31r28
+34E9*Stage 40e16 12|24r26
+39n7*Logon{34E9} 12|54r47 59r47 120r47
+40n7*Finished{34E9} 12|105r53 128r43
+42E9*Failure 57e16 12|23r26
+43n7*None{42E9} 12|55r49 97r47 129r54 13|46r43 115r51 120r50
+63R9*Exchange 205e14 12|44r29 101r39 112r29 13|28r29 88r29
+65V13*Stage_Of{34E9} 12|54s21 59s21 105s27 120s21 128s17
+66V13*Failure_Of{42E9} 12|55s21 97s18 129s26 13|46s14 115s22 120s21
+69V13*Is_Waiting{boolean} 12|56s25 62s17 121s21
+90V13*Is_Sound{boolean} 12|53s17 58s18 119s17 124s18
+104U14*Put_Request 13|45s11
+126U14*Take_Answer 13|110s11
+127m51 Clock{5|9M12} 13|113r10
+143V13*Session_Key{24|32R9} 12|102s11 104s22 13|128s18
+X 11 smb-core_kerberos.ads
+17K13*Core_Kerberos 302e22 12|3w10 46r20 13|30r20
+45A12*Random_Bytes{5|11A9}<integer> 12|46r34 13|30r34
+X 12 smb-core_logon.ads
+17K13*Core_Logon 5|3k9 12|171l9 171e19 13|4b18 135l9 135t19
+31K12*KDC=31:28 44r25 53r13 54r17 54r43 55r17 55r45 56r21 58r14 59r17 59r43
+. 62r13 97r14 97r43 101r35 102r7 104r18 105r23 105r49 112r25 119r13 120r17
+. 120r43 121r17 124r14 128r13 128r39 129r22 129r50 13|28r25 45r7 46r10 46r39
+. 88r25 110r7 115r18 115r47 120r17 120r46 128r14
+33N4*Maximum_Token 36r37 13|10r29 37r31
+34N4*Token_Offset 36r22 67r30 85r36 86r24 13|18r17 18r33
+35A12*Request_Packet{5|11A9}<integer> 48r20 13|8r43 32r20
+43U14*Put_Request 44=7 45=7 46>7 47>7 48<7 49<7 50<7 51<7 13|27b14 68l8 68t19
+44r7 Exchange{10|63R9} 53r27 54r31 55r33 56r37 58r28 59r31 62r29 97r30 13|28b7
+. 45m24 46r26
+45r7 State{22|71R9} 64r16 64r27 65r54 66r50 76r50 77r52 79r61 80r58 81r64
+. 88r47 90r47 93r13 93r21 13|29b7 44r46 51m10 64r38
+46a7 Random{11|45A12} 13|30b7 45r34
+47m7 Clock{5|9M12} 57r17 13|31b7 45r42
+48a7 Packet{35A12} 67r46 70r16 83r16 83r53 86r16 91r19 95r36 13|32b7 42m7
+. 55m40 59m10 59r10 59r47 61r27 66r47
+49i7 Used{natural} 67r22 85r29 86r40 91r32 94r22 13|33b7 43m7 59m61 62m7
+. 62r43 66r60
+50a7 Preauth{16|22A12} 89r21 13|34b7 44m7 65m10 66r38
+51e7 Status{5|12E9} 61r14 98r13 13|35b7 47m10 51m56 52r10 55m58 56r22 59m67
+. 60r22
+95m31 B{5|6M12} 95r46
+101V13*Whole_Key{5|11A9} 101b13 101>24 145s37 152s45 163s23 167s23
+101r24 Exchange{10|63R9} 102r24 104r35 105r37
+111U14*Take_Response 112=7 113=7 114>7 115>7 116<7 117<7 13|87b14 134l8 134t21
+112r7 Exchange{10|63R9} 119r27 120r31 121r33 124r28 128r27 129r38 145r48
+. 152r56 163r34 167r34 13|88b7 111m10 115r34 120r33 128r31
+113r7 State{22|71R9} 130r48 132r48 134r50 134r61 135r53 137r53 138r50 139r43
+. 140r58 141r61 143r50 144r54 146r55 147r44 149r52 150r55 155r48 156r44 157r52
+. 160r45 161r53 164r50 165r62 168r50 169r50 170r39 13|89b7 98r39 100m19 106m19
+. 117m19 123m19 130m10
+114a7 Packet{5|11A9} 122r17 123r17 136r42 13|90b7 98r46 112r10 130r17
+115a7 Preauth{16|22A12} 153r40 163r65 167r65 13|91b7 132r10
+116m7 Nt_Status{5|8M12} 125r43 127r39 13|92b7 98m54 101m10 103r13 114r10
+. 119r13 124m10
+117e7 Status{5|12E9} 125r21 127r14 13|93b7 98m71 99r10 125m10 132m19
+X 13 smb-core_logon.adb
+8U14 Lemma_Token_Inside 8b14 8>34 8>59 25l8 25t26 61s7
+8a34 Packet{12|35A12} 12r11 12r48 16r9 16r46 18r9
+8a59 Token{5|11A9} 10r13 13r57 14r11 17r55 18r48
+37a7 Token{5|11A9} 45m49 45r49 58r10 58r26 61r35 61r51
+38i7 First{natural} 45m56 58r17 61r42
+39m7 Message_Id{5|9M12} 51m34
+40r7 Expected{22|43R9} 51m46 55r48
+71U14 Give_Up 71b14 71=23 77l8 77t15 100s10 106s10 117s10 123s10
+71r23 State{22|71R9} 72r40 76m30
+74e7 Ignored{5|12E9} 76m37
+79U14 Erase 79b14 79<21 85l8 85t13 133s7
+79a21 Data{5|11A9} 80r31 83m7 84r32
+80m26 B{5|6M12} 80r39
+95r7 Info{17|51R9} 98m65 112r18 112r38 112r57
+96r7 Key{24|32R9} 128m7 131r10 131r58 133m14 133r14
+X 14 smb-core_negotiate.ads
+8K13*Core_Negotiate 12|4w10 25r17 158r22 14|134e23
+26E9*Cipher_Id 12|25r32 14|27e69
+27n7*No_Cipher{26E9} 12|158r37
+X 16 smb-core_preauth.ads
+19K13*Core_Preauth 12|5w10 50r25 89r35 115r21 13|34r25 66r16 91r21 16|41e21
+22A12*Hash_Value{21|17A12}<integer> 12|50r38 115r34 13|34r38 91r34
+37V13*Updated{22A12} 12|89s48 13|66s29
+X 17 smb-core_protocol.ads
+5K13*Core_Protocol 13|1w10 57r11 95r18 17|820e22
+51R9*Response_Info 13|95r32 17|70e14
+52i7*Data_Offset{natural} 13|112r23 112r43
+53i7*Data_Length{natural} 13|112r62
+111U14*Build_Session_Setup 13|57s25
+X 18 smb-core_request.ads
+11K13*Core_Request 13|2w10 55r11 18|100e21
+21U14*Prepare_Header 13|55s24
+X 20 smb-core_wire.ads
+8K13*Core_Wire 12|6w10 26r17 83r28 136r19 13|12r23 16r21 59r22 62r19 20|412e18
+15N4*Header_Size 12|83r38 13|12r33 16r31 59r32 62r29
+17M9*Command_Code<4|84M9> 12|26r27
+60V13*Encoded_U64{5|9M12} 12|136s29
+X 22 smb-engine.ads
+11K13*Engine 12|7w10 27r17 28r17 45r26 63r26 65r26 66r26 75r25 76r28 77r28
+. 79r37 80r34 81r37 88r23 90r23 113r26 130r26 131r19 132r26 133r19 134r26
+. 135r26 137r26 138r26 139r19 140r30 141r30 143r26 144r26 145r19 146r26 147r20
+. 149r23 150r22 152r27 155r26 156r20 157r29 160r23 161r22 162r24 164r27 165r31
+. 166r24 168r27 169r31 170r20 13|29r26 40r22 44r22 50r11 64r14 71r42 72r21
+. 76r11 89r26 98r11 129r11 22|1583e15
+32E9*Phase 12|28r24 22|34e23
+33n42*Negotiated{32E9} 12|131r26
+33n54*Authenticated{32E9} 12|133r26
+43R9*Request_Expectation 13|40r29 22|57e14
+62V13*Credit_Request_For{5|7M12} 12|75s32
+71R9*Engine_State 12|27r24 45r33 113r33 13|29r33 71r49 89r33 22|1404e14
+89V13*Current_Phase{32E9} 12|130s33 132s33
+90V13*Current_Session_Id{5|9M12} 12|81s44 135s33 137s33
+91V13*Current_Tree_Id{5|8M12} 12|80s41 138s33 139s26
+96V13*Has_Large_MTU{boolean} 12|76s35
+97V13*Current_Credits{natural} 12|77s35
+124V13*Has_Pending_Request{boolean} 12|65s33 140s37
+125V13*Has_Signing_Key{boolean} 12|143s33
+132V13*Current_Dialect{5|7M12} 12|88s30 147s27 156s27 13|64s21
+133V13*Current_Cipher{14|26E9} 12|157s36 164s34 168s34
+142V13*Current_Preauth{16|22A12} 12|90s30 13|44s29
+147V13*Has_SMB3_Signing_Key{boolean} 12|146s33 149s30
+148V13*Current_SMB3_Signing_Key{6|20A12} 12|150s29
+156V13*Current_Encryption_Key{6|21A12} 12|161s29
+158V13*Current_Decryption_Key{6|21A12} 12|165s38
+165V13*Short_Key{21|14A12} 12|145s26 152s34
+179V13*Cipher_Key{6|21A12} 12|162s31 166s31
+190V13*Is_Encrypting{boolean} 12|155s33 160s30
+191V13*Next_Nonce{5|9M12} 12|169s38
+195V13*Connection_Context_Equivalent{boolean} 12|63s33
+273V13*Has_Validated_Response{boolean} 12|141s37
+279V13*Pending_Command{20|17M9} 12|66s33
+308V13*Next_Request_Id{5|9M12} 12|79s44
+631U14*Begin_Request 13|50s18
+1066V13*Same_Connection{boolean} 12|134s33
+1081V13*Is_Invalid{boolean} 12|170s27 13|72s28
+1107U14*Read_Logon_Response 13|98s18
+1130U14*Accept_Logon 13|129s18
+1302U14*Invalidate 13|76s18
+1346V13*Current_Signing_Key{5|11A9} 12|144s33
+X 23 smb-kdf.ads
+29K13*KDF 12|8w10 151r24 153r27 163r49 167r49 23|53e12
+37n25*Signing{37E9} 12|153r31
+37n34*Encryption{37E9} 12|163r53
+37n46*Decryption{37E9} 12|167r53
+41V13*Derive{21|14A12} 12|151s28
+X 24 smb-kerberos_crypto.ads
+21K13*Kerberos_Crypto 12|9w10 103r19 13|96r17 131r30 24|97e24
+27V13*Key_Length{positive} 12|103s35 13|131s46
+32R9*Protocol_Key 13|96r33 24|35e14
+33e7*Kind{25E9} 12|104r45 13|131r62
+34a7*Value{6|21A12} 12|102r34 13|131r14 133m18
+X 26 smb-spec.ads
+7K13*Spec 12|10r10 69r26 71r20 72r34 82r26 84r20 13|11r21 13r15 15r18 17r13
+. 22r14 26|10e13
+X 32 smb-spec-smb2.ads
+8K18*SMB2 12|10w15 69r31 71r25 72r39 82r31 84r25 13|11r26 13r20 15r23 17r18
+. 22r19 32|765e18
+30m4*Session_Setup{5|7M12} 12|72r44
+82V13*Is_Sync_Header{boolean} 12|69s36
+114V13*Request_Header{64R9} 12|71s30
+115m7 Command{5|7M12} 12|72r19
+116m7 Credit_Charge{5|7M12} 12|73r19
+117m7 Credit_Request{5|7M12} 12|74r19
+118m7 Flags{5|8M12} 12|78r19
+119m7 Message_Id{5|9M12} 12|79r19
+120m7 Tree_Id{5|8M12} 12|80r19
+121m7 Session_Id{5|9M12} 12|81r19
+347V13*Is_Session_Setup_Request{boolean} 12|82s36 13|11s31 15s28 22r24
+381V13*Client_Session_Setup{337R9} 12|84s30 13|13s25 17s23
+

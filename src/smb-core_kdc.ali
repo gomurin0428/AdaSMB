@@ -1,0 +1,608 @@
+V "GNAT Lib v16"
+A -O2
+A -gnat2022
+A -gnatW8
+A -gnata
+A -mtune=generic
+A -march=x86-64
+P SS ZX
+
+RN
+RV NO_IMPLICIT_CONDITIONALS
+RV NO_LOCAL_ALLOCATORS
+RV NO_SECONDARY_STACK
+RV NO_STANDARD_STORAGE_POOLS
+RV NO_DEFAULT_INITIALIZATION
+RV NO_DYNAMIC_SIZED_OBJECTS
+RV NO_IMPLEMENTATION_PRAGMAS
+RV NO_IMPLICIT_LOOPS
+
+U smb.core_kdc%b	smb-core_kdc.adb	0215f43f NE OO PK IU
+W smb%s			smb.ads			smb.ali
+W smb.core_text%s	smb-core_text.adb	smb-core_text.ali
+W smb.sha1%s		smb-sha1.adb		smb-sha1.ali
+Z system.assertions%s	s-assert.adb		s-assert.ali
+Z system.secondary_stack%s  s-secsta.adb	s-secsta.ali
+
+U smb.core_kdc%s	smb-core_kdc.ads	7704fdf1 EE NE OO PK IU
+W smb%s			smb.ads			smb.ali
+W smb.core_clock%s	smb-core_clock.adb	smb-core_clock.ali
+W smb.core_der%s	smb-core_der.adb	smb-core_der.ali
+W smb.core_kerberos%s	smb-core_kerberos.adb	smb-core_kerberos.ali
+W smb.kerberos_crypto%s	smb-kerberos_crypto.adb	smb-kerberos_crypto.ali
+
+D ada.ads		20261229072358 76789da1 ada%s
+D a-assert.ads		20261229072344 ba465f5c ada.assertions%s
+D a-unccon.ads		20261229072356 0e9b276f ada.unchecked_conversion%s
+D interfac.ads		20261229072404 9111f9c1 interfaces%s
+D smb.ads		20261231044608 947dc445 smb%s
+D smb-aes.ads		20261231053356 7885afa0 smb.aes%s
+D smb-core_clock.ads	20261231044608 ca1add0a smb.core_clock%s
+D smb-core_der.ads	20261231044608 c513bbea smb.core_der%s
+D smb-core_kdc.ads	20261231044608 1332827c smb.core_kdc%s
+D smb-core_kdc.adb	20261231054008 0dd68fab smb.core_kdc%b
+D smb-core_kerberos.ads	20261231044608 4f4e4d6f smb.core_kerberos%s
+D smb-core_text.ads	20261231044608 e06c576d smb.core_text%s
+D smb-kerberos_crypto.ads  20261231044608 b00c9047 smb.kerberos_crypto%s
+D smb-sha1.ads		20261231044608 fc9dae85 smb.sha1%s
+D smb-spec.ads		20261231044608 df330ce1 smb.spec%s
+D smb-spec-unicode.ads	20261231044608 1744511a smb.spec.unicode%s
+D system.ads		20261229072416 898beeee system%s
+D s-assert.ads		20261229072404 9c4520c7 system.assertions%s
+D s-exctab.ads		20261229072406 91bef6ef system.exception_table%s
+D s-parame.ads		20261229072412 a1aeab5c system.parameters%s
+D s-secsta.ads		20261229072414 578279f5 system.secondary_stack%s
+D s-stalib.ads		20261229072414 1c9580f6 system.standard_library%s
+D s-stoele.ads		20261229072414 ccded4e8 system.storage_elements%s
+D ../contracts.adc	20261231044608 00000000
+G a e
+G c Z s b [stage_of smb__core_kdc 65 13 none]
+G c Z s b [failure_of smb__core_kdc 66 13 none]
+G c Z s b [is_waiting smb__core_kdc 69 13 none]
+G c Z s b [error_code smb__core_kdc 73 13 none]
+G c Z s b [error_status smb__core_kdc 77 13 none]
+G c Z s b [named_realm smb__core_kdc 85 13 none]
+G c Z s b [is_sound smb__core_kdc 90 13 none]
+G c Z s b [start smb__core_kdc 94 14 none]
+G c Z s b [put_request smb__core_kdc 104 14 none]
+G c Z s b [take_answer smb__core_kdc 126 14 none]
+G c Z s b [session_key smb__core_kdc 143 13 none]
+G c Z s b [erase smb__core_kdc 149 14 none]
+G c Z s s [exchangeIP smb__core_kdc 167 9 none]
+G c Z b b [has_names smb__core_kdc 25 13 none]
+G c Z b b [parts_inside smb__core_kdc 29 13 none]
+G c Z b b [erase smb__core_kdc 94 14 none]
+G c Z b b [take_text smb__core_kdc 104 14 none]
+G c Z b b [problem_of smb__core_kdc 197 13 none]
+G c Z b b [password_key smb__core_kdc 210 13 none]
+G c Z b b [is_name smb__core_kdc 238 13 none]
+G c Z b b [is_service smb__core_kdc 247 13 none]
+G c Z b b [open_reply smb__core_kdc 260 14 none]
+G c Z b b [is_open smb__core_kdc 288 13 none]
+G c Z b b [is_for_user smb__core_kdc 293 13 none]
+G c Z b b [name_problem smb__core_kdc 315 13 none]
+G c Z b b [take_realm_reply smb__core_kdc 362 14 none]
+G c Z b b [take_service_reply smb__core_kdc 420 14 none]
+G c Z b b [take_kdc_answer smb__core_kdc 461 14 none]
+G c Z b b [take_logon_answer smb__core_kdc 519 14 none]
+G r c none [named_realm smb__core_kdc 85 13 none] [has_ticket smb__core_kerberos 117 13 none]
+G r c none [named_realm smb__core_kdc 85 13 none] [inside smb__core_der 48 13 none]
+G r c none [named_realm smb__core_kdc 85 13 none] [inside smb__core_kerberos 108 13 none]
+G r c none [is_sound smb__core_kdc 90 13 none] [has_ticket smb__core_kerberos 117 13 none]
+G r c none [is_sound smb__core_kdc 90 13 none] [inside smb__core_der 48 13 none]
+G r c none [is_sound smb__core_kdc 90 13 none] [inside smb__core_kerberos 108 13 none]
+G r s encrypted_data [start smb__core_kdc 94 14 none] [encrypted_dataIP smb__core_kerberos 74 9 none]
+G r c none [start smb__core_kdc 94 14 none] [utf8_to_utf16 smb__core_text 140 14 none]
+G r c none [put_request smb__core_kdc 104 14 none] [has_ticket smb__core_kerberos 117 13 none]
+G r c none [put_request smb__core_kdc 104 14 none] [inside smb__core_der 48 13 none]
+G r c none [put_request smb__core_kdc 104 14 none] [inside smb__core_kerberos 108 13 none]
+G r c none [put_request smb__core_kdc 104 14 none] [is_message smb__core_der 18 13 none]
+G r c none [put_request smb__core_kdc 104 14 none] [to_text smb__core_kerberos 64 13 none]
+G r c none [put_request smb__core_kdc 104 14 none] [put_realm_request smb__core_kerberos 249 14 none]
+G r c none [put_request smb__core_kdc 104 14 none] [put_service_request smb__core_kerberos 266 14 none]
+G r c none [put_request smb__core_kdc 104 14 none] [put_logon_token smb__core_kerberos 287 14 none]
+G r c none [put_request smb__core_kdc 104 14 none] [nonce_of smb__core_kerberos 47 13 none]
+G r c none [put_request smb__core_kdc 104 14 none] [microseconds_of smb__core_kerberos 53 13 none]
+G r c none [put_request smb__core_kdc 104 14 none] [subkey_of smb__core_kerberos 57 13 none]
+G r c none [take_answer smb__core_kdc 126 14 none] [has_ticket smb__core_kerberos 117 13 none]
+G r c none [take_answer smb__core_kdc 126 14 none] [inside smb__core_der 48 13 none]
+G r c none [take_answer smb__core_kdc 126 14 none] [inside smb__core_kerberos 108 13 none]
+G r s encrypted_data [take_answer smb__core_kdc 126 14 none] [encrypted_dataIP smb__core_kerberos 74 9 none]
+G r c none [take_answer smb__core_kdc 126 14 none] [read_logon_answer smb__core_kerberos 228 13 none]
+G r s logon_details [take_answer smb__core_kdc 126 14 none] [logon_detailsIP smb__core_kerberos 233 9 none]
+G r c none [take_answer smb__core_kdc 126 14 none] [decrypt smb__core_kerberos 148 14 none]
+G r c none [take_answer smb__core_kdc 126 14 none] [read_logon_details smb__core_kerberos 240 13 none]
+G r c none [take_answer smb__core_kdc 126 14 none] [whole smb__core_der 54 13 none]
+G r c none [take_answer smb__core_kdc 126 14 none] [read_error smb__core_kerberos 90 13 none]
+G r s key_description [take_answer smb__core_kdc 126 14 none] [key_descriptionIP smb__core_kerberos 134 9 none]
+G r c none [take_answer smb__core_kdc 126 14 none] [read_key_description smb__core_kerberos 141 13 none]
+G r c none [take_answer smb__core_kdc 126 14 none] [string_to_key smb__kerberos_crypto 46 13 none]
+G r c none [take_answer smb__core_kdc 126 14 none] [read_reply smb__core_kerberos 122 13 none]
+G r s reply_details [take_answer smb__core_kdc 126 14 none] [reply_detailsIP smb__core_kerberos 169 9 none]
+G r c none [take_answer smb__core_kdc 126 14 none] [is_message smb__core_der 18 13 none]
+G r c none [take_answer smb__core_kdc 126 14 none] [read_details smb__core_kerberos 179 13 none]
+G r c none [take_answer smb__core_kdc 126 14 none] [name smb__core_kerberos 192 13 none]
+G r c none [take_answer smb__core_kdc 126 14 none] [same_name smb__core_kerberos 187 13 none]
+G r c none [take_answer smb__core_kdc 126 14 none] [checksum smb__kerberos_crypto 73 13 none]
+G r c none [take_answer smb__core_kdc 126 14 none] [client_names smb__core_kerberos 206 13 none]
+G r c none [take_answer smb__core_kdc 126 14 none] [client_realm smb__core_kerberos 199 13 none]
+G r s encrypted_data [erase smb__core_kdc 149 14 none] [encrypted_dataIP smb__core_kerberos 74 9 none]
+G r s reply_message [exchangeIP smb__core_kdc 167 9 none] [reply_messageIP smb__core_kerberos 100 9 none]
+G r c none [parts_inside smb__core_kdc 29 13 none] [inside smb__core_der 48 13 none]
+G r c none [parts_inside smb__core_kdc 29 13 none] [inside smb__core_kerberos 108 13 none]
+G r c none [take_text smb__core_kdc 104 14 none] [utf8_to_utf16 smb__core_text 140 14 none]
+G r c none [password_key smb__core_kdc 210 13 none] [inside smb__core_der 48 13 none]
+G r c none [password_key smb__core_kdc 210 13 none] [string_to_key smb__kerberos_crypto 46 13 none]
+G r c none [is_name smb__core_kdc 238 13 none] [is_message smb__core_der 18 13 none]
+G r c none [is_name smb__core_kdc 238 13 none] [inside smb__core_der 48 13 none]
+G r c none [is_name smb__core_kdc 238 13 none] [same_name smb__core_kerberos 187 13 none]
+G r c none [is_service smb__core_kdc 247 13 none] [is_message smb__core_der 18 13 none]
+G r c none [is_service smb__core_kdc 247 13 none] [inside smb__core_der 48 13 none]
+G r c none [is_service smb__core_kdc 247 13 none] [name smb__core_kerberos 192 13 none]
+G r c none [is_service smb__core_kdc 247 13 none] [same_name smb__core_kerberos 187 13 none]
+G r c none [open_reply smb__core_kdc 260 14 none] [is_message smb__core_der 18 13 none]
+G r c none [open_reply smb__core_kdc 260 14 none] [inside smb__core_der 48 13 none]
+G r c none [open_reply smb__core_kdc 260 14 none] [decrypt smb__core_kerberos 148 14 none]
+G r c none [open_reply smb__core_kdc 260 14 none] [read_details smb__core_kerberos 179 13 none]
+G r c none [is_open smb__core_kdc 288 13 none] [inside smb__core_der 48 13 none]
+G r c none [is_open smb__core_kdc 288 13 none] [inside smb__core_kerberos 108 13 none]
+G r c none [is_for_user smb__core_kdc 293 13 none] [inside smb__core_der 48 13 none]
+G r c none [is_for_user smb__core_kdc 293 13 none] [inside smb__core_kerberos 108 13 none]
+G r c none [is_for_user smb__core_kdc 293 13 none] [client_names smb__core_kerberos 206 13 none]
+G r c none [is_for_user smb__core_kdc 293 13 none] [name smb__core_kerberos 192 13 none]
+G r c none [is_for_user smb__core_kdc 293 13 none] [is_message smb__core_der 18 13 none]
+G r c none [is_for_user smb__core_kdc 293 13 none] [same_name smb__core_kerberos 187 13 none]
+G r c none [is_for_user smb__core_kdc 293 13 none] [client_realm smb__core_kerberos 199 13 none]
+G r c none [name_problem smb__core_kdc 315 13 none] [inside smb__core_der 48 13 none]
+G r c none [name_problem smb__core_kdc 315 13 none] [inside smb__core_kerberos 108 13 none]
+G r c none [name_problem smb__core_kdc 315 13 none] [is_message smb__core_der 18 13 none]
+G r c none [name_problem smb__core_kdc 315 13 none] [name smb__core_kerberos 192 13 none]
+G r c none [name_problem smb__core_kdc 315 13 none] [same_name smb__core_kerberos 187 13 none]
+G r c none [name_problem smb__core_kdc 315 13 none] [checksum smb__kerberos_crypto 73 13 none]
+G r c none [name_problem smb__core_kdc 315 13 none] [client_names smb__core_kerberos 206 13 none]
+G r c none [name_problem smb__core_kdc 315 13 none] [client_realm smb__core_kerberos 199 13 none]
+G r c none [take_realm_reply smb__core_kdc 362 14 none] [inside smb__core_der 48 13 none]
+G r c none [take_realm_reply smb__core_kdc 362 14 none] [inside smb__core_kerberos 108 13 none]
+G r c none [take_realm_reply smb__core_kdc 362 14 none] [has_ticket smb__core_kerberos 117 13 none]
+G r c none [take_realm_reply smb__core_kdc 362 14 none] [read_key_description smb__core_kerberos 141 13 none]
+G r s reply_details [take_realm_reply smb__core_kdc 362 14 none] [reply_detailsIP smb__core_kerberos 169 9 none]
+G r c none [take_realm_reply smb__core_kdc 362 14 none] [string_to_key smb__kerberos_crypto 46 13 none]
+G r c none [take_realm_reply smb__core_kdc 362 14 none] [is_message smb__core_der 18 13 none]
+G r c none [take_realm_reply smb__core_kdc 362 14 none] [decrypt smb__core_kerberos 148 14 none]
+G r c none [take_realm_reply smb__core_kdc 362 14 none] [read_details smb__core_kerberos 179 13 none]
+G r c none [take_realm_reply smb__core_kdc 362 14 none] [name smb__core_kerberos 192 13 none]
+G r c none [take_realm_reply smb__core_kdc 362 14 none] [same_name smb__core_kerberos 187 13 none]
+G r c none [take_realm_reply smb__core_kdc 362 14 none] [checksum smb__kerberos_crypto 73 13 none]
+G r c none [take_realm_reply smb__core_kdc 362 14 none] [client_names smb__core_kerberos 206 13 none]
+G r c none [take_realm_reply smb__core_kdc 362 14 none] [client_realm smb__core_kerberos 199 13 none]
+G r c none [take_service_reply smb__core_kdc 420 14 none] [inside smb__core_der 48 13 none]
+G r c none [take_service_reply smb__core_kdc 420 14 none] [inside smb__core_kerberos 108 13 none]
+G r c none [take_service_reply smb__core_kdc 420 14 none] [has_ticket smb__core_kerberos 117 13 none]
+G r s reply_details [take_service_reply smb__core_kdc 420 14 none] [reply_detailsIP smb__core_kerberos 169 9 none]
+G r c none [take_service_reply smb__core_kdc 420 14 none] [is_message smb__core_der 18 13 none]
+G r c none [take_service_reply smb__core_kdc 420 14 none] [decrypt smb__core_kerberos 148 14 none]
+G r c none [take_service_reply smb__core_kdc 420 14 none] [read_details smb__core_kerberos 179 13 none]
+G r c none [take_service_reply smb__core_kdc 420 14 none] [name smb__core_kerberos 192 13 none]
+G r c none [take_service_reply smb__core_kdc 420 14 none] [same_name smb__core_kerberos 187 13 none]
+G r c none [take_kdc_answer smb__core_kdc 461 14 none] [inside smb__core_der 48 13 none]
+G r c none [take_kdc_answer smb__core_kdc 461 14 none] [inside smb__core_kerberos 108 13 none]
+G r c none [take_kdc_answer smb__core_kdc 461 14 none] [whole smb__core_der 54 13 none]
+G r c none [take_kdc_answer smb__core_kdc 461 14 none] [read_error smb__core_kerberos 90 13 none]
+G r s key_description [take_kdc_answer smb__core_kdc 461 14 none] [key_descriptionIP smb__core_kerberos 134 9 none]
+G r c none [take_kdc_answer smb__core_kdc 461 14 none] [read_key_description smb__core_kerberos 141 13 none]
+G r c none [take_kdc_answer smb__core_kdc 461 14 none] [string_to_key smb__kerberos_crypto 46 13 none]
+G r c none [take_kdc_answer smb__core_kdc 461 14 none] [read_reply smb__core_kerberos 122 13 none]
+G r c none [take_kdc_answer smb__core_kdc 461 14 none] [has_ticket smb__core_kerberos 117 13 none]
+G r s reply_details [take_kdc_answer smb__core_kdc 461 14 none] [reply_detailsIP smb__core_kerberos 169 9 none]
+G r c none [take_kdc_answer smb__core_kdc 461 14 none] [is_message smb__core_der 18 13 none]
+G r c none [take_kdc_answer smb__core_kdc 461 14 none] [decrypt smb__core_kerberos 148 14 none]
+G r c none [take_kdc_answer smb__core_kdc 461 14 none] [read_details smb__core_kerberos 179 13 none]
+G r c none [take_kdc_answer smb__core_kdc 461 14 none] [name smb__core_kerberos 192 13 none]
+G r c none [take_kdc_answer smb__core_kdc 461 14 none] [same_name smb__core_kerberos 187 13 none]
+G r c none [take_kdc_answer smb__core_kdc 461 14 none] [checksum smb__kerberos_crypto 73 13 none]
+G r c none [take_kdc_answer smb__core_kdc 461 14 none] [client_names smb__core_kerberos 206 13 none]
+G r c none [take_kdc_answer smb__core_kdc 461 14 none] [client_realm smb__core_kerberos 199 13 none]
+G r c none [take_logon_answer smb__core_kdc 519 14 none] [inside smb__core_der 48 13 none]
+G r c none [take_logon_answer smb__core_kdc 519 14 none] [inside smb__core_kerberos 108 13 none]
+G r c none [take_logon_answer smb__core_kdc 519 14 none] [read_logon_answer smb__core_kerberos 228 13 none]
+G r s logon_details [take_logon_answer smb__core_kdc 519 14 none] [logon_detailsIP smb__core_kerberos 233 9 none]
+G r c none [take_logon_answer smb__core_kdc 519 14 none] [decrypt smb__core_kerberos 148 14 none]
+G r c none [take_logon_answer smb__core_kdc 519 14 none] [read_logon_details smb__core_kerberos 240 13 none]
+X 4 interfac.ads
+81M9*Unsigned_8
+92M9*Unsigned_32
+95M9*Unsigned_64
+X 5 smb.ads
+3K9*SMB 48e8 9|1r6 2r6 3r6 4r6 25r9 27r13 28r13 31r24 32r27 77r51 87r43 106r16
+. 107r15 108r23 114r25 127r40 127r59 130r34 131r25 156r29 172r19 174r14 176r18
+. 179r15 181r14 189r20 192r17 201r16 206r5 10|1r6 2r6 4r14 20r51 106r22 108r24
+. 115r16 121r7 122r19 152r16 153r15 154r23 158r28 160r25 203r39 218r17 239r14
+. 239r53 248r14 248r63 261r23 362r64 461r63 573r40 573r59 593r5
+6M12*Byte{4|81M9} 9|27r17
+8M12*DWord{4|92M9} 9|77r55 172r23 10|20r55
+9M12*QWord{4|95M9} 9|28r17 107r19 127r63 189r24 10|153r19 158r32 362r68 461r67
+. 573r63
+11A9*Bytes(6M12)<integer> 9|108r27 127r44 174r18 176r22 179r19 181r18 192r21
+. 201r20 10|106r26 108r28 154r27 218r21 239r18 239r57 248r18 248r67 261r27
+. 573r44
+12E9*Core_Status 25e25 10|115r20
+13n7*Ok{12E9} 10|122r23
+29N4*Maximum_Frame_Size 9|130r38
+X 7 smb-core_clock.ads
+1K13*Core_Clock 104e19 9|1w10 114r29 131r29 10|160r29
+89N4*Filetime_Limit 9|114r40 131r40 10|160r40
+X 8 smb-core_der.ads
+11K13*Core_DER 149e17 9|2w10 31r28
+15N4*Maximum_Message 9|162r53 10|111r40 244r45 255r44 256r45
+18V13*Is_Message{boolean} 9|115s21 10|243s20 254s20 268s22
+40R9*Part 44e14 9|204r25 10|217r18 239r36 248r37 276r19 331r19 332r26 529r19
+41b7*Present{boolean} 10|222r15 253r51 281r23 309r70 340r51 506r42 544r38
+. 552r20
+42i7*First{natural} 10|49r52 225r31 225r45 242r21 242r35 337r31 337r46 343r42
+. 344r44 410r39 411r41 556r25 557r27
+43i7*Length{natural} 10|51r39 203r30 225r58 242r48 328r29 334r16 337r60 344r65
+. 408r43 557r48
+46r4*Missing{40R9} 9|204r37 10|88r31 382r25 578r31
+48V13*Inside{boolean} 10|31s20 214s23 243s51 254s51 269s23 270s20 271s23
+. 272s23 318s23 320s23 322s23
+54V13*Whole{40R9} 10|473s39
+101R9*Space 104e14 10|162r18
+102i7*Free{natural} 10|162m28 184r21
+103b7*Enough{boolean} 10|162m51 185r15
+X 9 smb-core_kdc.ads
+25K13*Core_KDC 5|3k9 9|156E12 206l9 206e17 10|4b18 593l9 593t17
+31K12*DER=31:28 115r17 162r49 204r21 204r33 10|31r16 88r27 111r36 162r14
+. 214r19 217r14 239r32 243r16 243r47 244r41 248r33 254r16 254r47 255r40 256r41
+. 268r18 269r19 270r16 271r19 272r19 276r15 318r19 320r19 322r19 331r15 332r22
+. 382r21 473r35 529r15 578r27
+32K12*Crypto=32:31 143r50 164r22 165r15 186r13 197r16 10|22r50 212r14 223r17
+. 232r14 263r13 264r15 345r17
+34E9*Stage 40e16 65r47 168r14 10|16r47
+35n7*Not_Started{34E9} 152r33 168r23 10|40r18 64r20
+36n7*First_Request{34E9} 98r33 111r36 10|41r18 135r20 164r23 365r32 377r55
+. 463r32 477r30
+37n7*Timed_Request{34E9} 10|164r40 168r38 365r49 487r26
+38n7*Service_Request{34E9} 10|44r26 170r25 369r41 414r23 423r31 427r52 463r49
+. 502r26 510r28 511r25
+39n7*Logon{34E9} 111r53 139r40 10|41r35 44r45 427r41 456r23 520r54 524r55
+. 587r22
+40n7*Finished{34E9} 138r37 144r34 10|40r32 468r63 524r41 562r23 567r23
+42E9*Failure 57e16 66r49 169r17 10|17r49 198r54 267r21 316r65
+43n7*None{42E9} 99r36 112r37 119r38 120r58 122r35 135r34 153r35 169r28 10|37r53
+. 45r36 65r23 204r12 206r6 213r45 274r33 284r15 290r57 325r12 327r38 348r18
+. 357r17 369r31 387r29 396r25 401r29 427r31 435r26 467r31 484r28 524r31
+44n7*Unusable_Name{42E9} 99r43 10|42r35 146r26 273r30 367r35 425r35 465r35
+. 522r35
+46n7*Refused{42E9} 10|491r26 533r26 539r40
+47n7*Other_Realm{42E9} 10|325r32 353r17 399r25 443r26
+49n7*Other_User{42E9} 10|325r46 355r17
+50n7*No_AES_Key{42E9} 10|200r39 206r13 510r64
+52n7*Iterations{42E9} 10|202r55 206r26
+53n7*Not_Decrypted{42E9} 10|281r36 553r26
+54n7*Mismatched{42E9} 10|282r44 325r19 339r17 348r28 453r26 559r26
+55n7*Malformed{42E9} 10|203r66 206r39 283r45 404r26 482r43 505r26 510r49
+. 542r31 545r26 564r26 582r26
+56n7*Another_Round{42E9} 10|541r18
+57n7*Too_Long{42E9} 119r45 10|193r26
+59N4*Maximum_Password 161r50 10|110r35
+60N4*Minimum_Iterations 10|202r9
+61N4*Maximum_Iterations 10|202r31
+63R9*Exchange 65r30 66r32 69r32 73r32 77r34 85r33 90r30 95r18 105r21 127r21
+. 143r33 149r32 167c9 205e14 10|16r30 17r32 18r32 19r32 20r34 22r33 25r31
+. 29r34 35r30 48r33 62r32 131r18 151r21 211r14 288r29 293r33 316r14 362r46
+. 420r48 461r45 519r47 573r21
+65V13*Stage_Of{34E9} 65>23 98s15 111s17 117s17 117s35 136s13 136s31 138s19
+. 139s18 140s16 140s34 144s16 152s15 10|16b13
+65r23 Item{63R9} 10|16r57
+66V13*Failure_Of{42E9} 66>25 99s15 112s17 119s17 120s38 122s14 135s14 153s15
+. 10|17b13
+66r25 Item{63R9} 10|17r61
+69V13*Is_Waiting{boolean} 69>25 97s19 113s21 120s17 129s17 133s21 151s19
+. 10|18b13
+69r25 Item{63R9} 10|18r61
+73V13*Error_Code{natural} 73>25 10|19b13
+73r25 Item{63R9} 10|19r61
+77V13*Error_Status{5|8M12} 77>27 10|20b13
+77r27 Item{63R9} 10|21r7
+85V13*Named_Realm{string} 85>26 87r14 10|48b13 60l8 60t19
+85r26 Item{63R9} 86r26 10|48b26 49r35 51r22 55r16 56r45
+90V13*Is_Sound{boolean} 86s16 90>23 96s17 110s16 116s14 128s16 132s14 150s17
+. 10|35b13 366s16 424s16 464s16 521s16
+90r23 Item{63R9} 10|36r21 37r20 37r38 39r15 40r48 42r19 42r65 44r13 45r21
+. 46r36
+94U14*Start 95<7 95>28 95>34 95>44 95>51 10|130b14 148l8 148t13
+95r7 Item{63R9} 96r27 97r31 98r25 99r27 10|131b7 134m14 135m7 136m24 136r24
+. 136m35 136r35 136m51 136r51 137m25 137r25 137m37 137r37 137m54 137r54 138m24
+. 138r24 138m35 138r35 138m51 138r51 139m28 139r28 139m43 139r43 139m63 139r63
+. 140m7 142r10 142r37 143r17 144r17 146m10
+95a28 User{string} 10|131b28 136r18
+95a34 Password{string} 10|131b34 139r18 144r39
+95a44 Realm{string} 10|131b44 137r18
+95a51 Host{string} 10|131b51 138r18
+104U14*Put_Request 105=7 106>7 107>7 108=7 109<7 10|150b14 195l8 195t19
+105r7 Item{63R9} 110r26 111r27 112r29 113r33 116r24 117r27 117r45 119r29
+. 120r29 120r50 122r26 10|151b7 157r34 158r49 164r10 166r27 166r43 167r13
+. 167r30 168r26 169r20 170r13 172r27 172r52 173r13 173r30 174r13 174r29 174r50
+. 177r27 177r52 177r64 180m7 181m7 182m7 183m7 183r50 186m10 187m10 187r29
+. 189m10 193m10
+106a7 Random{11|45A12} 10|152b7 167r52 174r60 178r13 180r40 182r53 183r42
+107m7 Clock{5|9M12} 114r17 10|153b7 158r41 161r15
+108a7 Buffer{5|11A9} 115r33 118r26 122r59 10|154b7 162r36 166m13 172m13 177m13
+. 186r31 188r12 188r29 192m10
+109i7 First{natural} 118r17 10|155b7 184m7 186r47 188r20
+122m54 B{5|6M12} 122r69
+126U14*Take_Answer 127=7 127>31 127>51 10|572b14 592l8 592t19
+127r7 Item{63R9} 128r26 129r29 132r24 133r33 135r26 136r23 136r41 138r29
+. 139r28 140r26 140r44 10|573b7 576m7 577m7 578m7 579m7 580m7 582m10 585m7
+. 586m7 587r10 588m29 590m27
+127a31 Answer{5|11A9} 130r17 10|573b31 581r10 585r25 585r47 586r27
+127m51 Clock{5|9M12} 131r17 10|573b51 590r33
+143V13*Session_Key{13|32R9} 143>26 10|22b13
+143r26 Item{63R9} 144r26 10|23r7
+149U14*Erase 149<21 10|62b14 90l8 90t13 134s7
+149r21 Item{63R9} 150r27 151r31 152r25 153r27 10|62b21 64m7 65m7 66m7 67m7
+. 68m7 69m7 70m7 71m7 72m7 73m7 74m7 75m7 76m7 77m7 78m7 79m7 80m7 81m7 82m7
+. 83m7 84m7 85m7 86m7 87m7 88m7 89r32
+156K12 Kerberos=156:33 158r46 159r47 160r46 195r14 196r21 203r15 10|30r7
+. 46r15 94r34 159r23 159r45 165r10 171r10 176r10 180r21 182r27 183r22 198r21
+. 211r38 241r7 251r22 252r31 253r20 262r16 266r21 278r7 279r18 296r10 301r10
+. 303r13 306r20 308r10 316r34 336r52 364r19 372r21 373r9 375r17 383r27 422r19
+. 430r17 439r10 440r10 445r12 447r50 472r24 472r50 474r21 476r23 479r25 500r21
+. 502r47 503r16 504r14 527r25 528r9 530r17 536r29 539r21 540r21 540r50 548r7
+. 551r18
+158I12 User_Length{natural} 174r30 175r19 10|218r53
+159I12 Realm_Length{natural} 179r31 180r20 10|51r47 218r33 328r44 334r35
+160I12 Host_Length{natural} 181r30 182r19
+161I12 Password_Length{natural} 176r34 177r23
+162I12 Message_Length{natural} 192r33 193r22 201r32 202r21 10|581r26
+164r4 No_Key{13|32R9} 186r36 197r39 10|77r19 84r22 98r39
+168e7*Step{34E9} 10|16r62 39r20 44r18 64m12 135m12 164r15 168r31 170r18 365r24
+. 368r24 369r67 377r48 414m15 423r24 426r24 456m15 463r24 468r20 468r32 468r55
+. 469r23 469r35 477r23 487m18 502r19 510r21 511r18 520r47 523r24 562m15 567m15
+. 587r15
+169e7*Problem{42E9} 10|17r66 37r43 42r24 45r26 65m12 146m15 193m15 290r47
+. 367r24 369r21 386m15 387r18 395m55 396r15 397m15 399r15 401r18 404m15 425r24
+. 427r21 434m57 435r15 443m15 453m15 465r24 467r21 481m15 484r18 491m15 505m15
+. 509m15 522r24 524r21 533m15 537m15 545m15 553m15 559m15 564m15 582m15
+170b7*Waiting{boolean} 10|18r66 37r25 40r53 66m12 189m15 290r25 366r50 424r50
+. 464r50 521r50 576m12
+171i7*Code{natural} 10|19r66 67m12 492m15 534m15
+172m7*Nt_Status{5|8M12} 10|21r12 68m12 493m15
+174a7*User{5|11A9} 10|69m12 136m29 166r32 231r14 305r15
+175i7*User_Size{158I12} 10|26r12 70m12 136m40 142r15 166r48 220r57 231r30
+. 305r31
+176a7*Password{5|11A9} 10|71m12 139m33 224r36 233r33 412m15
+177i7*Password_Size{161I12} 10|72m12 139m48 144r22 224r56 233r53 413m15
+179a7*Realm{5|11A9} 10|73m12 137m30 167r18 173r18 229r14 298r15 351r15 409m15
+. 451r17
+180i7*Realm_Size{159I12} 10|26r40 74m12 137m42 142r42 167r35 173r35 220r39
+. 228r26 229r31 230r21 298r32 351r32 408m15 409r32 411r54 451r34
+181a7*Host{5|11A9} 10|75m12 138m29 174r18 448r15
+182i7*Host_Size{160I12} 10|27r21 76m12 138m40 143r22 174r34 448r31
+186r7*Key{13|32R9} 10|23r12 77m12 169r25 174r55 177r69 183r55 346r25 390m15
+. 394r59 406m15 433r59 455m15 485m18 549r55 561m15 566m15
+189m7*Difference{5|9M12} 10|78m12 158r54 407m15 486m18
+192a7*Request{5|11A9} 10|79m12 187m15 347r25
+193i7*Request_Size{162I12} 10|80m12 186m15 187r34 347r44
+194i7*Nonce{natural} 10|81m12 180m12 395r34 434r36
+195a7*Time{11|62A12} 10|82m12 181m12 557r68
+196i7*Microsecond{11|51I12} 10|83m12 182m12 554r41
+197r7*Subkey{13|32R9} 10|84m12 183m12 566r27
+201a7*Answer{5|11A9} 10|30r41 32r33 55r21 56r50 85m12 136m56 137m59 138m56
+. 139m68 140m12 172r32 177r32 215r36 225r18 295r15 297r18 300r15 302r18 304r21
+. 307r15 309r18 319r33 321r33 323r40 336r17 337r17 343r21 350r15 374r17 394m15
+. 410r17 433m15 438r15 439r30 445r32 447r15 450r17 473r15 473r51 480r18 501r15
+. 528r42 549m15 551r52 555r22 579m12 585m12
+202i7*Answer_Size{162I12} 10|30r59 32r51 86m12 157r39 215r54 295r33 297r36
+. 300r33 302r36 304r39 307r33 309r36 319r51 321r51 323r58 330r39 371r39 429r39
+. 471r39 526r39 580m12 586m12
+203r7*Reply{11|100R9} 10|30r29 46r41 87m12 172r57 177r57 297r59 304r62 309r59
+. 364r45 374r42 381r26 394r40 422r45 433r40 500m12 504r40 506r22 577m12
+204r7*Shown_Realm{8|40R9} 10|32r15 49r40 51r27 88m12 400m15 444m15 495m18
+. 578m12
+X 10 smb-core_kdc.adb
+8N4 Realm_Reply_Usage 395r10
+9N4 Service_Reply_Usage 434r10
+10N4 Logon_Answer_Usage 549r60
+11N4 Confirmation_Usage 346r30
+14N4 Wrong_Realm 494r26
+25V13 Has_Names{boolean} 25b13 25>24 42s54 289s36 310s45 317s47
+25r24 Item{9|63R9} 26r7 26r35 27r16
+29V13 Parts_Inside{boolean} 29b13 29>27 36s7 289s7 310s16 317s18
+29r27 Item{9|63R9} 30r24 30r36 30r54 32r10 32r28 32r46
+49i7 First{natural} 55r29 56r58
+50i7 Size{natural} 53r36
+53a14 Result{string} 54r19 56r16
+54i14 I{integer} 55r38 56r24 56r67
+94U14 Erase 94b14 94=21 100l8 100t13 416s7 458s7 569s7
+94r21 Key{11|159R9} 95r22 95r47 98m7 99r32
+104U14 Take_Text 104b14 105>7 106=7 107<7 108=7 128l8 128t17 136s7 137s7
+. 138s7 139s7
+105a7 Text{string} 118r10 121r36 123r24 124r45 124r51 126r18
+106a7 Value{5|11A9} 109r18 110r19 112r24 118r24 124m13
+107i7 Size{natural} 112r16 117m7 126m10
+108a7 Scratch{5|11A9} 111r19 121m42
+114i7 UTF16_Size{natural} 121m51
+115e7 Status{5|12E9} 121m63 122r10
+123i14 I{integer} 124r20 124r65
+157i7 Last{integer} 172r45 177r45
+158m7 Corrected{5|9M12} 160r13 160r60
+159a7 Time{11|62A12} 169r38 174r68 178r21 181r20
+162r7 Room{8|101R9} 166m21 166r21 172m21 172r21 177m21 177r21 184r16 185r10
+197V13 Problem_Of{9|42E9} 197b13 198>7 205r17 213s18 386s26 483s18
+198r7 Description{11|134R9} 200r14 201r13 203r13
+210V13 Password_Key{13|32R9} 210b13 211>7 211>24 235l8 235t20 390s22 485s25
+211r7 Item{9|63R9} 215r31 215r49 220r34 220r52 224r31 224r51 225r13 228r21
+. 229r9 229r26 230r16 231r9 231r25 233r28 233r48
+211r24 Description{11|134R9} 213r30 215r13 217r31 224r13 226r13 233r10 234r35
+217r7 Salt{8|40R9} 222r10 225r26 225r40 225r53
+218a7 Default{5|11A9} 228m7 230m7 234r10
+220i7 Size{natural} 230r35 234r24
+238V13 Is_Name{boolean} 238b13 239>7 239>25 239>42 251s7 252s16 294s7 299s16
+. 349s17 437s13 449s21
+239a7 Data{5|11A9} 242r10 243r32 243r65
+239r25 Item{8|40R9} 242r16 242r30 242r43 243r59
+239a42 Expected{5|11A9} 242r61 244r17
+247V13 Is_Service{boolean} 247b13 248>7 248>25 248>43 248>52 335s21 446s17
+248a7 Data{5|11A9} 251r16 251r37 252r25 252r46 253r35 254r32 254r66
+248r25 Names{8|40R9} 251r43 252r52 253r41 254r59
+248a43 Service{5|11A9} 251r54 255r17
+248a52 Instance{5|11A9} 252r63 256r17
+260U14 Open_Reply 260b14 261=7 262>7 263>7 264>7 265>7 266<7 267<7 285l8
+. 285t18 393s7 432s7
+261a7 Answer{5|11A9} 268r34 269r46 270r43 271r46 272r53 278m25 279r41
+262r7 Secret{11|74R9} 269r31 278r33
+263r7 Key{13|32R9} 278r41
+264i7 Usage{13|37I12} 278r46
+265i7 Nonce{natural} 282r33
+266r7 Details{11|169R9} 270r28 271r31 272r31 274r43 279m7 282r16 283r20
+267e7 Problem{9|42E9} 273r19 274r23 280m7
+276r7 Plain{8|40R9} 278m53 279r49 281r17
+288V13 Is_Open{boolean} 288b13 288>22 363s18 421s18 462s18 520s18
+288r22 Item{9|63R9} 289r21 289r47 290r20 290r42
+293V13 Is_For_User{boolean} 293b13 293>26 354s17
+293r26 Item{9|63R9} 295r10 295r28 297r13 297r31 297r54 298r10 298r27 300r10
+. 300r28 302r13 302r31 304r16 304r34 304r57 305r10 305r26 307r10 307r28 309r13
+. 309r31 309r54 310r30 310r56
+315V13 Name_Problem{9|42E9} 315b13 316>7 316>24 324r16 327r16 359l8 359t20
+. 397s26
+316r7 Item{9|63R9} 317r32 317r58 319r28 319r46 321r28 321r46 323r35 323r53
+. 330r34 336r12 337r12 343r16 346r20 347r20 347r39 350r10 351r10 351r27 354r30
+316r24 Details{11|169R9} 319r13 321r13 323r13 328r15 331r32 332r39 336r37
+. 340r13
+330i7 Last{integer} 336r30 350r28
+331r7 Realm{8|40R9} 334r10 337r25 337r40 337r54 350r35
+332r7 Confirmation{8|40R9} 340r38 343r29 344r31 344r52
+362U14 Take_Realm_Reply 362b14 362=32 362>56 417l8 417t24 514s10
+362r32 Item{9|63R9} 363r27 364r40 365r19 366r26 366r45 367r19 368r19 369r16
+. 369r62 371r34 374r12 374r37 377r43 381r21 386m10 387r13 390m10 390r36 394m10
+. 394r10 394r35 394r54 395r29 395m50 395r50 396r10 397m10 397r40 399r10 400m10
+. 401r13 404m10 406m10 407m10 408m10 409m10 409r27 410r12 411r49 412m10 413m10
+. 414m10
+362m56 Clock{5|9M12} 407r59
+371i7 Last{integer} 374r30 394r28
+372r7 Description{11|134R9} 377r14 379m10 385r10 386r38 390r42
+375r7 Details{11|169R9} 395m41 397r46 400r30 403r13 406r22 407r29 408r29
+. 410r25 411r27 416m14 416r14
+420U14 Take_Service_Reply 420b14 420=34 459l8 459t26 512s10
+420r34 Item{9|63R9} 421r27 422r40 423r19 424r26 424r45 425r19 426r19 427r16
+. 429r34 433m10 433r10 433r35 433r54 434r31 434m52 434r52 435r10 438r10 439r25
+. 443m10 444m10 445r27 447r10 448r10 448r26 450r12 451r12 451r29 453m10 455m10
+. 456m10
+429i7 Last{integer} 433r28 438r28 439r43 445r45 447r28 450r30
+430r7 Details{11|169R9} 434m43 439r50 445r52 447r35 450r37 455r22 458m14
+. 458r14
+461U14 Take_KDC_Answer 461b14 461=31 461>55 516l8 516t23 590s10
+461r31 Item{9|63R9} 462r27 463r19 464r26 464r45 465r19 467r16 468r15 468r27
+. 468r50 469r18 469r30 471r34 473r10 473r46 477r18 480r13 481m10 484r13 485m13
+. 485r39 486m13 487m13 491m10 492m10 493m10 495m13 500m7 501r10 502r14 504r35
+. 505m10 506r17 509m10 510r16 511r13 512m30 514m28
+461m55 Clock{5|9M12} 486r52 514r34
+471i7 Last{integer} 473r28 473r64 480r31 501r28
+472r7 Error{11|82R9} 476r10 480r38 482r16 486r32 490r13 492r23 493r28 494r13
+. 495r33
+474r7 Description{11|134R9} 479m10 483r30 485r45
+519U14 Take_Logon_Answer 519b14 519=33 570l8 570t25 588s10
+519r33 Item{9|63R9} 520r27 520r42 521r26 521r45 522r19 523r19 524r16 526r34
+. 528r37 533m10 534m10 537m10 545m10 549m10 549r10 549r50 551r47 553m10 554r36
+. 555r17 557r63 559m10 561m10 562m10 564m10 566m10 566r22 567m10
+526i7 Last{integer} 528r55 549r28 551r65
+527r7 Answer{11|222R9} 532r10 534r23 536r13 538r18 544r17 549r35
+529r7 Plain{8|40R9} 550m10 551r72 552r14
+530r7 Details{11|233R9} 551m7 554r13 556r12 557r14 557r35 560r13 561r22 563r13
+. 569m14 569r14
+X 11 smb-core_kerberos.ads
+17K13*Core_Kerberos 9|3w10 87r47 106r20 156r33 10|152r20 11|302e22
+27N4*Preauthentication_Required 10|476r32
+31N4*Maximum_Realm 9|87r61 159r56
+32N4*Maximum_User 9|158r55
+33N4*Maximum_Host 9|160r55
+36a4*Realm_Service{5|11A9} 10|336r61 440r19
+38a4*File_Service{5|11A9} 10|447r59
+45A12*Random_Bytes{5|11A9}<integer> 9|106r34 10|152r34
+47V13*Nonce_Of{natural} 10|180s30
+51I12*Microseconds{natural} 9|196r30
+53V13*Microseconds_Of{51I12} 10|182s36
+57V13*Subkey_Of{13|32R9} 10|183s31
+62A12*Time_Text{5|11A9}<integer> 9|195r23 10|159r32
+64V13*To_Text{62A12} 10|159s54
+74R9*Encrypted_Data 10|262r25 11|77e14
+75e7*Kind{13|25E9} 10|381r39
+76r7*Cipher{8|40R9} 10|269r38 506r35 544r31
+82R9*Error_Message 10|472r33 11|88e14
+83i7*Code{integer} 10|476r16 490r19 492r29 494r19
+84m7*Nt_Status{5|8M12} 10|493r34
+85m7*Server_Time{5|9M12} 10|482r22 486r38
+86r7*Client_Realm{8|40R9} 10|495r39
+87r7*Methods{8|40R9} 10|480r44
+90V13*Read_Error{82R9} 10|472s59
+98n24*Realm_Reply{98E9} 10|503r25
+98n37*Service_Reply{98E9} 10|502r56
+100R9*Reply_Message 9|203r24 11|106e14
+101r7*Methods{8|40R9} 10|374r48
+105r7*Secret{74R9} 10|381r32 394r46 433r46 506r28
+108V13*Inside{boolean} 10|30s16
+117V13*Has_Ticket{boolean} 10|46s24 364s28 422s28 504s23
+122V13*Read_Reply{100R9} 10|500s30
+132N4*Default_Iterations 10|383r36
+134R9*Key_Description 10|198r30 211r47 372r30 474r30 11|139e14
+135b7*Present{boolean} 10|200r26 377r26 380m13 385r22
+136e7*Kind{13|25E9} 10|224r25 233r22 381m13
+137r7*Salt{8|40R9} 10|203r25 215r25 217m43 382m13
+138i7*Iterations{natural} 10|201r25 226r25 234r47 383m13
+141V13*Read_Key_Description{134R9} 10|373s18 479s34
+148U14*Decrypt 10|278s16 548s16
+159R9*Optional_Key 10|94r43 11|164e14
+159b23*Present{boolean} 10|95r51 274r55 283r32 560r28
+161r23*Key{13|32R9} 10|98m32 406r34 455r34 561r37
+169R9*Reply_Details 10|266r30 316r43 375r26 430r26 11|177e14
+170r7*Key{159R9} 10|274r51 283r28 406r30 416m22 455r30 458m22
+171i7*Nonce{integer} 10|282r24
+172m7*Authentication_Time{5|9M12} 10|403r21 407r37
+173r7*Realm{8|40R9} 10|270r36 319r21 328r23 331m40 400r38 408r37 410r33 411r35
+. 450r45
+174r7*Names{8|40R9} 10|271r39 321r21 336r45 439r58 445r60 447r43
+175b7*Confirms{boolean} 10|340r21
+176r7*Confirmation{8|40R9} 10|272r39 323r21 332m47
+179V13*Read_Details{169R9} 10|279s27
+187V13*Same_Name{boolean} 10|241s16
+192V13*Name{8|40R9} 10|251s31 252s40 253s29 301s19 306s29 439s19 445s21
+199V13*Client_Realm{8|40R9} 10|296s19
+206V13*Client_Names{8|40R9} 10|303s22 308s19
+217N4*Accept_Completed 10|536r38
+218N4*Accept_Incomplete 10|540r30
+219N4*Reject 10|539r30
+220N4*Request_MIC 10|540r59
+222R9*Logon_Answer 10|527r34 11|226e14
+223i7*State{integer} 10|536r20 538r25
+224i7*Error_Code{integer} 10|532r17 534r30
+225r7*Secret{74R9} 10|544r24 549r42
+228V13*Read_Logon_Answer{222R9} 10|528s18
+233R9*Logon_Details 10|530r26 11|238e14
+234r7*Time{8|40R9} 10|556r20 557r22 557r43
+235i7*Microsecond{integer} 10|554r21
+236b7*Has_Subkey{boolean} 10|563r21
+237r7*Subkey{159R9} 10|560r21 561r30 569m22
+240V13*Read_Logon_Details{233R9} 10|551s27
+249U14*Put_Realm_Request 10|165s19
+254b7 With_Time{boolean} 10|168r13
+255r7 Key{13|32R9} 10|169r13
+256a7 Time{62A12} 10|169r30
+266U14*Put_Service_Request 10|171s19
+287U14*Put_Logon_Token 10|176s19
+X 12 smb-core_text.ads
+3K13*Core_Text 10|1w10 121r11 12|229e18
+140U14*UTF8_To_UTF16 10|121s21
+X 13 smb-kerberos_crypto.ads
+21K13*Kerberos_Crypto 9|4w10 32r31 13|97e24
+25n38*AES_256{25E9} 9|165r22
+32R9*Protocol_Key 9|143r57 164r29 186r20 197r23 10|22r57 212r21 263r20 13|35e14
+33e7*Kind{25E9} 9|165m7 10|183r59
+34a7*Value{6|21A12} 9|165m31
+37I12*Key_Usage{positive} 10|264r22
+46V13*String_To_Key{32R9} 10|223s24 232s21
+73V13*Checksum{42A12} 10|345s24
+X 14 smb-sha1.ads
+12K13*SHA1 10|2w10 203r43 14|40e13
+27N4*Maximum_Salt 10|203r48
+

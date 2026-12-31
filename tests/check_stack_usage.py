@@ -8,7 +8,8 @@ callback) are not in the graph and are not counted.
 
 It then checks the frames of single subprograms, for which the build needs
 `-fno-inline`: inlining puts the frame of one subprogram into another's.
-`--budget` leaves that out, for the library as it is built for its users.
+`--budget` is for the library as it is built for its users. It asks only that
+the subprograms of STATIC_REQUIRED that still have a frame have a static one.
 """
 
 import re
@@ -117,6 +118,10 @@ LABEL = re.compile(
 files = sorted(OBJ.glob("*.ci"))
 if not files:
     raise SystemExit(f"no call-graph files in {OBJ}; run make stack-check")
+# The frames of a unit without a file would be missing from every sum.
+if missing := {path.stem for path in (ROOT / "src").rglob("*.adb")} - {
+        path.stem for path in files}:
+    raise SystemExit(f"no call-graph file in {OBJ} for " + ", ".join(sorted(missing)))
 
 frames = {}
 edges = {}
@@ -147,11 +152,11 @@ def deepest(title, path):
 spec = (ROOT / "src/smb-client.ads").read_text(encoding="utf-8")
 public = {name.lower() for name in
           re.findall(r"^\s*(?:procedure|function)\s+(\w+)", spec, re.M)}
-entries = sorted(title for title in frames
-                 if (m := re.fullmatch(r"smb__client__([a-z_]+?)(?:__\d+)?", title))
-                 and m.group(1) in public)
-if not entries:
-    raise SystemExit("no public SMB.Client subprograms found in the call graph")
+entries = {title: m.group(1) for title in sorted(frames)
+           if (m := re.fullmatch(r"smb__client__([a-z_]+?)(?:__\d+)?", title))
+           and m.group(1) in public}
+if missing := public - set(entries.values()):
+    raise SystemExit("not in the call graph: SMB.Client." + ", ".join(sorted(missing)))
 
 failures = []
 for title in entries:
@@ -169,13 +174,13 @@ def runtime_sized(kind):
 
 
 seen = set()
-for title, frame in sorted(frames.items()) if not BUDGET_ONLY else ():
+for title, frame in sorted(frames.items()):
     # The optimizer's copies of a subprogram for certain callers have names
     # like CHECK_HANDLE.CONSTPROP.
     key = (frame["file"], frame["name"].split(".")[0])
     seen.add(key)
     if frame["file"] in IO_UNITS and runtime_sized(frame["kind"]) \
-            and key not in DYNAMIC_ALLOWED:
+            and key not in DYNAMIC_ALLOWED and not BUDGET_ONLY:
         failures.append(
             f"runtime-sized stack frame in {key[0]}: {key[1]} ({frame['kind']})")
     if key in LIBRARY_STATIC_REQUIRED and not ALL_CONTRACTS \
@@ -185,9 +190,9 @@ for title, frame in sorted(frames.items()) if not BUDGET_ONLY else ():
     if key in STATIC_REQUIRED and runtime_sized(frame["kind"]):
         failures.append(
             f"packet-sized stack frame in {key[0]}: {key[1]} ({frame['kind']})")
-for key in sorted((STATIC_REQUIRED | LIBRARY_STATIC_REQUIRED) - seen) \
-        if not BUDGET_ONLY else ():
-    failures.append(f"expected subprogram not in call graph: {key[0]}: {key[1]}")
+if not BUDGET_ONLY:
+    for key in sorted((STATIC_REQUIRED | LIBRARY_STATIC_REQUIRED) - seen):
+        failures.append(f"expected subprogram not in call graph: {key[0]}: {key[1]}")
 
 if failures:
     raise SystemExit("stack usage check failed:\n  " + "\n  ".join(failures))

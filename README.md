@@ -120,7 +120,7 @@ sessions, file I/O and directory operations.
   peer-sized data onto the stack. `make stack-check` checks that the worst-case
   stack use of each public API (a static estimate that excludes the GNAT
   runtime) stays within 256 KiB (the largest is `Authenticate`, about
-  230 KiB). Call the library from a thread or task with a stack of at least
+  225 KiB). Call the library from a thread or task with a stack of at least
   1 MiB.
 
 The public API is synchronous and sends one request at a time. After
@@ -279,8 +279,8 @@ make mutation-diff          # the same, only for lines changed since origin/main
 
 The test programs, and the library with them, are built with
 `pragma Initialize_Scalars` and validity checks (`-gnatVa`). A subprogram that
-leaves an output unset then fails the tests on every platform, instead of
-passing whenever a stale value happens to be the expected one.
+leaves an output unset then fails the tests in most cases, instead of passing
+whenever a stale value happens to be the expected one.
 
 The library build (`smb.gpr`) checks the preconditions and assertions of the
 SPARK core at run time, but not its postconditions: GNATprove proves them,
@@ -293,8 +293,10 @@ build the same. `spec_test` runs the specification packages (`SMB.Spec.*`)
 on their own, on published vectors and known values.
 
 The library and the test programs are compiled with `-O2`; without it signing
-and encryption take about three times as long. For a debugger, build with
-`gprbuild -P smb.gpr -cargs:Ada -O0 -g`.
+and encryption take about three times as long. To follow the library in a
+debugger, add `-cargs:Ada -O0 -g` to the `gprbuild` command of your own
+project, which then compiles the library that way too (gprbuild 25 also needs
+`-s` to compile it again after a build with other switches).
 
 `make mutation` checks the tests and the proof with
 [AdaMutant](https://github.com/gomurin0428/AdaMutant), which must be on `PATH`
