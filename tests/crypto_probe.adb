@@ -121,11 +121,13 @@ procedure Crypto_Probe is
    --  A 16-byte key is AES-128 and a 32-byte key AES-256. The key is
    --  expanded with the bounds Hex gives it (1 ..) and again from zero, and
    --  each schedule is used twice in each direction, to check that using it
-   --  leaves it intact.
+   --  leaves it intact. Encrypt_Four has to give the same in each of its
+   --  places, beside three other blocks, and for those what Encrypt gives.
    procedure Check_AES (Key, Plain, Cipher : SMB.Bytes) is
       Schedule : SMB.AES.Key_Schedule;
       Zero_Based : constant SMB.Bytes (0 .. Key'Length - 1) := Key;
       Plain_Block, Cipher_Block : SMB.AES.Block;
+      Before, After : SMB.AES.Four_Blocks;
    begin
       if (Key'Length /= 16 and then Key'Length /= 32)
         or else Plain'Length /= 16 or else Cipher'Length /= 16
@@ -146,6 +148,24 @@ procedure Crypto_Probe is
             end if;
             if SMB.AES.Decrypt (Schedule, Cipher_Block) /= Plain_Block then
                raise Program_Error with "AES decryption mismatch";
+            end if;
+         end loop;
+      end loop;
+      for Place in Before'Range loop
+         for N in Before'Range loop
+            for I in Plain_Block'Range loop
+               Before (N) (I) :=
+                 Plain_Block (I) xor SMB.Byte (85 * ((N - Place) mod 4));
+            end loop;
+         end loop;
+         After := Before;
+         SMB.AES.Encrypt_Four (Schedule, After);
+         for N in After'Range loop
+            if After (N) /=
+              (if N = Place then Cipher_Block
+               else SMB.AES.Encrypt (Schedule, Before (N)))
+            then
+               raise Program_Error with "AES mismatch in a group of four";
             end if;
          end loop;
       end loop;

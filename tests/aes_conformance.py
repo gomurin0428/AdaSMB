@@ -5,8 +5,8 @@ cryptography is a test-only dependency, as OpenSSL and hashlib are for the
 hash tests. For each key length, the fixtures cover the FIPS 197 examples
 (and SP 800-38A F.1.5 for AES-256), every single-bit key and plaintext,
 every byte value in the first round's S-box input and in the key, and
-seeded random keys and plaintexts. crypto_probe encrypts each plaintext and
-decrypts each ciphertext.
+seeded random keys and plaintexts. crypto_probe encrypts each plaintext, alone
+and as each of Encrypt_Four's blocks, and decrypts each ciphertext.
 """
 
 from __future__ import annotations

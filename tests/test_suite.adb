@@ -1542,9 +1542,35 @@ procedure Test_Suite is
       Ada.Text_IO.Put_Line ("SHA-512: known answers and 301 lengths passed");
    end Test_SHA512;
 
+   --  SP 800-38A F.1 encrypts the same four blocks under each key length.
+   procedure Check_Four_Blocks
+     (Schedule : SMB.AES.Key_Schedule; Expected : SMB.Bytes; Name : String)
+   is
+      Plain : constant SMB.Bytes := Hex
+        ("6bc1bee22e409f96e93d7e117393172a"
+         & "ae2d8a571e03ac9c9eb76fac45af8e51"
+         & "30c81c46a35ce411e5fbc1191a0a52ef"
+         & "f69f2445df4f9b17ad2b417be66c3710");
+      Blocks : SMB.AES.Four_Blocks;
+   begin
+      for N in Blocks'Range loop
+         Blocks (N) := Plain (16 * N .. 16 * N + 15);
+         Assert_Equal
+           (SMB.AES.Encrypt (Schedule, Blocks (N)),
+            Expected (16 * N .. 16 * N + 15), Name & " block" & N'Image);
+      end loop;
+      SMB.AES.Encrypt_Four (Schedule, Blocks);
+      for N in Blocks'Range loop
+         Assert_Equal
+           (Blocks (N), Expected (16 * N .. 16 * N + 15),
+            Name & " block" & N'Image & " of four");
+      end loop;
+   end Check_Four_Blocks;
+
    procedure Test_AES is
-      --  FIPS 197 appendices B and C.1, then 1,000 encryptions where each
-      --  ciphertext becomes the next plaintext and is xor-ed into the key.
+      --  FIPS 197 appendices B and C.1 and SP 800-38A F.1.1, then 1,000
+      --  encryptions where each ciphertext becomes the next plaintext and is
+      --  xor-ed into the key.
       --  The chain's expected values come from Python's cryptography.
       Schedule : SMB.AES.Key_Schedule;
       Key : SMB.AES.Key_128 := (others => 0);
@@ -1556,6 +1582,12 @@ procedure Test_Suite is
       Assert_Equal
         (SMB.AES.Encrypt (Schedule, Hex ("3243f6a8885a308d313198a2e0370734")),
          Hex ("3925841d02dc09fbdc118597196a0b32"), "AES-128 FIPS 197 B");
+      Check_Four_Blocks
+        (Schedule,
+         Hex ("3ad77bb40d7a3660a89ecaf32466ef97"
+              & "f5d3d58503b9699de785895a96fdbaaf"
+              & "43b1cd7f598ece23881b00e3ed030688"
+              & "7b0c785e27e8ad3f8223207104725dd4"), "AES-128 SP 800-38A F.1.1");
       SMB.AES.Expand_Key (Hex ("000102030405060708090a0b0c0d0e0f"), Schedule);
       Assert_Equal
         (SMB.AES.Encrypt (Schedule, Hex ("00112233445566778899aabbccddeeff")),
@@ -1595,9 +1627,12 @@ procedure Test_Suite is
       SMB.AES.Expand_Key
         (Hex ("603deb1015ca71be2b73aef0857d7781"
               & "1f352c073b6108d72d9810a30914dff4"), Schedule);
-      Assert_Equal
-        (SMB.AES.Encrypt (Schedule, Hex ("6bc1bee22e409f96e93d7e117393172a")),
-         Hex ("f3eed1bdb5d2a03c064b5a7e3db181f8"), "AES-256 SP 800-38A F.1.5");
+      Check_Four_Blocks
+        (Schedule,
+         Hex ("f3eed1bdb5d2a03c064b5a7e3db181f8"
+              & "591ccb10d410ed26dc5ba74a31362870"
+              & "b6ed21b99ca6f4f9f153e7b1beafed1d"
+              & "23304b7a39f9f3ff067d8d8f9e24ecc7"), "AES-256 SP 800-38A F.1.5");
       for Round in 1 .. 1_000 loop
          SMB.AES.Expand_Key (Key, Schedule);
          Previous := Text;

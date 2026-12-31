@@ -19,7 +19,7 @@ run-time errors like the rest.
 | --- | --- |
 | `SMB` | Fixed-width integers, bytes, frame limit and statuses |
 | `SMB.Crypto` | MD4, MD5, SHA-256, SHA-512, HMACs and digest comparison; the four hashes against RFC 1320, RFC 1321 and FIPS 180-4 (`SMB.Spec.MD4`, `SMB.Spec.MD5`, `SMB.Spec.SHA2`), the HMACs run-time safety; not cryptographic hardness |
-| `SMB.AES` | AES-128 and AES-256 with a computed S-box, for SMB 3.1.1 (encryption) and Kerberos (both directions); run-time safety, not cryptographic hardness or timing |
+| `SMB.AES` | AES-128 and AES-256 with a computed S-box, up to four blocks at once, for SMB 3.1.1 (encryption) and Kerberos (both directions); run-time safety, not cryptographic hardness or timing |
 | `SMB.AES.CMAC` | AES-128-CMAC, one-shot and incremental, for SMB 3.1.1 signing; run-time safety, the `Ready`/`Length` contracts and a wiped context after `Finish`, not cryptographic hardness or timing |
 | `SMB.AES.CCM` | AES-CCM with a 16- or 32-byte key and SMB's 11-byte nonce and 16-byte tag, in place, for SMB 3.x encryption; run-time safety and all-zero data after a rejected tag, not cryptographic hardness or timing |
 | `SMB.AES.GCM` | AES-GCM with a 16- or 32-byte key and SMB's 12-byte nonce and 16-byte tag, in place, for SMB 3.1.1 encryption, and GMAC (GCM with no data), one-shot and incremental, for SMB 3.1.1 AES-GMAC signing; run-time safety, all-zero data after a rejected tag, and for GMAC the `Ready`/`Length` contracts and a wiped context after `Finish`, not cryptographic hardness or timing |

@@ -16,9 +16,11 @@ with Interfaces;
 --  proved property: the proof covers run-time safety and the contract of
 --  Open, and the known-answer and differential tests cover the results.
 --  Nothing is wiped except Data after a rejected tag. Seal and Open leave
---  the key schedule, the CBC-MAC chain and the key stream on the stack,
---  and a rejected Open also leaves there the last block of the plaintext
---  it decrypted and the tag that the forged message would have needed.
+--  the key schedule, the CBC-MAC chain and the last four key stream blocks
+--  on the stack. A rejected Open also leaves there the last block of the
+--  plaintext it decrypted and the tag that the forged message would have
+--  needed, and the key stream blocks with the ciphertext give its last
+--  plaintext blocks.
 package SMB.AES.CCM is
    pragma SPARK_Mode (On);
 

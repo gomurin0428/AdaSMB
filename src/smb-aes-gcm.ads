@@ -23,11 +23,11 @@ with Interfaces;
 --  property: the proof covers run-time safety and the contract of Open, and
 --  the known-answer and differential tests cover the results. Nothing is
 --  wiped except Data after a rejected tag. Seal and Open leave the key
---  schedule, the hash subkey, the GHASH state and the last key stream block
---  on the stack. Open decrypts as it hashes, so a rejected Open also leaves
---  there the last byte of the forged message's plaintext and the tag that
---  message would have needed, and the key stream block with the ciphertext
---  gives its last plaintext block.
+--  schedule, the hash subkey, the GHASH state and the last four key stream
+--  blocks on the stack. Open decrypts as it hashes, so a rejected Open also
+--  leaves there the last byte of the forged message's plaintext and the tag
+--  that message would have needed, and the key stream blocks with the
+--  ciphertext give its last plaintext blocks.
 package SMB.AES.GCM is
    pragma SPARK_Mode (On);
    pragma Unevaluated_Use_Of_Old (Allow);

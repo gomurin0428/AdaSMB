@@ -106,7 +106,7 @@ The maintainer approved all of these on 2026-11-18.
 | SMB2 header and bodies | MS-SMB2 2.2 | `Core_Wire` (header), `Core_Request`, `Core_Protocol` builders, `Core_Transform` header, `Core_Query`, `Core_Resize` packets | Low | Many fields; exact statuses for short outputs |
 | Text | Unicode 3.9 (UTF-8, UTF-16) | `Core_Text` conversions | Medium | Input and output advance at different widths over up to 1 MiB |
 | Hashes and HMAC | FIPS 180-4, RFC 1320, RFC 1321, RFC 2104 | `Crypto`, `KDF`, `Core_Preauth`, HMAC signing | High | Rounds over 64/80 steps; a model of the absorbed message for the incremental contexts |
-| AES and its modes | FIPS 197, SP 800-38B/C/D | `AES`, `AES.CMAC`, `AES.CCM`, `AES.GCM`, SMB 3.1.1 signing, `Core_Transform` | High | The S-box is computed on bit planes; GHASH's masked bit-serial multiply against the polynomial definition |
+| AES and its modes | FIPS 197, SP 800-38B/C/D | `AES`, `AES.CMAC`, `AES.CCM`, `AES.GCM`, SMB 3.1.1 signing, `Core_Transform` | High | Four blocks at once as bit planes, with the S-box as a circuit of 115 gates (#191); GHASH's masked bit-serial multiply against the polynomial definition |
 | Response acceptance | MS-SMB2 2.2 and 3.2.5 | `Core_Protocol.Parse_Response`, `Parse_Directory_Entry`, `Core_Negotiate` contexts | Medium to high | Per-command validity predicates in what is already a 47-minute unit |
 | NTLM and SPNEGO | MS-NLMP 3.3.2, MS-SPNG, DER | `Core_Auth`, `Core_NTLM` | High | The largest specification to write: NTOWFv2, NTProofStr, the blob and AV pairs, the Type 3 layout, the MIC, the SPNEGO grammar |
 | Engine and coordinators | MS-SMB2 3.2 | `Engine`, `Core_Connection`, `Core_Client` | High | Breadth: about 45 state fields, 30 coordinator procedures |

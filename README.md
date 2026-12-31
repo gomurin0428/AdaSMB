@@ -356,11 +356,12 @@ test does not prove cryptographic strength or constant-time behavior, and
 MD4/MD5 are not recommended for new designs beyond NTLM compatibility.
 
 `make aes-test` needs Python's `cryptography` package, also test-only. It
-compares AES-128 and AES-256 encryption and decryption on the FIPS 197
-examples and SP 800-38A's AES-256 example, and for each key length on every
-single-bit key and plaintext, every S-box input and seeded random blocks. The
-S-box is computed rather than looked up, so no table index depends on secret
-data; that is a coding rule, not a tested or proved property.
+compares AES-128 and AES-256 encryption, of one block and of four at once, and
+decryption on the FIPS 197 examples and SP 800-38A's AES-256 example, and for
+each key length on every single-bit key and plaintext, every S-box input and
+seeded random blocks. The S-box is computed rather than looked up, so no table
+index depends on secret data; that is a coding rule, not a tested or proved
+property.
 
 `make cmac-test` compares AES-128-CMAC, the SMB 3.1.1 signing MAC, with the
 same package: the RFC 4493 and NIST examples; every length up to five blocks

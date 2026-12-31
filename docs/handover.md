@@ -122,6 +122,7 @@ of date.
 | after 0.5.0 | A test with a Windows Server 2025 domain controller in a virtual machine | merged (#188) |
 | after 0.5.0 | User principal names (`alice@example.com`) with Kerberos | merged (#189) |
 | after 0.5.0 | The NTLMv2 logon says for which server it is meant | merged (#190) |
+| after 0.5.0 | AES on four blocks at once: signing and encrypting take a tenth of the time | merged (#191) |
 
 * Mutation testing: [AdaMutant](https://github.com/gomurin0428/AdaMutant)
   came in with #103. The first full run over `src/*.adb` was triaged in
@@ -141,18 +142,15 @@ of date.
 encryption direction of FIPS 197 AES-128. CMAC, CCM and GCM never run the
 cipher backwards, so there is no decryption.
 
-* The S-box is computed, not looked up. The sixteen state bytes are
-  transposed into eight 16-bit bit planes, inverted in GF(2^8) as x^254
-  (four multiplications and seven squarings, reduced modulo
-  x^8 + x^4 + x^3 + x + 1), then put through the affine transform.
-  MixColumns doubles a byte by multiplying the reduction constant 0x1B by
-  the byte's top bit. No table index or branch depends on the key or the
-  data. This is a coding rule, not a proved property.
+* The S-box is computed, not looked up, and no table index or branch depends
+  on the key or the data. This is a coding rule, not a proved property. How
+  it is computed changed with #191, see
+  [below](#aes-on-four-blocks-at-once-191).
 * A `Key_Schedule` is `Ready` only after `Expand_Key`, and `Encrypt`
   requires `Ready`, as `SMB.Crypto`'s contexts do.
 * Every helper in the body has a contract, if only `Post => True`. The first
   version had none, and GNATprove inlined each helper into its callers
-  (contextual analysis). With the nested calls in `Inverse`, `gnatwhy3`
+  (contextual analysis). With the nested calls of the inversion, `gnatwhy3`
   grew to about 50 GB on Windows without finishing. With the contracts the
   unit proves in about 35 seconds with 1.2 GB (66 checks, none unproved).
   `--no-inlining` on the command line is a quick way to check whether
@@ -161,12 +159,10 @@ cipher backwards, so there is no decryption.
   chain. `tests/aes_conformance.py` (`make aes-test`) compares 1,287 cases
   with Python's `cryptography` through `crypto_probe` (record type `A`),
   with three sensitivity checks.
-* The CI changed-line mutation run found two equivalent survivors.
-  The affine term is now written `(4 + I) mod 8`, because the mutant of
-  `(I + 4) mod 8` to `(I - 4) mod 8` is the same index. The substituted
-  word in `Expand_Key` is a four-byte array, so its loop bound is checked.
-  The two `(others => 0)` initializers in `Expand_Key` stay marked as
-  equivalent.
+* The CI changed-line mutation run found two equivalent survivors. The
+  substituted word in `Expand_Key` is a four-byte array, so its loop bound
+  is checked. The two `(others => 0)` initializers in `Expand_Key` stay
+  marked as equivalent.
 
 ## AES-128-CMAC (#114)
 
@@ -187,10 +183,9 @@ Decisions worth keeping for phase 3:
 * `Core_Wire.Verify_Signature` can feed the header (48 bytes), a zero
   signature and the rest, as it does for HMAC-SHA256; the `Update`
   preconditions discharge the same way.
-* AES bounds the speed: a 64 KiB CMAC takes about 58 ms in the default
-  unoptimized build and 20 ms at `-O2`. Phases 3 and 4 will sign or encrypt
-  every 64 KiB chunk, so a faster constant-time AES (several blocks per
-  bit-sliced pass) or an optimized default build may be needed later.
+* AES bounds the speed. Since #191 a 64 KiB CMAC takes 4 ms in the default
+  unoptimized build on Windows and 1.2 ms at `-O2`, before that 45 ms and
+  28 ms.
 
 ## Key derivation (#115)
 
@@ -470,7 +465,8 @@ Decisions worth keeping for phase 4:
   nonce, and the tag is the header's Signature field. The tests take all
   three from Microsoft's four A.2 messages.
 * Each call expands the key, as `SMB.AES.CMAC.MAC` does. A message costs one
-  key expansion and two AES blocks per 16 bytes, about twice CMAC's time.
+  key expansion and two AES blocks per 16 bytes, of which one comes from a
+  group of four since #191: a third to a half more than CMAC's time.
 * `Open` returns `Authentic`, not a status. Phase 4 maps a rejected message
   to its own error and must not use `Data` then.
 * Passing the nonce, the associated data, the tag and `Data` as slices of
@@ -491,7 +487,7 @@ Decisions worth keeping for phase 4:
   Adding V to the product and reducing by R use masks made from a bit, so
   no branch or table index depends on the hash subkey or the data. A
   message costs one AES block and one 128-step multiplication per 16 bytes:
-  64 KiB takes about 18 ms at `-O2`, half of CCM's time.
+  64 KiB takes about 1 ms at `-O2` on Windows since #191, before that 28 ms.
 * The caller passes the transform header's 32 bytes from the Nonce field on
   as the associated data and the first 12 bytes of the Nonce field as the
   nonce; the tag is the Signature field. The tests take all three from
@@ -507,6 +503,52 @@ Decisions worth keeping for phase 4:
   #149) and the proof as Ada 2022 (`proof.gpr`). An Ada 2022 construct such
   as an iterated component association proved but did not build, so
   `To_Block` is a positional aggregate.
+
+## AES on four blocks at once (#191)
+
+On 2026-12-31 a request of 960 KiB to Samba on the same PC took 0.77 s in the
+default build, nearly all of it AES. Several requests in flight, the next
+feature in the maintainer's order, can only save round trips, so on a
+connection with a round trip of 20 ms it would have saved 20 of 790 ms. The
+maintainer decided to make AES faster first.
+
+* The state is eight 64-bit words, one for each bit of a byte, for the 64
+  bytes of four blocks. The private part of `SMB.AES` says which bit is where.
+  `Load` and `Transpose` bring blocks into this form, `Transpose` and `Stored`
+  bring them back.
+* The S-box is the circuit of J. Boyar and R. Peralta (SEA 2010), 115 gates
+  that work on all 64 bytes, instead of the power x^254 with its reductions.
+  Decryption uses the same circuit between two inverse affine steps.
+* A key schedule holds the round keys in the same form, each of them for all
+  four blocks: 968 bytes instead of 244.
+* `Encrypt_Four` takes about as long as `Encrypt`, which leaves three of the
+  four places empty. GCM and CCM take their key stream from it, and the first
+  group includes the counter block that masks the tag. CMAC and CCM's CBC-MAC
+  need the last block's result for the next one and cannot use it.
+* Milliseconds for 960 KiB, on Windows with GNAT 16.1.0:
+
+  | | default build | before | `-O2` | before |
+  | --- | --- | --- | --- | --- |
+  | CMAC | 60 | 682 | 19 | 424 |
+  | GCM | 47 | 710 | 14 | 422 |
+  | CCM | 88 | 1,359 | 24 | 834 |
+  | GMAC (hardly any AES) | 21 | 21 | 8 | 8 |
+
+* Milliseconds for a request of 960 KiB to Samba 4.19.5 in a container on the
+  same PC, with GNAT Commons 27.0:
+
+  | | default build | before | `-O2` | before |
+  | --- | --- | --- | --- | --- |
+  | signed WRITE | 74 | 758 | 26 | 444 |
+  | signed READ | 70 | 755 | 22 | 413 |
+  | encrypted WRITE | 127 | 1,548 | 40 | 870 |
+  | encrypted READ | 61 | 770 | 18 | 429 |
+
+* What takes the time now: `smb.gpr` sets no `-O`; a request that gets
+  encrypted is also signed, so it is computed over twice; CMAC goes block by
+  block; GHASH goes bit by bit.
+* Taking whole pieces of a block instead of single bytes in CMAC's `Update`
+  saves only 3 %, so it stayed as it was.
 
 ## SMB 3.1.1 negotiate contexts (#120)
 
@@ -718,6 +760,9 @@ opens a received one. It is a stateless SPARK unit, like
 
 * Kerberos is done as [kerberos-design.md](kerberos-design.md) planned it.
   "Later" there lists what could follow.
+* Faster transfers come before the next feature, by the maintainer's decision
+  of 2026-12-31. [AES](#aes-on-four-blocks-at-once-191) is done, and that
+  section says what takes the time now.
 * The features after it, in the maintainer's order of 2026-11-18: several
   requests in flight, several shares per connection, DFS, share listing
   (DCE/RPC), then the remaining file operations (times and attributes,
