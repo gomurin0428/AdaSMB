@@ -136,18 +136,20 @@ of date.
 | after 0.5.0 | The Windows server test: the server's restart is tried again if PowerShell missed it | merged (#196) |
 | after 0.5.0 | Release 0.6.0 (`alire.toml`, tag, GitHub release) | merged (#197) |
 | after 0.5.0 | 0.6.0 on the Alire index | merged (alire-project/alire-index#2579) |
+| after 0.6.0 | NTLM tests: checks for the gaps that the mutation run of #190 showed | merged (#199) |
 
 * Mutation testing: [AdaMutant](https://github.com/gomurin0428/AdaMutant)
   came in with #103. The first full run over `src/*.adb` was triaged in
   #104 to #111, so `main` had no known surviving mutants after #112. Since
   #137 a person judges the survivors, by the triage rules below. #185 judges
-  those of #176 and #177, and #187 those of #178 to #184. Six of the 120
-  showed a gap in the tests, which is closed. One leaves a copy of a session
-  key in memory, which no test and no proof can see. The others change no
-  result. The runs of #178 and #179 reached the limit of 200 minutes with 245
-  and 343 mutants still to be tried. They are left to the weekly run, which has
-  failed since 2026-11-21, because `actions/cache/save` does not save the proof
-  cache that its shards need. The run of #186 found all of its 43.
+  those of #176 and #177, #187 those of #178 to #184, and #199 those of #189
+  to #195. Ten of the 251 showed a gap in the tests, which is closed. One
+  leaves a copy of a session key in memory, which no test and no proof can
+  see. The others change no result. The runs of #178, #179 and #194 reached
+  the limit of 200 minutes with 245, 343 and 223 mutants still to be tried.
+  They are left to the weekly run, which has failed since 2026-11-21, because
+  `actions/cache/save` does not save the proof cache that its shards need. The
+  runs of #186 and #193 left no mutant undetected.
 
 ## AES-128 (#113)
 
