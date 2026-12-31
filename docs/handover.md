@@ -137,6 +137,7 @@ of date.
 | after 0.5.0 | Release 0.6.0 (`alire.toml`, tag, GitHub release) | merged (#197) |
 | after 0.5.0 | 0.6.0 on the Alire index | merged (alire-project/alire-index#2579) |
 | after 0.6.0 | NTLM tests: checks for the gaps that the mutation run of #190 showed | merged (#199) |
+| after 0.6.0 | Several requests in flight: the design ([pipelining-design.md](pipelining-design.md)) | merged (#200) |
 
 * Mutation testing: [AdaMutant](https://github.com/gomurin0428/AdaMutant)
   came in with #103. The first full run over `src/*.adb` was triaged in
@@ -968,7 +969,9 @@ opens a received one. It is a stateless SPARK unit, like
   (DCE/RPC), then the remaining file operations (times and attributes,
   locks, leases, change notification, ACLs, streams, reparse points,
   server-side copy) and durable handles. Since 2026-12-30 they come before
-  the rest of Platinum.
+  the rest of Platinum. The maintainer approved the design of the first on
+  2027-01-01: [pipelining-design.md](pipelining-design.md). Next is its phase
+  2, the credits.
 * SPARK Platinum ([platinum-design.md](platinum-design.md)), whose
   decisions the maintainer approved on 2026-11-18: phase 2 is merged
   (#149); phase 3 (the SMB2 messages) started with the header (#150) and
