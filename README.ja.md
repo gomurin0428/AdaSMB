@@ -35,9 +35,11 @@ SMB パケットを生成するだけのサンプルではなく、NTLMv2 と Ke
   で、どちらも SPNEGO を使います。どちらにするかは呼び出し側が選び、一方が
   失敗してももう一方には切り替えません。NTLMv2 のユーザー名は ASCII に限り
   ます（Unicode の完全な Windows 大文字化表を持たないため）。Kerberos には
-  この制限がありません。文字列はすべて UTF-8 で渡します。ファイル名と、
-  NTLMv2 のパスワード・ドメインは UTF-16LE に厳密に変換し、非 BMP 文字の
-  surrogate pair も扱います。
+  この制限がありません。AdaSMB の NTLMv2 ログオンは、どのサーバー宛てかを
+  伝えません。そのため、それを必須にしている Windows サーバー
+  （`SmbServerNameHardeningLevel` が 2）には拒否されます。文字列はすべて
+  UTF-8 で渡します。ファイル名と、NTLMv2 のパスワード・ドメインは UTF-16LE に
+  厳密に変換し、非 BMP 文字の surrogate pair も扱います。
 * Kerberos は Active Directory ドメインのアカウントに、ユーザー名と
   パスワードでログオンします。チケットはライブラリ自身が TCP 88 番ポートで
   取得します。相手は、呼び出し側が指定したドメインコントローラーか、
@@ -59,11 +61,13 @@ SMB パケットを生成するだけのサンプルではなく、NTLMv2 と Ke
     オフラインで推測できます。ネットワーク上の攻撃者にほかに何ができるかは、
     設計書の[セキュリティの注意](docs/kerberos-design.md#security-notes)に
     あります。
-  * keytab、チケットキャッシュ、証明書、ユーザーと別のドメインにある
-    サーバーには対応していません。
+  * サフィックス付きのユーザープリンシパル名（`alice@example.com`）、keytab、
+    チケットキャッシュ、証明書、ユーザーと別のドメインにあるサーバーには
+    対応していません。
   * CI では、NTLM を拒否する Samba のドメインコントローラーと、試験が自分で
-    作ったチケットを受け取る Windows サーバーを相手に試験しています。Windows の
-    ドメインコントローラーでは試していません。
+    作ったチケットを受け取る Windows サーバーを相手に試験しています。CI とは別に、
+    仮想マシンの Windows Server 2025 のドメインコントローラーにログオンする試験も
+    あります。
 * 最終 Session Setup 応答と認証後の通信に SMB signing を必須とします。
   SMB 3.1.1 は、セッション鍵とセッションの preauth integrity hash から
   導出（SP 800-108）した鍵を使い、AES-128-CMAC で署名します。SMB 2.1 は
@@ -455,6 +459,27 @@ Active Directory ドメインを作り、そのドメインコントローラー
 つまり realm、realm のユーザーとローカルアカウントの対応付け、ワークグループ名、
 コンピューターパスワードは残り、その後そのマシンへの NTLM ログオンでは
 ドメイン名の指定が必要になります。Python の `cryptography` が必要です。
+
+[`tests/windows_dc_integration.py`](tests/windows_dc_integration.py) は、
+Windows Server 2025 のドメインコントローラーにログオンします。SMB 3.1.1 と 2.1 での
+ファイル操作、すべての cipher、さまざまなアカウントと名前、KDC の各エラー、NTLM を
+拒否するサーバー、チケットの期限切れを試験します。CI では実行しません。ドメイン
+コントローラーは、Microsoft の
+[評価版 ISO](https://www.microsoft.com/en-us/evalcenter/download-windows-server-2025)
+から、ほかのコンピューターにはつながらない仮想マシン（QEMU）に自分で作ります。
+
+```sh
+python tests/windows_dc_integration.py MACHINE --iso FILE --accept-license
+python tests/windows_dc_integration.py MACHINE
+```
+
+1 つ目のコマンドは、新しいディレクトリ `MACHINE` に Windows をインストールしてから
+試験します。2 つ目は試験だけで、マシンの使い捨ての複製を使います。インストール中は
+誰にも確認画面が出ないので、`--accept-license` で Microsoft のライセンス条項に同意
+したことになります。Microsoft がこのマシンの動作を認めているのは 10 日間です。QEMU、
+OpenSSH のクライアント、Python の `cryptography`、ISO とは別に 10 GB の
+ディスク、4 GB のメモリと、Windows Hypervisor Platform か KVM が必要です。試したのは
+前者だけです。
 
 ## CI
 

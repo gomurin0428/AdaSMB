@@ -117,6 +117,9 @@ of date.
 | after 0.5.0 | The Unix entropy source leaves no copy of the random bytes in freed memory | merged (#182) |
 | after 0.5.0 | Kerberos phase 6, second part: `SMB.Client.Authenticate_Kerberos`, tested against a Samba domain controller | merged (#183) |
 | after 0.5.0 | Kerberos phase 6, last part: Kerberos, SMB 2.1 and required NTLM signing against a Windows server | merged (#184) |
+| after 0.5.0 | The reason that a KDC gives for its error (KERB-ERROR-DATA), and what else a Windows domain controller answers differently | merged (#186) |
+| after 0.5.0 | Kerberos: checks for the gaps that the mutation runs showed | merged (#187) |
+| after 0.5.0 | A test with a Windows Server 2025 domain controller in a virtual machine | merged (#188) |
 
 * Mutation testing: [AdaMutant](https://github.com/gomurin0428/AdaMutant)
   came in with #103. The first full run over `src/*.adb` was triaged in
@@ -345,8 +348,8 @@ whose message says what to repair (`Require_Progress`, `Meaning`).
 * `Disconnect` does not report STATUS_NETWORK_SESSION_EXPIRED: with it a
   server refuses to disconnect the share once the ticket has ended, and the
   caller wants to log on again.
-* `kerberos_client` logs on once and prints how that ended. Two scripts drive
-  it.
+* `kerberos_client` logs on once and prints how that ended. Four scripts drive
+  it: these two, and those against Windows of the next two sections.
   * `tests/kerberos_integration.py` (`make kerberos-client-test`, in CI on
     Linux and Windows) puts the KDC and the server of `tests/kerberos_kdc.py`
     behind ports. Its table `CASES` has a case for every message about the
@@ -394,6 +397,52 @@ To try a change without the runner: Windows Sandbox, with the tree, Python and
 its packages mapped as read-only folders, runs the script as SYSTEM (`wsb exec
 -r System`) in two and a half minutes. The sandbox sees no files that are added
 to a mapped folder later; `wsb share` maps another one.
+
+## Kerberos against a Windows domain controller (#186, #188)
+
+On 2026-12-31 the maintainer asked to try Kerberos with a real domain before
+the next feature, and accepted Microsoft's terms for the evaluation copy of
+Windows Server 2025. [kerberos-design.md](kerberos-design.md) has the results
+under "What was checked". The logon worked at the first try. What the library
+said about failed ones did not always help: #186.
+
+`tests/windows_dc_integration.py` makes a domain controller from the ISO and
+tests against it. It is not in CI. The trial also had a member server and a
+child domain, which were set up by hand in the same way.
+
+* `windows_dc/autounattend.xml` answers all questions of Windows Setup, and
+  `first.ps1` starts the SSH server that Windows Server 2025 brings along. Over
+  SSH the test then runs `forest.ps1`, which makes the domain, and `domain.ps1`,
+  which makes its accounts and the share.
+* QEMU 10.2.0 runs the machine with the Windows Hypervisor Platform, which needs
+  no administrator. Windows Server 2025 wants a processor with SSE4.2 and POPCNT,
+  which QEMU's default one lacks. With `kernel-irqchip=off`, which many recipes
+  have, Windows Setup hangs. A restart of the machine ends QEMU, so the test
+  runs it with `-no-reboot` and starts it again.
+* QEMU for Windows opens only paths in ASCII, so the test refuses others. Its
+  virtual USB stick (`fat:`) is then simply empty, and Windows Setup waits for
+  answers on a screen that nobody sees.
+* QEMU's user network (`-netdev user`) resets every TCP connection that it sees
+  and does not know. Two servers therefore cannot share a network with it: the
+  trial had a network of their own for them, and a small program that passed on
+  only what was meant for the outside.
+* The evaluation copy wants to be activated over the internet within ten days.
+  The machine has no internet, so it is made anew after that.
+* A domain that requires FAST refuses the logon of SSH as well. That case is the
+  last one of the test, and the machine's changes are thrown away.
+* On Windows, Ada reads the environment in the system's code page, which has no
+  room for every name. The scripts therefore give `kerberos_client` the user and
+  the password percent-encoded.
+
+What the trial showed that the library could learn. None of it is decided:
+
+* A user principal name with its suffix, `alice@ad.example.com`, is what many
+  users type. It gets error 6. The KDC takes it as a name of another type; see
+  "Later" in the design. This is a small change.
+* A server with `SmbServerNameHardeningLevel` 2 refuses the NTLMv2 logon with
+  STATUS_ACCESS_DENIED, because AdaSMB does not say which server it wants
+  (MsvAvTargetName, MS-NLMP 2.2.2.1). The Kerberos logon passes.
+* Servers in another domain of the forest need referrals.
 
 ## AES-128-CCM (#118)
 

@@ -4597,8 +4597,13 @@ tests:
 * `make stack-check`: 72,048 bytes for the call in the library build and 101,808
   with every contract checked, below the 262,144 allowed. The messages of up to
   128 KiB are on the heap.
-
-Not tried: a Windows domain controller.
+* `windows_dc_integration.py` passed with a domain controller of Windows Server
+  2025 (build 26100.32230, in a virtual machine): all file operations of the
+  integration client over SMB 3.1.1 with each of the four ciphers as the only
+  one, and over SMB 2.1 with signing, 29 logons with all kinds of accounts and
+  names, the refusal of NTLM and a Kerberos logon beside it, a ticket that ends,
+  after which the client logs on again, a clock that is eleven hours slow, and a
+  domain that requires FAST. CI does not run it.
 
 ## GNATprove 16.1.0
 
