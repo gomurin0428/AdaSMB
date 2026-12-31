@@ -65,14 +65,13 @@ FINISHED = Outcome("Finished")
 
 
 class Failed(Exception):
-    """The logon ends with this Failure of SMB.Core_KDC. A realm counts only if
-    a message can show it."""
+    """The logon ends with this Failure of SMB.Core_KDC. The realm is as a
+    message shows it."""
 
     def __init__(self, failure: str, code: int = 0, realm: bytes | None = None, status: int = 0):
         super().__init__(failure)
-        realm = realm or b""
-        shown = len(realm) <= 255 and all(0x21 <= value <= 0x7E for value in realm)
-        self.outcome = failure, code, realm if shown else b"", status
+        shown = bytes(value if 0x21 <= value <= 0x7E else ord("?") for value in (realm or b"")[:255])
+        self.outcome = failure, code, shown, status
 
 
 def client(user: bytes, password: bytes, realm: bytes, host: bytes, moments):
@@ -374,12 +373,12 @@ FAULTS = (
     ("error", set_parts(code=0, methods=reference.explanation(1)), "Refused", 0, b"", 1),
     ("error", set_parts(code=68, client_realm=b"OTHER.TEST"), "Refused", 68, b"OTHER.TEST"),
     ("error", set_parts(code=68, client_realm=b"R" * 255), "Refused", 68, b"R" * 255),
-    ("error", set_parts(code=68, client_realm=b"R" * 256), "Refused", 68, b""),
-    ("error", set_parts(code=68, client_realm="東京".encode()), "Refused", 68, b""),
-    ("error", set_parts(code=68, client_realm=b"A\nB"), "Refused", 68, b""),
+    ("error", set_parts(code=68, client_realm=b"R" * 256), "Refused", 68, b"R" * 255),
+    ("error", set_parts(code=68, client_realm="東京".encode()), "Refused", 68, b"?" * 6),
+    ("error", set_parts(code=68, client_realm=b"A\nB"), "Refused", 68, b"A?B"),
     ("error", set_parts(code=68, client_realm=b"!~"), "Refused", 68, b"!~"),
-    ("error", set_parts(code=68, client_realm=b" "), "Refused", 68, b""),
-    ("error", set_parts(code=68, client_realm=b"\x7f"), "Refused", 68, b""),
+    ("error", set_parts(code=68, client_realm=b" "), "Refused", 68, b"?"),
+    ("error", set_parts(code=68, client_realm=b"\x7f"), "Refused", 68, b"?"),
     ("error", set_parts(code=68), "Refused", 68, b""),
     ("error", set_parts(code=6, client_realm=b"OTHER.TEST"), "Refused", 6, b""),
     ("error", set_parts(code=None), "Malformed", 0, b""),
@@ -453,7 +452,7 @@ FAULTS = (
     ("service reply", set_parts(service=[b"krbtgt", b"SALES.TEST"]), "Other_Realm", 0,
      b"SALES.TEST"),
     ("service reply", set_parts(service=[b"KRBTGT", b"B", b"C"]), "Other_Realm", 0, b"B"),
-    ("service reply", set_parts(service=[b"krbtgt", b"\x7f"]), "Other_Realm", 0, b""),
+    ("service reply", set_parts(service=[b"krbtgt", b"\x7f"]), "Other_Realm", 0, b"?"),
     ("service reply", set_parts(service=[b"krbtgt"]), "Other_Realm", 0, b""),
     ("service reply", set_parts(service=[b"cifs", b"other"]), "Mismatched", 0, b""),
     ("service reply", set_parts(service=[b"cifs"]), "Mismatched", 0, b""),

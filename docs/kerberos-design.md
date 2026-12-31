@@ -62,10 +62,11 @@ and
 
 The library logs on to Samba 4.19.5 as an Active Directory domain controller
 that refuses NTLM, over SMB 3.1.1 with every cipher and without one, and over
-SMB 2.1. CI repeats that with other names, wrong clocks and the errors 6 to 24
-of the table under [Errors](#errors) (`tests/samba_dc_integration.py`). It also
-logs on to Windows Server 2025, as it does to Windows 11 Enterprise 24H2, both
-without a domain; see [Testing](#testing).
+SMB 2.1. CI repeats that with other names, wrong clocks and the errors 6, 7, 14,
+18, 23 and 24 of the table under [Errors](#errors)
+(`tests/samba_dc_integration.py`). It also logs on to Windows Server 2025, as it
+does to Windows 11 Enterprise 24H2, both without a domain; see
+[Testing](#testing).
 
 Before it was written, on 2026-12-30, a Python prototype that takes only AES,
 HMAC, PBKDF2, CMAC and the AEAD modes from a library was tried with:
@@ -214,8 +215,8 @@ files open, is the first thing to add afterwards.
 A Kerberos error says what to repair, so the exception's message gives its
 number and meaning, and `Last_Kerberos_Error` the number. Windows and Samba
 add an NTSTATUS to some of the KDC's errors (KERB-ERROR-DATA, MS-KILE 2.2.2).
-Then `Last_Unverified_Authentication_Status` has it, and the message names
-that one of the reasons below.
+Then `Last_Unverified_Authentication_Status` has it, and with one of those
+below the message gives the reason that belongs to it.
 
 Nobody has authenticated these errors. Most only make the logon fail. Error
 25 also decides under which key the client sends the time in step 3: it
@@ -359,7 +360,7 @@ Existing calls do not change.
   no preauthentication (Samba 4.19.5 asks every account for it). A request
   can be changed on its way to it.
 * **Samba as a domain controller on the Linux runner**, with NTLM disabled:
-  every cipher, SMB 3.1.1 and 2.1, the errors 6 to 24.
+  every cipher, SMB 3.1.1 and 2.1, the errors 6, 7, 14, 18, 23 and 24.
 * **Windows Server on the Windows runner**, without a domain: each cipher, SMB
   3.1.1 and 2.1, a ticket under another key, a wrong clock and the ticket's
   end. A stand-alone Windows takes tickets under a key made from a password,

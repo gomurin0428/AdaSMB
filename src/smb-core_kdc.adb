@@ -47,17 +47,14 @@ package body SMB.Core_KDC is
 
    function Named_Realm (Item : Exchange) return String is
       First : constant Natural := Item.Shown_Realm.First;
-      Size : constant Natural := Item.Shown_Realm.Length;
+      Size : constant Natural :=
+        Natural'Min (Item.Shown_Realm.Length, Realm_Length'Last);
    begin
-      if Size > Realm_Length'Last
-        or else (for some B of Item.Answer (First .. First + Size - 1) =>
-                   B not in 16#21# .. 16#7E#)
-      then
-         return "";
-      end if;
-      return Result : String (1 .. Size) do
+      return Result : String (1 .. Size) := (others => '?') do
          for I in Result'Range loop
-            Result (I) := Character'Val (Item.Answer (First + (I - 1)));
+            if Item.Answer (First + (I - 1)) in 16#21# .. 16#7E# then
+               Result (I) := Character'Val (Item.Answer (First + (I - 1)));
+            end if;
          end loop;
       end return;
    end Named_Realm;

@@ -874,6 +874,7 @@ package body SMB.Client is
 
    Different_Clocks : constant String :=
      ": the domain controllers' clocks differ";
+   Forbidden : constant String := ": a policy of the domain forbids it";
 
    --  What a KRB-ERROR means to somebody who has to repair it, if that is
    --  known. Windows and Samba say with an NTSTATUS which of several reasons
@@ -899,7 +900,7 @@ package body SMB.Client is
                  (if Status = 16#C000_0072#
                   then ": the account of " & Service & " is disabled"
                   else ": no account has the name " & Service),
-               when 12 => ": a policy of the domain forbids it",
+               when 12 => Forbidden,
                when 14 => ": the server's account has no AES key",
                when 37 => Different_Clocks,
                when others => ""),
@@ -917,8 +918,9 @@ package body SMB.Client is
                  (case Code is
                      when 6 => ": unknown user or realm",
                      when 12 =>
-                        ": a policy of the domain forbids it, such as one "
-                        & "that requires FAST",
+                        Forbidden
+                        & (if Status = 16#C000_02FB#
+                           then ", such as one that requires FAST" else ""),
                      when 14 => ": the user's account has no AES key",
                      when 18 =>
                         ": the account is disabled, locked, expired or "

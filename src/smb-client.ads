@@ -83,11 +83,11 @@ package SMB.Client is
    --  Last_Kerberos_Error has the number of the Kerberos error behind it.
    --  Last_Unverified_Authentication_Status has the NTSTATUS with which the
    --  KDC explains that error, as Windows and Samba do for a locked account,
-   --  or with which the server refused the logon. As after Authenticate, the
-   --  connection is then closed, unless the call was refused before it sent
-   --  anything: names or a password that cannot be right
-   --  (SMB.Authentication_Error), or no connection that waits for a logon
-   --  (SMB.Invalid_State).
+   --  or with which the server refused the logon without a Kerberos error. As
+   --  after Authenticate, the connection is then closed, unless the call was
+   --  refused before it sent anything: names or a password that cannot be
+   --  right (SMB.Authentication_Error), or no connection that waits for a
+   --  logon (SMB.Invalid_State).
    --
    --  The session ends with the ticket, after ten hours by default. From
    --  then on operations raise SMB.NT_Status_Error, and Last_NT_Status is
