@@ -57,47 +57,127 @@ package body SMB.AES.GCM is
       Byte_Of (Value.Low, 6), Byte_Of (Value.Low, 7))
      with Post => True;
 
-   --  The reduction constant R = 11100001 || 0**120, as the top word.
-   R_High : constant Word := 16#E100_0000_0000_0000#;
-
-   --  X times Y, SP 800-38D algorithm 1. For each bit of X from the first,
-   --  the product takes V when the bit is set, and V is then multiplied by
-   --  x, reduced by R when its last bit falls out. Both choices are a mask,
-   --  zero or all ones, made from the bit.
-   function Multiply (X, Y : Element) return Element
+   --  Value with its bits in the opposite order: neighbours change places,
+   --  then pairs of bits, then groups of 4, 8, 16 and 32.
+   function Reversed (Value : Word) return Word
      with Post => True
    is
-      Product : Element := (0, 0);
-      V : Element := Y;
-      Source : Word;
-      Take : Word;
-      Reduce : Word;
+      V : Word := Value;
    begin
-      for I in 0 .. 127 loop
-         Source := (if I < 64 then X.High else X.Low);
-         Take := 0 - (Interfaces.Shift_Right (Source, 63 - I mod 64) and 1);
-         Product.High := Product.High xor (V.High and Take);
-         Product.Low := Product.Low xor (V.Low and Take);
-         Reduce := 0 - (V.Low and 1);
-         V.Low :=
-           Interfaces.Shift_Right (V.Low, 1)
-           or Interfaces.Shift_Left (V.High, 63);
-         V.High := Interfaces.Shift_Right (V.High, 1) xor (R_High and Reduce);
-      end loop;
-      return Product;
+      V := (Interfaces.Shift_Right (V, 1) and 16#5555_5555_5555_5555#)
+        or Interfaces.Shift_Left (V and 16#5555_5555_5555_5555#, 1);
+      V := (Interfaces.Shift_Right (V, 2) and 16#3333_3333_3333_3333#)
+        or Interfaces.Shift_Left (V and 16#3333_3333_3333_3333#, 2);
+      V := (Interfaces.Shift_Right (V, 4) and 16#0F0F_0F0F_0F0F_0F0F#)
+        or Interfaces.Shift_Left (V and 16#0F0F_0F0F_0F0F_0F0F#, 4);
+      V := (Interfaces.Shift_Right (V, 8) and 16#00FF_00FF_00FF_00FF#)
+        or Interfaces.Shift_Left (V and 16#00FF_00FF_00FF_00FF#, 8);
+      V := (Interfaces.Shift_Right (V, 16) and 16#0000_FFFF_0000_FFFF#)
+        or Interfaces.Shift_Left (V and 16#0000_FFFF_0000_FFFF#, 16);
+      return Interfaces.Shift_Right (V, 32) or Interfaces.Shift_Left (V, 32);
+   end Reversed;
+
+   --  The product of two polynomials over GF(2), bit I of a word being the
+   --  coefficient of x**I here: its terms up to x**63. An integer
+   --  multiplication adds the same shifted copies of Left, but with
+   --  carries. So each word is split into four that hold every fourth bit.
+   --  At most 15 bits then meet at one place of a product, and the three
+   --  places above it are free for the carries, which the last masks drop.
+   --  (From place 60 on, 16 can meet, but their carry leaves the word.)
+   --  The method is that of BearSSL's ghash_ctmul64 by T. Pornin.
+   function Low_Terms (Left, Right : Word) return Word
+     with Post => True
+   is
+      M0 : constant Word := 16#1111_1111_1111_1111#;
+      M1 : constant Word := 16#2222_2222_2222_2222#;
+      M2 : constant Word := 16#4444_4444_4444_4444#;
+      M3 : constant Word := 16#8888_8888_8888_8888#;
+      L0 : constant Word := Left and M0;
+      L1 : constant Word := Left and M1;
+      L2 : constant Word := Left and M2;
+      L3 : constant Word := Left and M3;
+      R0 : constant Word := Right and M0;
+      R1 : constant Word := Right and M1;
+      R2 : constant Word := Right and M2;
+      R3 : constant Word := Right and M3;
+   begin
+      return
+        (((L0 * R0) xor (L1 * R3) xor (L2 * R2) xor (L3 * R1)) and M0)
+        or (((L0 * R1) xor (L1 * R0) xor (L2 * R3) xor (L3 * R2)) and M1)
+        or (((L0 * R2) xor (L1 * R1) xor (L2 * R0) xor (L3 * R3)) and M2)
+        or (((L0 * R3) xor (L1 * R2) xor (L2 * R1) xor (L3 * R0)) and M3);
+   end Low_Terms;
+
+   --  A factor with, beside its two words, each of them reversed.
+   type Factor is record
+      Plain : Element;
+      Mirror : Element;
+   end record;
+
+   function To_Factor (Value : Element) return Factor is
+     ((Value, (Reversed (Value.High), Reversed (Value.Low))))
+     with Post => True;
+
+   --  The product of two words in GCM's bit order, the top bit being the
+   --  coefficient of x**0, from the words and their mirror images. The
+   --  mirror images give the terms up to x**63, and the words those from
+   --  x**64 on, since what x**I is to the one is x**(126 - I) to the other.
+   function Word_Product
+     (Left, Right, Left_Mirror, Right_Mirror : Word) return Element is
+     ((High => Reversed (Low_Terms (Left_Mirror, Right_Mirror)),
+       Low => Interfaces.Shift_Left (Low_Terms (Left, Right), 1)))
+     with Post => True;
+
+   --  Value * x**128, which is Value * (1 + x + x**2 + x**7) in GCM's field.
+   function Reduced (Value : Word) return Element is
+     ((High =>
+         Value
+         xor Interfaces.Shift_Right (Value, 1)
+         xor Interfaces.Shift_Right (Value, 2)
+         xor Interfaces.Shift_Right (Value, 7),
+       Low =>
+         Interfaces.Shift_Left (Value, 63)
+         xor Interfaces.Shift_Left (Value, 62)
+         xor Interfaces.Shift_Left (Value, 57)))
+     with Post => True;
+
+   --  X times Y in GF(2^128), SP 800-38D section 6.3.
+   function Multiply (X, Y : Factor) return Element
+     with Post => True
+   is
+      High : constant Element :=
+        Word_Product
+          (X.Plain.High, Y.Plain.High, X.Mirror.High, Y.Mirror.High);
+      Low : constant Element :=
+        Word_Product (X.Plain.Low, Y.Plain.Low, X.Mirror.Low, Y.Mirror.Low);
+      --  High * Low + Low * High, from one product instead of two (Karatsuba)
+      Middle : constant Element :=
+        Word_Product
+          (X.Plain.High xor X.Plain.Low, Y.Plain.High xor Y.Plain.Low,
+           X.Mirror.High xor X.Mirror.Low, Y.Mirror.High xor Y.Mirror.Low)
+        xor High xor Low;
+      --  The terms from x**192 on, brought down by 128, and then those from
+      --  x**128 to x**191
+      Upper : constant Element := Reduced (Low.Low);
+      Lower : constant Element :=
+        Reduced (Low.High xor Middle.Low xor Upper.Low);
+   begin
+      return
+        (High => High.High xor Lower.High,
+         Low => High.Low xor Middle.High xor Upper.High xor Lower.Low);
    end Multiply;
 
    --  One GHASH step: State := (State xor Chunk) * H.
-   procedure Absorb (State : in out Element; H : Element; Chunk : Block)
+   procedure Absorb (State : in out Element; H : Factor; Chunk : Block)
      with Post => True
    is
    begin
-      State := Multiply (State xor To_Element (Chunk), H);
+      State := Multiply (To_Factor (State xor To_Element (Chunk)), H);
    end Absorb;
 
    --  GHASH over Data, the last block padded with zeros.
    procedure Absorb_Bytes
-     (State : in out Element; H : Element; Data : SMB.Bytes)
+     (State : in out Element; H : Factor; Data : SMB.Bytes)
      with Pre => Data'Length <= SMB.Maximum_Frame_Size,
        Post => True
    is
@@ -159,7 +239,8 @@ package body SMB.AES.GCM is
        and then Data'Length <= SMB.Maximum_Frame_Size,
        Post => True
    is
-      H : constant Element := To_Element (Encrypt (Schedule, (others => 0)));
+      H : constant Factor :=
+        To_Factor (To_Element (Encrypt (Schedule, (others => 0))));
       State : Element := (0, 0);
       --  Counter block Counter is Stream ((Counter - 1) mod 4).
       Stream : Four_Blocks := Key_Stream (Schedule, Nonce, 1);
@@ -249,7 +330,7 @@ package body SMB.AES.GCM is
    procedure Update (Context : in out MAC_Context; Message : SMB.Bytes) is
       State : Element := To_Element (Context.Hash);
    begin
-      Absorb_Bytes (State, To_Element (Context.Subkey), Message);
+      Absorb_Bytes (State, To_Factor (To_Element (Context.Subkey)), Message);
       Context.Hash := To_Block (State);
       Context.Total := Context.Total + Message'Length;
    end Update;
@@ -263,7 +344,7 @@ package body SMB.AES.GCM is
       State : Element := To_Element (Context.Hash);
    begin
       Absorb
-        (State, To_Element (Context.Subkey),
+        (State, To_Factor (To_Element (Context.Subkey)),
          To_Block ((8 * Word (Context.Total), 0)));
       return To_Block (State xor To_Element (Context.Mask));
    end Final_Tag;

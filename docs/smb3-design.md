@@ -263,8 +263,9 @@ OpenSSL and `hashlib` as a test-only reference.
 
 AES and GHASH are written without secret-dependent table indices or
 branches: the S-box is computed, not looked up, and the GF(2^128) multiply
-uses masks. This is a coding rule, not a proved property; the existing
-non-claim about side channels still applies.
+uses integer multiplications of 64-bit words (masks before #193), whose time
+must not depend on the words. This is a coding rule, not a proved property;
+the existing non-claim about side channels still applies.
 
 Proof target for the primitives: absence of run-time errors and the stated
 length/initialization contracts, as for the existing hashes. Functional

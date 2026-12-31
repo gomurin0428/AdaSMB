@@ -4720,6 +4720,28 @@ read in the disassembly, and that it still takes no branch and no address from
 a secret was seen by running it step by step; the handover says with which
 compilers.
 
+## GHASH with integer multiplications (`SMB.AES.GCM`)
+
+GHASH multiplies in GF(2^128) with integer multiplications of 64-bit words
+now, and no longer bit by bit; the handover explains how. The contracts of
+`SMB.AES.GCM` are the same: run-time safety, and only zeros in `Data` when
+`Open` rejects a tag. GNATprove 16.1.0 on Windows proved the unit's 177 checks
+in 32 seconds, with nothing justified and no `pragma Assume`.
+
+That the product is the right one is tested, not proved. `gcm_conformance.py`
+compares 909 messages with `cryptography`'s `AESGCM` and 368 with its AES-GMAC,
+and `signing_conformance.py` compares whole signed messages. How much those
+messages would notice was tried with 332 single mistakes in the new code that
+compile: another constant, operand, operator or mask, or a term left out.
+`gcm_conformance.py` finds 321 of them. The other 11 change no result: they
+make an `or` of words without a common bit an `xor`, or add to a mask a bit
+that the shift beside it drops.
+
+At `-O2` on Linux (GNAT Commons 27.0), GMAC and GCM ran the same instructions
+on the same addresses for twelve keys, nonces and messages of one length, as
+in the entry above. The time that a multiplication takes is up to the
+processor.
+
 ## GNATprove 16.1.0
 
 The proof moves from gnatprove 14.1.1 (with GNAT 14.2.1 and gprbuild 25.0.1)

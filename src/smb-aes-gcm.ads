@@ -15,19 +15,22 @@ with Interfaces;
 --  Data is encrypted and decrypted in place. Open releases nothing it has
 --  not authenticated: when the tag does not match, Data is all zeros.
 --
---  GHASH multiplies in GF(2^128) one bit at a time and takes or drops each
---  term with a mask made from the bit, not with a branch or a table. The tag
---  comparison is SMB.Crypto.Constant_Time_Equal, and the counter and length
---  blocks depend only on lengths, so no branch or table index depends on
---  the key, the data or the tag. That is a coding rule, not a proved
---  property: the proof covers run-time safety and the contract of Open, and
---  the known-answer and differential tests cover the results. Nothing is
---  wiped except Data after a rejected tag. Seal and Open leave the key
---  schedule, the hash subkey, the GHASH state, the block that masks the tag
---  and the last four key stream blocks on the stack. Open decrypts as it
---  hashes, so a rejected Open also leaves there the last byte of the forged
---  message's plaintext and the tag that message would have needed, and the
---  key stream blocks with the ciphertext give its last plaintext blocks.
+--  GHASH multiplies in GF(2^128) with integer multiplications of 64-bit
+--  words, not with a branch or a table. The tag comparison is
+--  SMB.Crypto.Constant_Time_Equal, and the counter and length blocks depend
+--  only on lengths, so no branch or table index depends on the key, the data
+--  or the tag. The time of a multiplication must not depend on the words
+--  either: Intel's and AMD's 64-bit processors keep to that, and
+--  https://www.bearssl.org/ctmul.html has more. All this is a coding rule,
+--  not a proved property: the proof covers run-time safety and the contract
+--  of Open, and the known-answer and differential tests cover the results.
+--  Nothing is wiped except Data after a rejected tag. Seal and Open leave
+--  the key schedule, the hash subkey, the GHASH state, the block that masks
+--  the tag and the last four key stream blocks on the stack. Open decrypts
+--  as it hashes, so a rejected Open also leaves there the last byte of the
+--  forged message's plaintext and the tag that message would have needed,
+--  and the key stream blocks with the ciphertext give its last plaintext
+--  blocks.
 package SMB.AES.GCM is
    pragma SPARK_Mode (On);
    pragma Unevaluated_Use_Of_Old (Allow);

@@ -124,6 +124,7 @@ of date.
 | after 0.5.0 | The NTLMv2 logon says for which server it is meant | merged (#190) |
 | after 0.5.0 | AES on four blocks at once: signing and encrypting take a tenth of the time | merged (#191) |
 | after 0.5.0 | The library is built with `-O2`: requests take a third of the time | merged (#192) |
+| after 0.5.0 | GHASH with integer multiplications: AES-GCM takes three fifths of the time | merged (#193) |
 
 * Mutation testing: [AdaMutant](https://github.com/gomurin0428/AdaMutant)
   came in with #103. The first full run over `src/*.adb` was triaged in
@@ -485,11 +486,8 @@ Decisions worth keeping for phase 4:
 16-byte tag. Associated data and data may each be up to
 `Maximum_Frame_Size`. It proves with 126 checks in about 10 seconds.
 
-* GHASH multiplies bit by bit (SP 800-38D algorithm 1) on two 64-bit words.
-  Adding V to the product and reducing by R use masks made from a bit, so
-  no branch or table index depends on the hash subkey or the data. A
-  message costs one AES block and one 128-step multiplication per 16 bytes:
-  64 KiB takes about 1 ms at `-O2` on Windows since #191, before that 28 ms.
+* GHASH multiplied bit by bit (SP 800-38D algorithm 1) with masks, until
+  #193 (below).
 * The caller passes the transform header's 32 bytes from the Nonce field on
   as the associated data and the first 12 bytes of the Nonce field as the
   nonce; the tag is the Signature field. The tests take all three from
@@ -547,9 +545,9 @@ maintainer decided to make AES faster first.
   | encrypted WRITE | 127 | 1,548 | 40 | 870 |
   | encrypted READ | 61 | 770 | 18 | 429 |
 
-* What takes the time after that: `smb.gpr` set no `-O` (#192, below); a
-  request that gets encrypted is also signed, so it is computed over twice;
-  CMAC goes block by block; GHASH goes bit by bit.
+* What takes the time after that: `smb.gpr` set no `-O` (#192, below); GHASH
+  went bit by bit (#193, below); a request that gets encrypted is also
+  signed, so it is computed over twice; CMAC goes block by block.
 * Taking whole pieces of a block instead of single bytes in CMAC's `Update`
   saves only 3 %, so it stayed as it was.
 
@@ -595,6 +593,47 @@ their own project. Switches after `-cargs:Ada` reach the library too and come
 last, and the last `-O` counts. Building `smb.gpr` alone that way does not
 last: gprbuild 26 compiles the library again with `-O2` when the caller's
 project is built without them.
+
+## GHASH with integer multiplications (#193)
+
+GHASH multiplies by the hash subkey in GF(2^128) once for every 16 bytes. It
+did so bit by bit, with 128 masked steps, and took more than half of AES-GCM's
+time. Now the product comes from integer multiplications of 64-bit words, the
+method of BearSSL's `ghash_ctmul64` by T. Pornin.
+
+* An integer multiplication adds the shifted copies that the product of two
+  polynomials over GF(2) xors, so only its carries are wrong. `Low_Terms`
+  splits each word into four that hold every fourth bit. At most 15 bits then
+  meet at one place of a product, their carries stay in the three places above
+  it, and a mask drops those. (From place 60 on 16 bits can meet, but their
+  carry leaves the word.)
+* A multiplication in Ada returns the lower half of the product. The upper half
+  is, mirrored, the lower half of the product of the mirrored words, so a
+  `Factor` has each word and its mirror image.
+* Karatsuba's method makes three products of 64-bit words out of four. Each of
+  them takes 32 integer multiplications, so a block takes 96. The reduction
+  uses x^128 = 1 + x + x^2 + x^7 twice.
+* Milliseconds for 960 KiB at `-O2` with GNAT 16.1.0, on the Windows PC and
+  on a Mac mini with an Apple M4:
+
+  | | Windows | before | Mac | before |
+  | --- | --- | --- | --- | --- |
+  | GMAC | 2.7 | 8.6 | 1.6 | 7.2 |
+  | GCM | 8.7 | 14.9 | 7.7 | 13.1 |
+
+* **The time of a multiplication** must not depend on the words. It does not on
+  Intel's 64-bit processors since the Core 2 and AMD's since the K8, says
+  [BearSSL's page](https://www.bearssl.org/ctmul.html). ARM's 64-bit
+  processors promise it for a list of instructions, this one (`MADD`) among
+  them, while their DIT bit is set, and for no instruction at all without the
+  bit; nothing here sets it. On a 32-bit processor a 64-bit multiplication
+  takes several instructions or a routine of the compiler, and on some of
+  them its time depends on the words.
+* The comparison step by step, as for `-O2` above, found no branch and no
+  address in the new GMAC and GCM that depends on a secret.
+* A table with the 16 multiples of the subkey by four bits, all of them read
+  and masked at each step, would do without multiplications. A prototype took
+  half of the bit-by-bit time on the PC, against a third for this one.
 
 ## SMB 3.1.1 negotiate contexts (#120)
 
@@ -807,9 +846,10 @@ opens a received one. It is a stateless SPARK unit, like
 * Kerberos is done as [kerberos-design.md](kerberos-design.md) planned it.
   "Later" there lists what could follow.
 * Faster transfers come before the next feature, by the maintainer's decision
-  of 2026-12-31. [AES](#aes-on-four-blocks-at-once-191) and
-  [`-O2`](#the-library-is-built-with--o2-192) are done; what the first of
-  these sections says of double signing, CMAC and GHASH still takes the time.
+  of 2026-12-31. [AES](#aes-on-four-blocks-at-once-191),
+  [`-O2`](#the-library-is-built-with--o2-192) and
+  [GHASH](#ghash-with-integer-multiplications-193) are done; what the first
+  of these sections says of double signing and CMAC still takes the time.
 * The features after it, in the maintainer's order of 2026-11-18: several
   requests in flight, several shares per connection, DFS, share listing
   (DCE/RPC), then the remaining file operations (times and attributes,
