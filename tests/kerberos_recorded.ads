@@ -22,7 +22,15 @@ package Kerberos_Recorded is
      & "02020088a20204003031a103020113a22a042830263024a003020112a1151b13"
      & "414441534d422e544553547265636f72646564a206040400001000";
 
-   --  AES-256, with the salt and the iteration count in that error
+   --  KRB-ERROR 18 for an account that is locked out. This one is from a
+   --  Windows Server 2025, whose realm was ad.adasmb.test.
+   Locked_Error : constant String :=
+     "7e7d307ba003020105a10302011ea411180f3230323631323330323335393434"
+     & "5aa505020304e793a603020112a9101b0e61642e616461736d622e74657374aa"
+     & "233021a003020102a11a30181b066b72627467741b0e61642e616461736d622e"
+     & "74657374ac1904173015a103020103a20e040c340200c00000000001000000";
+
+   --  AES-256, with the salt and the iteration count in the first error
    Password_Key : constant String :=
      "8ddc138c48ffe9c5703afe1764611751c67eec62f61413644440b4ab756c387f";
 

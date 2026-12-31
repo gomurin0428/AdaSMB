@@ -10,6 +10,7 @@ with Test_Bytes;
 package body Kerberos_Exchange_Tests is
    use type SMB.Byte;
    use type SMB.Bytes;
+   use type SMB.DWord;
    use type SMB.Core_KDC.Failure;
    use type SMB.Core_KDC.Stage;
 
@@ -83,6 +84,7 @@ package body Kerberos_Exchange_Tests is
    --  The recorded answers
    Error : constant SMB.Bytes :=
      Hex (Kerberos_Recorded.Preauthentication_Error);
+   Locked : constant SMB.Bytes := Hex (Kerberos_Recorded.Locked_Error);
    Realm_Answer : constant SMB.Bytes := Hex (Kerberos_Recorded.Realm_Answer);
    Service_Answer : constant SMB.Bytes :=
      Hex (Kerberos_Recorded.Service_Answer);
@@ -190,6 +192,7 @@ package body Kerberos_Exchange_Tests is
             and then KDC.Failure_Of (Item) = KDC.None
             and then not KDC.Is_Waiting (Item)
             and then KDC.Error_Code (Item) = 0
+            and then KDC.Error_Status (Item) = 0
             and then KDC.Named_Realm (Item) = "",
             "recorded logon at " & Stage'Image);
       end Check_Stage;
@@ -233,7 +236,8 @@ package body Kerberos_Exchange_Tests is
    procedure Test_Failures (Item : in out KDC.Exchange) is
       procedure Check_Failure
         (Stage : KDC.Stage; Answer : SMB.Bytes; Failure : KDC.Failure;
-         Code : Natural := 0; Realm : String := "") is
+         Code : Natural := 0; Realm : String := "";
+         Nt_Status : SMB.DWord := 0) is
       begin
          Go_To (Item, Stage);
          Take (Item, Answer);
@@ -241,9 +245,11 @@ package body Kerberos_Exchange_Tests is
            (KDC.Stage_Of (Item) = Stage
             and then KDC.Failure_Of (Item) = Failure
             and then KDC.Error_Code (Item) = Code
+            and then KDC.Error_Status (Item) = Nt_Status
             and then KDC.Named_Realm (Item) = Realm,
             Stage'Image & " ends with " & KDC.Failure_Of (Item)'Image
-            & KDC.Error_Code (Item)'Image & " instead of " & Failure'Image);
+            & KDC.Error_Code (Item)'Image & KDC.Error_Status (Item)'Image
+            & " instead of " & Failure'Image);
       end Check_Failure;
 
       Empty : constant SMB.Bytes (1 .. 0) := (others => 0);
@@ -261,9 +267,24 @@ package body Kerberos_Exchange_Tests is
          Replaced (Error, Hex ("a603020119"), Hex ("a603020106")),
          KDC.Refused, 6);
       Check_Failure
+        (KDC.First_Request, Locked, KDC.Refused, 18,
+         Nt_Status => 16#C000_0234#);
+      --  The number of KERB_ERR_TYPE_EXTENDED
+      Check_Failure
+        (KDC.First_Request,
+         Replaced (Locked, Hex ("a103020103a2"), Hex ("a103020102a2")),
+         KDC.Refused, 18);
+      Check_Failure
         (KDC.First_Request,
          Replaced (Error, Hex ("a003020112a1"), Hex ("a003020117a1")),
          KDC.No_AES_Key);
+      --  The number of AES-256 for what is encrypted in the AS-REP
+      for Stage in KDC.First_Request .. KDC.Timed_Request loop
+         Check_Failure
+           (Stage,
+            Replaced (Realm_Answer, Hex ("a003020112a103020102a2820131"),
+                      Hex ("a003020117a103020102a2820131")), KDC.No_AES_Key);
+      end loop;
       Check_Failure
         (KDC.First_Request,
          Replaced (Error, Hex ("040400001000"), Hex ("040400000fff")),

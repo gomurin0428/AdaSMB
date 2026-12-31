@@ -41,7 +41,9 @@ sessions, file I/O and directory operations.
   the domain controller that the caller names or from the first address of the
   domain's DNS name.
   * Only AES is used (encryption types 17 and 18). Both the user's account and
-    the server's need an AES key.
+    the server's need an AES key. In a Windows domain, an account that needs no
+    preauthentication also has to be marked for AES
+    (`msDS-SupportedEncryptionTypes`).
   * The ticket is for `cifs/` and the host given to `Connect`, and the server
     has to prove that it can open it. If the domain does not know that name,
     because it is an address or an alias, `Service_Host` gives the server's
@@ -160,8 +162,11 @@ to retry automatically. The value 0 means no diagnosis; `Connect` and
 After `Authenticate_Kerberos`, `Last_Kerberos_Error` has the number of the
 error with which the domain controller or the server refused the logon, and
 the exception's message says what it means: 24 is a wrong password, and 7 a
-server that the domain does not know under that name. These errors are not
-authenticated either.
+server that the domain does not know under that name. A domain controller can
+add an NTSTATUS, for example for an account that is locked out. Then
+`Last_Unverified_Authentication_Status` has it, and the message gives the reason
+if it is [one that the library knows](docs/kerberos-design.md#errors). None of
+this is authenticated either.
 
 ## What SPARK covers
 

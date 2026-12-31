@@ -76,9 +76,12 @@ package SMB.Core_Kerberos is
       Cipher : DER.Part := DER.Missing;
    end record;
 
-   --  KRB-ERROR. Methods is the list of PA-DATA in e-data.
+   --  KRB-ERROR. Methods is the list of PA-DATA in e-data. Nt_Status is the
+   --  reason that Windows and Samba put there instead (KERB-ERROR-DATA,
+   --  MS-KILE 2.2.2), or 0.
    type Error_Message is record
       Code : Integer := -1;
+      Nt_Status : SMB.DWord := 0;
       Server_Time : SMB.QWord := 0;
       Client_Realm : DER.Part := DER.Missing;
       Methods : DER.Part := DER.Missing;

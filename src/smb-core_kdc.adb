@@ -17,6 +17,8 @@ package body SMB.Core_KDC is
    function Failure_Of (Item : Exchange) return Failure is (Item.Problem);
    function Is_Waiting (Item : Exchange) return Boolean is (Item.Waiting);
    function Error_Code (Item : Exchange) return Natural is (Item.Code);
+   function Error_Status (Item : Exchange) return SMB.DWord is
+     (Item.Nt_Status);
    function Session_Key (Item : Exchange) return Crypto.Protocol_Key is
      (Item.Key);
 
@@ -45,17 +47,14 @@ package body SMB.Core_KDC is
 
    function Named_Realm (Item : Exchange) return String is
       First : constant Natural := Item.Shown_Realm.First;
-      Size : constant Natural := Item.Shown_Realm.Length;
+      Size : constant Natural :=
+        Natural'Min (Item.Shown_Realm.Length, Realm_Length'Last);
    begin
-      if Size > Realm_Length'Last
-        or else (for some B of Item.Answer (First .. First + Size - 1) =>
-                   B not in 16#21# .. 16#7E#)
-      then
-         return "";
-      end if;
-      return Result : String (1 .. Size) do
+      return Result : String (1 .. Size) := (others => '?') do
          for I in Result'Range loop
-            Result (I) := Character'Val (Item.Answer (First + (I - 1)));
+            if Item.Answer (First + (I - 1)) in 16#21# .. 16#7E# then
+               Result (I) := Character'Val (Item.Answer (First + (I - 1)));
+            end if;
          end loop;
       end return;
    end Named_Realm;
@@ -66,6 +65,7 @@ package body SMB.Core_KDC is
       Item.Problem := None;
       Item.Waiting := False;
       Item.Code := 0;
+      Item.Nt_Status := 0;
       Item.User := (others => 0);
       Item.User_Size := 0;
       Item.Password := (others => 0);
@@ -487,6 +487,7 @@ package body SMB.Core_KDC is
       elsif Error.Code >= 0 then
          Item.Problem := Refused;
          Item.Code := Error.Code;
+         Item.Nt_Status := Error.Nt_Status;
          if Error.Code = Wrong_Realm then
             Item.Shown_Realm := Error.Client_Realm;
          end if;
@@ -497,10 +498,13 @@ package body SMB.Core_KDC is
         (Item.Answer (0 .. Last),
          (if Item.Step = Service_Request then Kerberos.Service_Reply
           else Kerberos.Realm_Reply));
-      if not Kerberos.Has_Ticket (Item.Reply)
-        or else not Item.Reply.Secret.Cipher.Present
-      then
+      if not Kerberos.Has_Ticket (Item.Reply) then
          Item.Problem := Malformed;
+      elsif not Item.Reply.Secret.Cipher.Present then
+         --  Windows encrypts an AS-REP without preauthentication with RC4,
+         --  whatever the request says, unless the account is marked for AES.
+         Item.Problem :=
+           (if Item.Step = Service_Request then Malformed else No_AES_Key);
       elsif Item.Step = Service_Request then
          Take_Service_Reply (Item);
       else

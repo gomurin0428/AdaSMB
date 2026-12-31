@@ -4482,8 +4482,9 @@ date and second in which the FILETIME lies, by `To_Filetime`'s own formula.
 gnatprove -P proof.gpr -u smb-core_der.adb smb-core_kerberos.adb smb-core_clock.adb --mode=all --level=2 --proof=progressive --report=fail --steps=1000000 --checks-as-errors=on --prover=cvc5,z3,altergo -j14
 ```
 
-GNATprove 16.1.0 on Windows proved all **670 checks** of the three units in
-101 seconds, with nothing justified and no `pragma Assume`. `From_Filetime` in
+GNATprove 16.1.0 on Windows proved all **676 checks** of the three units in
+176 seconds, on a machine that ran another proof as well, with nothing justified
+and no `pragma Assume`. `From_Filetime` in
 one piece left its postcondition unproved after five minutes; with the year
 and the month found by procedures of their own, the clock unit takes 9
 seconds.
@@ -4493,7 +4494,7 @@ the requests of that logon into buffers of every size, and checks the limits
 of lengths, numbers and times. It also reads every truncation of the two
 errors, the AS-REP, the server's token and the plain text of the TGS-REP, and
 three changes of each of their bytes. `kerberos_message_conformance.py`
-compares 29,771 messages with `kerberos_reference.py`, with 60 sensitivity
+compares 34,767 messages with `kerberos_reference.py`, with 61 sensitivity
 checks, and `clock-test` now also takes each of its 3,067,671 calendar days
 back to a date.
 
@@ -4511,18 +4512,18 @@ library calls the unit yet.
 gnatprove -P proof.gpr -u smb-core_kdc.adb smb-core_kerberos.adb smb-core_der.adb --mode=all --level=2 --proof=progressive --report=fail --steps=1000000 --checks-as-errors=on --prover=cvc5,z3,altergo -j14
 ```
 
-GNATprove 16.1.0 on Windows proved all **805 checks** of the three units in
-183 seconds, with nothing justified and no `pragma Assume`; 257 of them are
-`SMB.Core_KDC`'s, which takes 63 seconds alone.
+GNATprove 16.1.0 on Windows proved all **813 checks** of the three units in
+272 seconds, on a machine that ran another proof as well, with nothing justified
+and no `pragma Assume`; 259 of them are `SMB.Core_KDC`'s.
 
 `test_suite` plays the logon that was recorded against Samba 4.19.5, writes
 its first request into buffers of every size, changes one part of an answer at
 a time and encrypts it again, and looks for the password and the keys in the
 memory of an erased exchange. `kerberos_exchange_conformance.py` compares
-1,867 cases with a client in Python: 268 logons with one fault, for 101 ways
+1,887 cases with a client in Python: 288 logons with one fault, for 109 ways
 in which an answer can be wrong, 18 in which the KDC corrects a name or
 somebody changes the request on its way, 5 at the limits, 400 sound ones,
-1,000 with random damage, and 176 names. It has 21 sensitivity checks. By
+1,000 with random damage, and 176 names. It has 25 sensitivity checks. By
 hand, a small program sent the requests to a Samba 4.19.5 domain controller:
 it got its ticket for the file server, also with a clock ten years ahead, the
 realm's NetBIOS name and a Japanese user name, and the errors 6, 7, 14, 18, 23
@@ -4568,11 +4569,12 @@ byte. It has 11 sensitivity checks.
 `Authenticate_Kerberos` is facade code outside SPARK, so the evidence for it is
 tests:
 
-* `kerberos_integration.py` logs on 59 times over sockets, with the KDC and the
+* `kerberos_integration.py` logs on 74 times over sockets, with the KDC and the
   server of `kerberos_kdc.py`: nine sound logons that go on to a share, one
   whose ticket then ends, two whose server refuses TREE_DISCONNECT or LOGOFF,
   and one for each way in which the KDC, the server, the network or the entropy
-  source fails, with the exact exception, message, error number and state of the
+  source fails, and for each reason that a Windows KDC gave for an error, with
+  the exact exception, message, error number, NTSTATUS and state of the
   connection. After each one the client connects again, and the KDC checks that
   it has kept no connection open and that its random numbers differ. It passes
   on Windows and Linux.

@@ -536,8 +536,9 @@ unchanged. Connect/Disconnect clear the hint. This is not a verified server erro
 
 `Last_Kerberos_Error` is another such hint: the number in the KRB-ERROR with
 which the KDC or the server ended `Authenticate_Kerberos`, or zero. RFC 4120 has
-no key for these errors. If the server refuses the logon without one, its
-NTSTATUS becomes the hint above. Neither the errors nor their absence ever make
+no key for these errors. The NTSTATUS with which a KDC explains its error
+becomes the hint above, and so does that of a server which refuses the logon
+without a KRB-ERROR. Neither the errors nor their absence ever make
 a logon succeed: for that, `SMB.Core_KDC` needs an answer under a key that comes
 from the password, and `SMB.Core_Logon` a signature under the new session key.
 

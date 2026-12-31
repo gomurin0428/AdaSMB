@@ -53,12 +53,13 @@ def secret_text(part: tuple[int, bytes] | None) -> str:
 
 def error_record(data: bytes) -> str:
     message = find(data, 0x7E, SEQUENCE)
-    description = reference.key_description(field(message, 12, OCTET_STRING, SEQUENCE))
+    details = field(message, 12, OCTET_STRING, SEQUENCE)
+    description = reference.key_description(details)
     found = "-"
     if description:
         kind, salt, iterations = description
         found = f"{kind} {text(salt)} {iterations}"
-    return (f"E {text(data)} {number(field(message, 6, INTEGER))} "
+    return (f"E {text(data)} {number(field(message, 6, INTEGER))} {reference.explained(details)} "
             f"{filetime(field(message, 4, TIME))} {text(field(message, 7, STRING))} {found}")
 
 
@@ -149,7 +150,14 @@ def methods() -> bytes:
     return b"".join(items)
 
 
-def error_message() -> bytes:
+def explanation() -> bytes:
+    """The reason for an error as Windows gives it, at times of another type or
+    length"""
+    return sequence(some(context(1, integer(3))) or context(1, integer(any_number())),
+                    some(context(2, octets(drawn_bytes(12)))) or context(2, octets(name_bytes())))
+
+
+def error_message(details: bytes) -> bytes:
     return application(30, sequence(
         some(context(0, integer(5))), some(context(1, integer(30))),
         some(context(2, element(TIME, time_text(moment())))), some(context(3, integer(1))),
@@ -157,7 +165,7 @@ def error_message() -> bytes:
         some(context(6, integer(any_number()))), some(context(7, string(name_bytes()))),
         some(context(8, principal(1, name_bytes()))), some(context(9, string(name_bytes()))),
         some(context(10, principal(2, b"krbtgt", name_bytes()))),
-        some(context(12, octets(sequence(methods()))))))
+        some(context(12, octets(details)))))
 
 
 def reply(kind: int, realm: bytes, user: bytes, ticket: bytes) -> bytes:
@@ -203,7 +211,7 @@ def answer() -> bytes:
             some(context(2, sequence(some(context(0, integer(any_kind()))),
                                      some(context(2, octets(name_bytes(200))))))))))
     else:
-        message = b"\3\0" + some(error_message())
+        message = b"\3\0" + some(error_message(explanation()))
     return context(1, sequence(
         some(context(0, integer(generator.choice((0, 1, 2, 3)), ENUMERATED))),
         some(context(1, reference.MICROSOFT_KERBEROS)),
@@ -218,14 +226,15 @@ def logon_details() -> bytes:
         some(context(2, any_key())), some(context(3, integer(any_number())))))
 
 
-READERS = {
-    "E": (error_message, error_record),
-    "RR": (lambda: loose_reply(11), lambda data: reply_record(data, "RR")),
-    "RS": (lambda: loose_reply(13), lambda data: reply_record(data, "RS")),
-    "RD": (details, details_record),
-    "LA": (answer, answer_record),
-    "LD": (logon_details, logon_record),
-}
+READERS = (
+    (lambda: error_message(sequence(methods())), error_record),
+    (lambda: error_message(explanation()), error_record),
+    (lambda: loose_reply(11), lambda data: reply_record(data, "RR")),
+    (lambda: loose_reply(13), lambda data: reply_record(data, "RS")),
+    (details, details_record),
+    (answer, answer_record),
+    (logon_details, logon_record),
+)
 
 
 # Damage
@@ -274,7 +283,7 @@ def complete(make) -> bytes:
 
 
 def reading_fixtures():
-    for make, record in READERS.values():
+    for make, record in READERS:
         for data in every_damage(complete(make)):
             yield record(data)
         for _ in range(1_000):
@@ -345,7 +354,7 @@ def run(cases: list[str]) -> subprocess.CompletedProcess:
 # What each field of a record is: bytes, a number, a time, a Boolean or an
 # encryption type
 FORMATS = {
-    "T": "tx", "E": "xntxkxn", "RR": "xxxxxkx", "RS": "xxxxxkx", "RD": "xxntbxxxx",
+    "T": "tx", "E": "xnntxkxn", "RR": "xxxxxkx", "RS": "xxxxxkx", "RD": "xxntbxxxx",
     "LA": "xnnkx", "LD": "xxnbx", "WR": "xxxxtx", "WS": "xxxxxtx", "WL": "xxxtx",
 }
 

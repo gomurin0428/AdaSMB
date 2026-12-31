@@ -47,7 +47,8 @@ package SMB.Core_KDC is
       Other_Realm,       --  the KDC answers for Named_Realm, or at the stage
                          --  Service_Request, the server belongs to it
       Other_User,        --  the KDC answers for another user
-      No_AES_Key,        --  the KDC describes no key for AES
+      No_AES_Key,        --  the KDC describes no key for AES, or its answer
+                         --  is not encrypted with AES
       Iterations,        --  too few or too many for the password's key
       Not_Decrypted,     --  not encrypted under the right key
       Mismatched,        --  not the answer to this request
@@ -71,10 +72,16 @@ package SMB.Core_KDC is
    --  7.5.9), otherwise 0.
    function Error_Code (Item : Exchange) return Natural;
 
+   --  The NTSTATUS with which the KDC explains that error, otherwise 0. It
+   --  tells the reasons apart that share one number, such as 18.
+   function Error_Status (Item : Exchange) return SMB.DWord;
+
    --  With Other_Realm that realm, and with Refused and error 68 the one to
-   --  which the KDC refers the user, if it is visible ASCII, otherwise empty.
-   --  It is for a message, not for another logon: nothing protects the error,
-   --  and somebody can have changed the request that the KDC has answered.
+   --  which the KDC refers the user, or empty if it names none. Every byte but
+   --  visible ASCII is a question mark, and the end of a longer name is left
+   --  out. It is for a message, not for another logon: nothing protects the
+   --  error, and somebody can have changed the request that the KDC has
+   --  answered.
    function Named_Realm (Item : Exchange) return String
    with Pre => Is_Sound (Item),
      Post => Named_Realm'Result'Length <= SMB.Core_Kerberos.Maximum_Realm;
@@ -162,6 +169,7 @@ private
       Problem : Failure := None;
       Waiting : Boolean := False;
       Code : Natural := 0;
+      Nt_Status : SMB.DWord := 0;
 
       User : SMB.Bytes (0 .. User_Length'Last - 1) := (others => 0);
       User_Size : User_Length := 0;

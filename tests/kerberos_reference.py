@@ -252,6 +252,20 @@ def read_key(data: bytes | None, field_number: int) -> bytes | None:
     return value if value is not None and len(value) == size else None
 
 
+def explanation(status: int) -> bytes:
+    """The e-data with which a Windows KDC explains an error: KERB-ERROR-DATA with
+    a KERB-EXT-ERROR (MS-KILE 2.2.2, 2.2.1)"""
+    return sequence(context(1, integer(3)),
+                    context(2, octets(status.to_bytes(4, "little") + bytes(4) + b"\1\0\0\0")))
+
+
+def explained(details: bytes | None) -> int:
+    """The NTSTATUS in what such e-data contains, or 0"""
+    value = field(details, 2, OCTET_STRING) or b""
+    known = number(field(details, 1, INTEGER)) == 3 and len(value) == 12
+    return int.from_bytes(value[:4], "little") if known else 0
+
+
 def method_value(methods: bytes | None, kind: int) -> bytes | None:
     """The value of the first PA-DATA of this kind"""
     return next((field(item, 2, OCTET_STRING) for tag, item in elements(methods)

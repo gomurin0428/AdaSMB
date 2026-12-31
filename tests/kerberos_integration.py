@@ -20,12 +20,12 @@ import subprocess
 import threading
 import time
 
-from kerberos_exchange_conformance import add, entries, entry, refuse, set_parts
+from kerberos_exchange_conformance import RC4_SECRET, add, entries, entry, refuse, set_parts
 from kerberos_kdc import HOUR, KDC, Account, Server, new_user
 from kerberos_logon_conformance import (
     FROM_SERVER, GUEST, LOGON_FAILURE, MORE_PROCESSING, SIGNED, SMB_210, SMB_311, SUCCESS,
     preauth_hash, response_with, session_keys, unsigned)
-from kerberos_reference import application
+from kerberos_reference import application, explanation
 from signing_conformance import cmac_signed, signed as hmac_signed
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -305,12 +305,25 @@ SOUND = {"logged on": "signed", "share": "share"}
 EXPIRED = {"exception": "SMB.NT_STATUS_ERROR", "connected": "TRUE",
            "status": f" {SESSION_EXPIRED}"}
 KDC_ERROR, SERVER_ERROR = "Kerberos error {} from the KDC", "Kerberos error {} from the server"
-DISABLED = "the account is disabled, locked, expired or outside its logon hours"
+FORBIDDEN = "a policy of the domain forbids it, such as one that requires FAST"
 MORE = unsigned(status=MORE_PROCESSING)
+# The errors that a Windows KDC explains with an NTSTATUS, as Windows Server
+# 2025 sent them
+REASONS = (
+    (12, 0xC00002FA, "the account needs a smart card"),
+    (12, 0xC00002FB, FORBIDDEN),
+    (18, 0xC000006F, "the account may not log on at this time"),
+    (18, 0xC0000072, "the account is disabled"),
+    (18, 0xC0000193, "the account has expired"),
+    (18, 0xC0000234, "the account is locked out"),
+    (23, 0xC0000071, "the password has expired"),
+    (23, 0xC0000224, "the password must be changed"),
+)
 
 
-def refused(code: int, meaning: str = "", by: str = KDC_ERROR) -> dict[str, str]:
-    return failed(by.format(code) + (": " + meaning if meaning else ""), code)
+def refused(code: int, meaning: str = "", by: str = KDC_ERROR,
+            status: int = 0) -> dict[str, str]:
+    return failed(by.format(code) + (": " + meaning if meaning else ""), code, status)
 
 
 CASES = (
@@ -334,13 +347,29 @@ CASES = (
     ("unknown user", refused(6, "unknown user or realm"), {"USER": "nobody"}),
     ("unknown server", refused(7, "no account has the name cifs/alias.test"),
      {"SERVICE_HOST": "alias.test"}),
+    ("disabled server", refused(7, f"the account of cifs/{HOST} is disabled", status=0xC0000072),
+     {"at": "service reply", "change": refuse(7, methods=explanation(0xC0000072))}),
+    ("unknown server, another reason",
+     refused(7, f"no account has the name cifs/{HOST}", status=0xC0000064),
+     {"at": "service reply", "change": refuse(7, methods=explanation(0xC0000064))}),
+    ("server forbidden by a policy", refused(12, "a policy of the domain forbids it"),
+     {"at": "service reply", "change": refuse(12)}),
     ("no AES key of the user", refused(14, "the user's account has no AES key"),
      {"at": "error", "change": set_parts(code=14)}),
     ("no AES key of the server", refused(14, "the server's account has no AES key"),
      {"at": "service reply", "change": refuse(14)}),
-    ("disabled", refused(18, DISABLED), {"at": "error", "change": set_parts(code=18)}),
+    ("forbidden by a policy", refused(12, "a policy of the domain forbids it"),
+     {"at": "error", "change": set_parts(code=12)}),
+    ("account not in use",
+     refused(18, "the account is disabled, locked, expired or outside its logon hours"),
+     {"at": "error", "change": set_parts(code=18)}),
     ("expired password", refused(23, "the password has expired or must be changed"),
      {"at": "realm reply", "change": refuse(23)}),
+    *((meaning, refused(code, meaning, status=status),
+       {"at": "error", "change": set_parts(code=code, methods=explanation(status))})
+      for code, status, meaning in REASONS),
+    ("a reason that is not known", refused(24, "wrong password", status=0xC000006D),
+     {"at": "realm reply", "change": refuse(24, methods=explanation(0xC000006D))}),
     ("wrong password", refused(24, "wrong password"), {"PASSWORD": "wrong"}),
     ("KDCs with different clocks", refused(37, "the domain controllers' clocks differ"),
      {"at": "realm reply", "change": refuse(37)}),
@@ -348,9 +377,12 @@ CASES = (
      {"at": "service reply", "change": refuse(37)}),
     ("user of another realm", refused(68, "the user belongs to another realm, OTHER.TEST"),
      {"at": "error", "change": set_parts(code=68, client_realm=b"OTHER.TEST")}),
-    ("user of an unknown realm", refused(68, "the user belongs to another realm"),
-     {"at": "error", "change": set_parts(code=68)}),
-    ("another error", refused(12), {"at": "error", "change": set_parts(code=12)}),
+    ("user of a realm that is not ASCII",
+     refused(68, "the user belongs to another realm, M??NCHEN.TEST"),
+     {"at": "error", "change": set_parts(code=68, client_realm="MÜNCHEN.TEST".encode())}),
+    ("a KDC of another realm", refused(68, "it does not serve this realm"),
+     {"REALM": "OTHER.TEST"}),
+    ("another error", refused(60), {"at": "error", "change": set_parts(code=60)}),
     ("another error for the server", refused(60), {"at": "service reply", "change": refuse(60)}),
     ("error 0", failed("the KDC refused the logon"), {"at": "error", "change": set_parts(code=0)}),
     ("another realm that nobody has confirmed",
@@ -366,6 +398,9 @@ CASES = (
      {"at": "service reply", "change": set_parts(service=[b"krbtgt"])}),
     ("RC4 only", failed("the KDC offers no AES encryption for the user's account"),
      {"at": "error", "change": entries(entry(23))}),
+    ("an answer in RC4", failed("the KDC offers no AES encryption for the user's account"),
+     {"at": "realm reply", "change": set_parts(secret=RC4_SECRET),
+      "account": user(preauthentication=False)}),
     ("one iteration", failed("the KDC asks for too few or too many iterations of PBKDF2"),
      {"at": "error", "change": entries(entry(iterations=1))}),
     ("wrong password without preauthentication",
