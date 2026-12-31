@@ -4619,8 +4619,8 @@ cleared.
 gnatprove -P proof.gpr -u smb-core_auth.adb smb-core_client.adb --mode=all --level=2 --proof=progressive --report=fail --steps=1000000 --checks-as-errors=on --prover=cvc5,z3,altergo -j8
 ```
 
-GNATprove 16.1.0 on Windows proved all **@CHECKS@ checks** of the two units in
-@SECONDS@ seconds, beside other tests, with nothing justified and no `pragma
+GNATprove 16.1.0 on Windows proved all **1,963 checks** of the two units in
+2,088 seconds, beside other tests, with nothing justified and no `pragma
 Assume`. They cover run-time errors and bounds, and that a failure leaves
 neither a token nor a key. What the answer says is not proved but tested:
 
@@ -4635,11 +4635,11 @@ neither a token nor a key. What the answer says is not proved but tested:
   from the Python reference, which also gives the old answer without a name.
   It checks the limits of `Validate_Credentials`, `Authenticate` and
   `Prepare_Authenticate`, and that nothing stays in an output that is too small.
-* `windows_integration.py` passed on Windows 11 Enterprise 24H2 (build
-  26100.9974, in Windows Sandbox, not in a domain): with
-  `SmbServerNameHardeningLevel` 0, 1 and 2 the server takes a logon for its
-  address and one for its computer name, and at 1 and 2 it refuses one for
-  `other.example` with STATUS_ACCESS_DENIED.
+* `windows_integration.py` passed on Windows Server 2025 (the CI runner) and on
+  Windows 11 Enterprise 24H2 (build 26100.9974, in Windows Sandbox), neither in
+  a domain: with `SmbServerNameHardeningLevel` 0, 1 and 2 the server takes a
+  logon for its address and one for its computer name, and at 1 and 2 it refuses
+  one for `other.example` with STATUS_ACCESS_DENIED.
 * `samba_integration.py` and `samba_dc_integration.py` passed with Samba 4.19.5,
   which does not look at the name.
 
