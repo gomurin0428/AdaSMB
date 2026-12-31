@@ -222,7 +222,6 @@ package body SMB.Core_Wire with SPARK_Mode is
       Interim : Boolean := False) is
       pragma Assertion_Policy (Loop_Invariant => Ignore);
       Command : SMB.Word;
-      Credit : SMB.Word;
       Flags : SMB.DWord;
       Message_Id : SMB.QWord;
       Tree_Id : SMB.DWord;
@@ -249,9 +248,11 @@ package body SMB.Core_Wire with SPARK_Mode is
          return;
       end if;
       Command := Encoded_U16 (Data, 12);
-      Credit := Encoded_U16 (Data, 14);
-      if (Async_Id = 0 and then Credit = 0)
-        or else (Async_Id /= 0 and then not Interim and then Credit /= 0)
+      --  The interim response has granted the credits. Whether a response
+      --  may grant none depends on the client's count, so that is up to
+      --  SMB.Engine.
+      if Async_Id /= 0 and then not Interim
+        and then Encoded_U16 (Data, 14) /= 0
       then
          Status := SMB.Invalid_Protocol;
          return;

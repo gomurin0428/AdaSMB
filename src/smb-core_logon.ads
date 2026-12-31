@@ -73,8 +73,7 @@ package SMB.Core_Logon is
                   Credit_Charge => 1,
                   Credit_Request =>
                     SMB.Engine.Credit_Request_For
-                      (SMB.Engine.Has_Large_MTU (State),
-                       SMB.Engine.Current_Credits (State), 1),
+                      (SMB.Engine.Current_Credits (State), 1),
                   Flags => 0,
                   Message_Id => SMB.Engine.Next_Request_Id (State)'Old,
                   Tree_Id => SMB.Engine.Current_Tree_Id (State),

@@ -134,13 +134,14 @@ response を扱います。interim は仕様に従って署名検証を行わず
 公式仕様への参照と検証結果は
 [proof report](docs/proof-report.md#smb-21-asynchronous-interim-responses) に記載しています。
 
-クレジット管理は既存の単一要求プロファイルのままです。最初の interim
-には正の CreditResponse が必要で、AsyncId を保持した後の interim は
-ゼロを許し、async final はゼロ、同期応答は正のクレジットを要求します。
-interim ごとに待機時間を延長せず、要求ごとに一度だけ設定した絶対受信
-deadline を適用します。NEGOTIATE、SESSION_SETUP、TREE_CONNECT の async
-応答、SMB3、compound、cancel、並行要求、完全な credit-window 管理は
-対応範囲外です。
+サーバーが認めたクレジットを数え、手元のクレジットで足りる要求だけを
+送ります。NEGOTIATE 以外の要求は、自分が使う分に、残りが 128 に足りない分を
+足して求めます（足りていれば 1 だけ求めます）。手元に残りがあれば、
+クレジットを認めない応答も受け入れます。応答のあと手元に 1 つも残らなければ、
+もう何も送れないので接続を終えます。interim のあとの最終応答は、クレジットを
+認めてはなりません。interim ごとに待機時間を延長せず、要求ごとに一度だけ
+設定した絶対受信 deadline を適用します。NEGOTIATE、SESSION_SETUP、
+TREE_CONNECT の async 応答、compound、cancel、並行要求は対応範囲外です。
 
 「Pure Ada」は、実装が Ada であり C の暗号ライブラリや
 `libsmbclient` をリンクしない、という意味です。`pragma Pure` という

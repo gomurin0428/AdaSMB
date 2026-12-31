@@ -266,8 +266,8 @@ package SMB.Core_Wire is
             SMB.Bytes'(16#FE#, 16#53#, 16#4D#, 16#42#)
           and then Encoded_U16 (Data, 4) = Header_Size
           and then
-            (if Async_Id = 0 then Encoded_U16 (Data, 14) /= 0
-             elsif not Interim then Encoded_U16 (Data, 14) = 0)
+            (if Async_Id /= 0 and not Interim then
+               Encoded_U16 (Data, 14) = 0)
           and then (Encoded_U32 (Data, 16) and 1) /= 0
           and then ((Encoded_U32 (Data, 16) and 2) /= 0) =
             (Interim or Async_Id /= 0)

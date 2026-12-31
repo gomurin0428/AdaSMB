@@ -131,7 +131,7 @@ package body Core_Resize_Tests is
                and then SMB.Wire.U16 (Output, 4) = 64
                and then SMB.Wire.U16 (Output, 6) = 1
                and then SMB.Wire.U16 (Output, 12) = 17
-               and then SMB.Wire.U16 (Output, 14) = 1
+               and then SMB.Wire.U16 (Output, 14) = 129
                and then SMB.Wire.U32 (Output, 16) = 8
                and then SMB.Wire.U32 (Output, 36) = Tree_Id
                and then SMB.Wire.U64 (Output, 40) = Session_Id

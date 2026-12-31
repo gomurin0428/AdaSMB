@@ -138,14 +138,15 @@ signature. References to the official specification and the verification
 results are in the
 [proof report](docs/proof-report.md#smb-21-asynchronous-interim-responses).
 
-Credit handling keeps the existing single-request profile. The first interim
-response must grant a positive CreditResponse, interim responses after the
-AsyncId has been recorded may grant zero, the async final response must grant
-zero and a synchronous response a positive credit. Interim responses do not
-extend the wait: each request gets one absolute receive deadline, set once.
-Async responses to NEGOTIATE, SESSION_SETUP and TREE_CONNECT, SMB3, compound
-requests, cancel, concurrent requests and full credit-window management are
-out of scope.
+The server's grants are counted, and a request is sent only if the credits on
+hand pay for it. Each request but NEGOTIATE asks for what it costs and for what
+the count then lacks to 128, or for one credit if it lacks nothing. A response
+may grant none as long as some are left. One that leaves the client without any
+ends the connection, because nothing could be sent after it. The final response
+after an interim one must grant none. Interim responses do not extend the wait:
+each request gets one absolute receive deadline, set once. Async responses to
+NEGOTIATE, SESSION_SETUP and TREE_CONNECT, compound requests, cancel and
+concurrent requests are out of scope.
 
 "Pure Ada" means that the implementation is written in Ada and links no C
 crypto library or `libsmbclient`; it does not refer to the Ada package

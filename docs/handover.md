@@ -138,6 +138,7 @@ of date.
 | after 0.5.0 | 0.6.0 on the Alire index | merged (alire-project/alire-index#2579) |
 | after 0.6.0 | NTLM tests: checks for the gaps that the mutation run of #190 showed | merged (#199) |
 | after 0.6.0 | Several requests in flight: the design ([pipelining-design.md](pipelining-design.md)) | merged (#200) |
+| after 0.6.0 | Several requests in flight, phase 2: a response may grant no credits, and requests ask for more | merged (#201) |
 
 * Mutation testing: [AdaMutant](https://github.com/gomurin0428/AdaMutant)
   came in with #103. The first full run over `src/*.adb` was triaged in
@@ -747,6 +748,37 @@ profile showed what else did.
   AES's round steps inlined, and whole blocks instead of bytes in the loops of
   `CMAC.Update` and of GCM's `Transform`.
 
+## Responses without credits (#201)
+
+Phase 2 of [pipelining-design.md](pipelining-design.md). Requests still go one
+at a time. New is which responses the engine takes and how many credits a
+request asks for.
+
+* A response may grant no credits, whether interim or final. Only the final
+  response after an interim one must grant none, and `Validate_Header` checks
+  just that. The engine has the count, so it decides about the rest:
+  `Accept_Response`, `Accept_Logon` and `Inspect_Interim_Response` end the
+  connection (`Invalid_Protocol`) if the client has no credit left after the
+  response. `Accept_Response` and `Accept_Logon` check the signature first.
+* So the client always has at least one credit when nothing is in flight. The
+  contracts say so right after each response. The other procedures of the engine
+  leave the count alone, but their contracts do not say that; phase 3 adds it.
+  `Begin_Request` now refuses every request that the credits on hand do not pay
+  for. A request that costs one credit used to go even with none.
+* `Credit_Target` is 128 instead of 32, also without LARGE_MTU. A request that
+  leaves 128 credits or more asks for one, no longer for its charge: Samba
+  grants the charge plus what was asked for, less one, so the count grew with
+  every READ until Samba's limit.
+* Measured with Samba 4.19.5, over SMB 3.1.1 and 2.1: the count is 129 after
+  the logon and never above 157 in 80 requests of 960 KiB. A server that allows
+  no more than 40 or 16 credits (`smb2 max credits`) keeps the client at that
+  number.
+* If the server refuses a logon with a response that grants nothing,
+  `Last_Unverified_Authentication_Status` now has its NTSTATUS, which was lost
+  before.
+* Phase 3 has one thing to loosen: with other requests in flight, a response
+  may also leave the client without credits.
+
 ## SMB 3.1.1 negotiate contexts (#120)
 
 `SMB.Core_Negotiate` (`src/smb-core_negotiate.ads`, `.adb`) is the first
@@ -970,8 +1002,9 @@ opens a received one. It is a stateless SPARK unit, like
   locks, leases, change notification, ACLs, streams, reparse points,
   server-side copy) and durable handles. Since 2026-12-30 they come before
   the rest of Platinum. The maintainer approved the design of the first on
-  2027-01-01: [pipelining-design.md](pipelining-design.md). Next is its phase
-  2, the credits.
+  2027-01-01: [pipelining-design.md](pipelining-design.md). Its phase 2, the
+  credits, is merged (#201). Next is phase 3: the engine parks requests that
+  have been sent and recalls them when their responses come.
 * SPARK Platinum ([platinum-design.md](platinum-design.md)), whose
   decisions the maintainer approved on 2026-11-18: phase 2 is merged
   (#149); phase 3 (the SMB2 messages) started with the header (#150) and
@@ -2414,19 +2447,19 @@ opens a received one. It is a stateless SPARK unit, like
 * The engine counts credits (`Current_Credits`): one on `Mark_Connected`, the
   charge taken off in `Begin_Request`, each response's CreditResponse added
   in `Accept_Response` and `Inspect_Interim_Response`, at most
-  `Maximum_Credits` (8,192); `Invalidate` and a LOGOFF reset it.
+  `Maximum_Credits` (8,192); `Invalidate` and a LOGOFF reset it. #201 changed
+  the rules for grants, see [above](#responses-without-credits-201).
 * Only a READ (and, since #138, a WRITE), and only with LARGE_MTU, takes
   more than one credit: `Core_Protocol.Credit_Charge` (one per 64 KiB
   started). `Begin_Request`
   refuses a multi-credit request the count does not cover (`Resource_Limit`)
-  and advances the message id by the charge; a one-credit request goes as
-  before even with no credit counted, so a gap in the count costs speed,
-  not a connection.
+  and advances the message id by the charge. (Until #201 a one-credit request
+  went even with no credit counted.)
 * `Request_Expectation` carries `Credit_Charge` and `Credit_Request`, which
   every `Prepare_Header` copy writes at offsets 6 and 14
-  (`Core_Wire.Initialize_Header`'s new `Charge`). The CreditRequest is 1
-  without LARGE_MTU, as before, and otherwise the charge plus what brings
-  the count back to `Credit_Target` (32).
+  (`Core_Wire.Initialize_Header`'s new `Charge`). The CreditRequest was 1
+  without LARGE_MTU, and otherwise the charge plus what brings the count back
+  to `Credit_Target`, 32 until #201.
 * `Core_Client.Prepare_Next` asks for at most `Engine.Current_Read_Chunk`:
   the negotiated limit, and no more than the credits on hand pay for, one
   credit at least. WRITE stayed at 64 KiB here: its body was built in a
@@ -2440,10 +2473,10 @@ opens a received one. It is a stateless SPARK unit, like
   response for `interrupted-read-after-progress`, `read-reserved-fields`
   and `lost-write-response-after-progress`, which need a transfer in
   several 64 KiB requests.
-* `Credit_Target` (32) is what the CreditRequest asks to be back at; a
-  server may grant more. Samba 4.19 grants the charge plus the request
-  minus one, so the count grows by about fourteen per 960 KiB READ until
-  Samba's limit. Credits in responses that are not authenticated (an
+* A server may grant more than a request asks for. Samba 4.19 grants the
+  charge plus the request minus one, so until #201 the count grew by about
+  fourteen per 960 KiB READ, up to Samba's limit. Credits in responses that
+  are not authenticated (an
   interim response under signing alone, and the NEGOTIATE and first
   SESSION_SETUP responses of SMB 2.1) are counted as they are: an on-path
   attacker could inflate the count and get the connection dropped, a

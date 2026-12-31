@@ -23,11 +23,11 @@ is
    pragma Unevaluated_Use_Of_Old (Allow);
 
    Maximum_Handles : constant := 256;
-   --  The most credits counted as on hand, and the count that a request's
-   --  CreditRequest asks to be back at once multi-credit requests are on (a
-   --  server may grant more).
+   --  The most credits counted as on hand, and up to how many a request asks
+   --  to have the rest filled up, besides what it costs itself. A server may
+   --  grant more or fewer.
    Maximum_Credits : constant := 8_192;
-   Credit_Target : constant := 32;
+   Credit_Target : constant := 128;
 
    type Phase is
      (Disconnected, Transport_Connected, Negotiated, Authenticated,
@@ -58,17 +58,27 @@ is
       Credit_Request : SMB.Word := 1;
    end record;
 
-   --  The CreditRequest of a request that leaves Remaining credits on hand:
-   --  one without multi-credit requests, as before them, and otherwise the
-   --  charge and enough to bring the balance back to Credit_Target.
+   --  The CreditRequest of a request that costs Charge credits and leaves
+   --  Remaining on hand: what it costs and what Remaining lacks to
+   --  Credit_Target, or one if it lacks nothing.
    function Credit_Request_For
-     (Large_MTU : Boolean;
-      Remaining : Natural;
+     (Remaining : Natural;
       Charge : SMB.Word) return SMB.Word is
-     (if not Large_MTU then 1
-      else Charge
-        + SMB.Word (Credit_Target - Natural'Min (Credit_Target, Remaining)))
+     (if Remaining >= Credit_Target then 1
+      else Charge + SMB.Word (Credit_Target - Remaining))
    with Pre => Charge <= SMB.Core_Protocol.Maximum_Credit_Charge;
+
+   --  The credits on hand once Response has added what it grants, its
+   --  CreditResponse, to Before.
+   function Credits_After
+     (Before : Natural;
+      Response : SMB.Bytes) return Natural is
+     (Natural'Min
+        (Maximum_Credits,
+         Before + Natural (SMB.Core_Wire.Encoded_U16 (Response, 14))))
+   with Pre => Before <= Maximum_Credits
+     and then Response'Length in
+       SMB.Core_Wire.Header_Size .. SMB.Maximum_Frame_Size;
 
    type Engine_State is private;
 
@@ -677,24 +687,19 @@ is
              else 1)
           and Expected.Credit_Charge in
             1 .. SMB.Core_Protocol.Maximum_Credit_Charge
-          and (Expected.Credit_Charge = 1
-               or else Natural (Expected.Credit_Charge) <=
-                 Current_Credits (State)'Old)
+          and Natural (Expected.Credit_Charge) <= Current_Credits (State)'Old
           and Next_Request_Id (State)'Old <=
             SMB.QWord'Last - SMB.QWord (Expected.Credit_Charge)
           and Message_Id = Next_Request_Id (State)'Old
           and Next_Request_Id (State) =
             Next_Request_Id (State)'Old + SMB.QWord (Expected.Credit_Charge)
           and Current_Credits (State) =
-            Current_Credits (State)'Old
-              - Natural'Min
-                  (Current_Credits (State)'Old,
-                   Natural (Expected.Credit_Charge))
+            Current_Credits (State)'Old - Natural (Expected.Credit_Charge)
           and Has_Large_MTU (State) = Has_Large_MTU (State)'Old
           and Expected.Credit_Request =
-            Credit_Request_For
-              (Has_Large_MTU (State), Current_Credits (State),
-               Expected.Credit_Charge)
+            (if Command = 0 then 1
+             else Credit_Request_For
+               (Current_Credits (State), Expected.Credit_Charge))
           and not Has_Validated_Response (State)
           and Current_Async_Id (State) = 0
           and (if Command = 5 then Last_Allocated_Handle_Ticket (State) < SMB.QWord'Last)
@@ -746,10 +751,8 @@ is
              and then Current_Async_Id (State) /= 0
              and then Packet'Length >= 72
              and then Current_Credits (State) =
-               Natural'Min
-                 (Maximum_Credits,
-                  Current_Credits (State)'Old
-                    + Natural (SMB.Core_Wire.Encoded_U16 (Packet, 14)))
+               Credits_After (Current_Credits (State)'Old, Packet)
+             and then Current_Credits (State) > 0
              and then Has_Large_MTU (State) = Has_Large_MTU (State)'Old
              and then Current_Async_Id (State) =
                SMB.Core_Wire.Encoded_U64 (Packet, 32)
@@ -920,15 +923,14 @@ is
           and then Response_Header_Matches_Request (State, Packet, False)'Old
           and then Nt_Status = SMB.Core_Wire.Header_Nt_Status (Packet)
           --  The credits the response grants are on hand, unless a LOGOFF
-          --  ended the connection's state.
+          --  ended the connection's state. It may grant none, but not leave
+          --  the client without any, which could then never send again.
           and then
           (if not (Pending_Command (State)'Old = 2
                    and then Nt_Status = SMB.Success)
            then Current_Credits (State) =
-             Natural'Min
-               (Maximum_Credits,
-                Current_Credits (State)'Old
-                  + Natural (SMB.Core_Wire.Encoded_U16 (Packet, 14)))
+             Credits_After (Current_Credits (State)'Old, Packet)
+             and then Current_Credits (State) > 0
              and then Has_Large_MTU (State) = Has_Large_MTU (State)'Old)
           and then
           (if Pending_Command (State)'Old = 2
@@ -1157,10 +1159,8 @@ is
           and then (SMB.Core_Wire.Encoded_U32 (Packet, 16) and 8) /= 0
           and then Same_Connection (State'Old, State)
           and then Current_Credits (State) =
-            Natural'Min
-              (Maximum_Credits,
-               Current_Credits (State)'Old
-                 + Natural (SMB.Core_Wire.Encoded_U16 (Packet, 14)))
+            Credits_After (Current_Credits (State)'Old, Packet)
+          and then Current_Credits (State) > 0
           and then Current_Phase (State) = Authenticated
           and then Current_Session_Id (State) =
             SMB.Core_Wire.Encoded_U64 (Packet, 40)

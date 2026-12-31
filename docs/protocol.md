@@ -74,15 +74,20 @@ header の SMB2_FLAGS_SERVER_TO_REDIR から取ります。CI では、Samba と
 Windows Server 2025 が既定の提示に対して AES-CMAC を選ぶことを確かめ、
 Windows では AES-GMAC を許可した接続も試験します。
 
-各 request は単調な message id で送信し、READ 以外は 1 credit です。
+各 request は単調な message id で送信します。
 NEGOTIATE では SMB2_GLOBAL_CAP_LARGE_MTU を提示し、サーバーも返したときだけ、
-READ に 64 KiB ごとに 1 つ（最大 15）のクレジットを課します（CreditCharge）。
+READ と WRITE に 64 KiB ごとに 1 つ（最大 15）のクレジットを課します
+（CreditCharge）。それ以外は 1 です。
 エンジンは接続時の 1 から始めて、要求ごとに CreditCharge を引き、応答
-（interim を含む）ごとに CreditResponse を足し（上限 8,192）、手元にない
-クレジットを要する READ は送りません。message id は CreditCharge だけ進めます。
-LARGE_MTU のときの CreditRequest は、CreditCharge に、残りを 32 に戻す分を
-足した値です（それ以外は 1）。応答の magic、
-structure size、command、message id、session/tree id、zero credit、
+（interim を含む）ごとに CreditResponse を足し（上限 8,192）、手元の
+クレジットで足りない request は送りません。message id は CreditCharge だけ
+進めます。CreditRequest は、CreditCharge に、残りが 128 に足りない分を足した
+値です（残りが 128 以上のときと NEGOTIATE では 1）。
+手元に残りがあれば、CreditResponse が 0 の応答も受け入れます。サーバーが
+保証するのは、クライアントのクレジットを 0 にしないことだけだからです
+（3.3.1.2）。応答のあと手元に 1 つも残らなければ、接続を終えます。interim の
+あとの最終応答では 0 でなければなりません。応答の magic、
+structure size、command、message id、session/tree id、
 response flag、async flag、`NextCommand` を検査します。暗号化していない
 ときの SMB 2 transform header、compression、compound response、未実装の
 async 応答は、状態を破棄して `SMB.Protocol_Error` になります。認証後の NTSTATUS は署名を検証した
