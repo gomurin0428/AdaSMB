@@ -197,7 +197,11 @@ class AsyncProxy:
                                 raise RuntimeError("client did not close after invalid async final")
                             return
                         self.transformed.add(command)
-                        client.sendall(frame(self._pending(request, async_id)))
+                        # Every other interim response grants nothing, which
+                        # the client takes as long as it has credits left.
+                        client.sendall(frame(
+                            self._pending(request, async_id, credit=serial % 2)
+                        ))
                         client.sendall(frame(self._async_final(response, key, async_id)))
                         break
         except EOFError:

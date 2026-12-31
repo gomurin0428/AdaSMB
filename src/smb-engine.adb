@@ -151,7 +151,7 @@ is
       end if;
       State.Current := Transport_Connected;
       --  The client may send its first request, the NEGOTIATE, on one
-      --  credit (MS-SMB2 3.2.4.1.5); every response grants more.
+      --  credit (MS-SMB2 3.2.4.2.1), so its response must grant more.
       State.Credits := 1;
       State.Large_MTU := False;
       Status := SMB.Ok;
@@ -427,11 +427,11 @@ is
          return;
       end if;
       --  Only a READ or WRITE takes more than one credit, and only with
-      --  SMB2_GLOBAL_CAP_LARGE_MTU; it needs those credits on hand.
+      --  SMB2_GLOBAL_CAP_LARGE_MTU.
       if (Command = 8 or else Command = 9) and then State.Large_MTU then
          Charge := SMB.Core_Protocol.Credit_Charge (Request_Amount);
       end if;
-      if Charge > 1 and then Charge > State.Credits then
+      if Charge > State.Credits then
          Status := SMB.Resource_Limit;
          return;
       end if;
@@ -460,16 +460,15 @@ is
          Close_Token => Close_Token,
          Credit_Charge => SMB.Word (Charge),
          Credit_Request =>
-           Credit_Request_For
-             (State.Large_MTU,
-              State.Credits - Natural'Min (State.Credits, Charge),
-              SMB.Word (Charge)));
+           (if Command = 0 then 1
+            else Credit_Request_For
+              (State.Credits - Charge, SMB.Word (Charge))));
       Expected.Request_Amount := Request_Amount;
       Expected.Close_Token := Close_Token;
       State.Pending_Expected := Expected;
       State.Pending_Async_Id := 0;
       State.Pending := True;
-      State.Credits := State.Credits - Natural'Min (State.Credits, Charge);
+      State.Credits := State.Credits - Charge;
       State.Next_Message_Id := State.Next_Message_Id + SMB.QWord (Charge);
       Status := SMB.Ok;
    end Begin_Request;
@@ -679,11 +678,15 @@ is
          Status := SMB.Invalid_Protocol;
          return;
       end if;
+      --  The final response grants none, so without credits here the
+      --  client could never send again.
+      if Credits_After (State.Credits, Packet) = 0 then
+         Invalidate (State, Ignore_Status);
+         Status := SMB.Invalid_Protocol;
+         return;
+      end if;
       State.Pending_Async_Id := SMB.Core_Wire.Encoded_U64 (Packet, 32);
-      State.Credits :=
-        Natural'Min
-          (Maximum_Credits,
-           State.Credits + Natural (SMB.Core_Wire.Encoded_U16 (Packet, 14)));
+      State.Credits := Credits_After (State.Credits, Packet);
       --  The final response is decrypted on its own.
       State.Decrypted := False;
       Is_Interim := True;
@@ -783,6 +786,13 @@ is
             Status := SMB.Signature_Error;
             return;
          end if;
+      end if;
+      --  Without credits the client could never send again.
+      if Credits_After (State.Credits, Packet) = 0 then
+         Invalidate (State, Ignore_Status);
+         Nt_Status := 0;
+         Status := SMB.Invalid_Protocol;
+         return;
       end if;
       SMB.Core_Protocol.Parse_Response
         (Packet, State.Pending_Expected.Command, Nt_Status, Parsed, Parse_Status);
@@ -915,10 +925,7 @@ is
       State.Pending := False;
       State.Pending_Async_Id := 0;
       State.Pending_Expected := (others => <>);
-      State.Credits :=
-        Natural'Min
-          (Maximum_Credits,
-           State.Credits + Natural (SMB.Core_Wire.Encoded_U16 (Packet, 14)));
+      State.Credits := Credits_After (State.Credits, Packet);
       pragma Assert
         (if Initial_Command = 1 then State.Receipt_Command = 1);
       pragma Assert
@@ -1082,7 +1089,9 @@ is
          Status := SMB.Signature_Error;
          return;
       end if;
-      if Nt_Status /= SMB.Success then
+      if Nt_Status /= SMB.Success
+        or else Credits_After (State.Credits, Packet) = 0
+      then
          Invalidate (State, Ignore_Status);
          Status := SMB.Invalid_Protocol;
          return;
@@ -1123,10 +1132,7 @@ is
       State.Pending := False;
       State.Pending_Async_Id := 0;
       State.Pending_Expected := (others => <>);
-      State.Credits :=
-        Natural'Min
-          (Maximum_Credits,
-           State.Credits + Natural (SMB.Core_Wire.Encoded_U16 (Packet, 14)));
+      State.Credits := Credits_After (State.Credits, Packet);
       State.Current := Authenticated;
       Status := SMB.Ok;
    end Accept_Logon;

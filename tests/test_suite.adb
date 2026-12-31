@@ -1241,11 +1241,22 @@ procedure Test_Suite is
            (Header, Expected, Nt_Status, Status, Interim => True);
          Assert (Status = SMB.Invalid_Protocol,
                  "interim response without STATUS_PENDING");
+         --  SMB.Engine says whether a response may grant no credits, but
+         --  one after an interim response must.
          SMB.Core_Wire.Write_U32 (Header, 16, 1, Status);
          SMB.Core_Wire.Write_U16 (Header, 14, 0, Status);
          SMB.Core_Wire.Validate_Header (Header, Expected, Nt_Status, Status);
-         Assert (Status = SMB.Invalid_Protocol,
-                 "final response that grants no credits");
+         Assert (Status = SMB.Ok, "final response that grants no credits");
+         SMB.Core_Wire.Write_U32 (Header, 16, 3, Status);
+         SMB.Core_Wire.Write_U64 (Header, 32, 5, Status);
+         for Credits in SMB.Word range 0 .. 1 loop
+            SMB.Core_Wire.Write_U16 (Header, 14, Credits, Status);
+            SMB.Core_Wire.Validate_Header
+              (Header, Expected, Nt_Status, Status, Async_Id => 5);
+            Assert
+              (Status = (if Credits = 0 then SMB.Ok else SMB.Invalid_Protocol),
+               "asynchronous final response that grants" & Credits'Image);
+         end loop;
       end;
    end Test_Core_Wire;
 
@@ -4046,6 +4057,7 @@ procedure Test_Suite is
            (Operation, State, SMB.Bytes'(16#5C#, 0, 16#73#, 0), Request,
             Used, Status);
          Check (Status = SMB.Ok and then Used = 76
+                and then SMB.Wire.U16 (Request, 14) = 129
                 and then MAC_Signed (Request (0 .. Used - 1)),
                 "TREE_CONNECT signed");
          SMB.Core_Connection.Send_Succeeded (Operation, State, Status);
@@ -4168,12 +4180,14 @@ procedure Test_Suite is
             SMB.Core_Connection.Prepare_Tree_Disconnect
               (Leave, State, Request, Used, Status);
             Check (Status = SMB.Ok
+                   and then SMB.Wire.U16 (Request, 14) = 129
                    and then MAC_Signed (Request (0 .. Used - 1)),
                    "TREE_DISCONNECT signed");
             State := Before;
             SMB.Core_Connection.Prepare_Logoff
               (Quit, State, Request, Used, Status);
             Check (Status = SMB.Ok
+                   and then SMB.Wire.U16 (Request, 14) = 129
                    and then MAC_Signed (Request (0 .. Used - 1)),
                    "LOGOFF signed");
             State := Before;
@@ -6278,7 +6292,7 @@ procedure Test_Suite is
             "malformed challenge was not distinguished and invalidated");
       end;
 
-      for Fault in 0 .. 10 loop
+      for Fault in 0 .. 11 loop
          declare
             Failed_State : SMB.Engine.Engine_State;
             Failed_Value : SMB.Core_Client.Authentication;
@@ -6310,13 +6324,14 @@ procedure Test_Suite is
                when 8 => SMB.Wire.Put_U32 (Failed_Response, 16, 9);
                when 9 => Last := Failed_Response'First + 71;
                when 10 => SMB.Wire.Put_U32 (Failed_Response, 36, 5);
+               when 11 => SMB.Wire.Put_U16 (Failed_Response, 14, 0);
                when others => null;
             end case;
             Hint := SMB.Core_Client.Unverified_Authentication_Status
               (Failed_Value, Failed_State,
                Failed_Response (Failed_Response'First .. Last));
             Assert
-              (Hint = (if Fault in 0 | 9 then 16#C000_006D# else 0),
+              (Hint = (if Fault in 0 | 9 | 11 then 16#C000_006D# else 0),
                "unsigned authentication hint bounds/correlation/trust fault"
                  & Natural'Image (Fault) & " hint" & SMB.DWord'Image (Hint));
             Assert
@@ -6527,7 +6542,7 @@ procedure Test_Suite is
          Negotiate_Into (Probe, Size, Status);
          Assert
            (Status = SMB.Ok and then SMB.Wire.U16 (Probe, 6) = 1
-            and then SMB.Wire.U16 (Probe, 14) = 1
+            and then SMB.Wire.U16 (Probe, 14) = 129
             and then SMB.Wire.U32 (Probe, 16) = 0,
             "negotiate header credits and flags");
          declare
@@ -6552,7 +6567,7 @@ procedure Test_Suite is
          Authenticate_Into ("User", "Password", "Domain", Probe, Size, Status);
          Assert
            (Status = SMB.Ok and then SMB.Wire.U16 (Probe, 6) = 1
-            and then SMB.Wire.U16 (Probe, 14) = 1
+            and then SMB.Wire.U16 (Probe, 14) = 129
             and then SMB.Wire.U32 (Probe, 16) = 0,
             "authenticate header credits and flags");
          declare
@@ -11576,7 +11591,8 @@ procedure Test_Suite is
             Signed => True,
             Request_Amount => 0,
             Close_Token => (others => 0),
-            Credit_Charge | Credit_Request => 1);
+            Credit_Charge => 1,
+            Credit_Request => 129);
          Assert
            (Status = SMB.Ok and then Metadata_Used = 97
             and then SMB.Core_Wire.Encoded_U16 (Request, 4) = 64
@@ -11687,7 +11703,8 @@ procedure Test_Suite is
             Signed => True,
             Request_Amount => 0,
             Close_Token => (others => 0),
-            Credit_Charge | Credit_Request => 1);
+            Credit_Charge => 1,
+            Credit_Request => 129);
          Assert
             (Status = SMB.Ok and then Metadata_Used = 120
             and then SMB.Core_Wire.Encoded_U16 (Rename_Request, 4) = 64

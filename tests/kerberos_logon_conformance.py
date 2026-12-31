@@ -53,8 +53,8 @@ def header(charge: int, credits_: int, status: int, flags: int, message_id: int,
 
 def request_with(token: bytes) -> bytes:
     """MS-SMB2 2.2.5: the connection's second request, from a client that insists
-    on signing"""
-    return (header(1, 1, 0, 0, 1, 0)
+    on signing. It spends the only credit and asks for 128 more than that."""
+    return (header(1, 129, 0, 0, 1, 0)
             + struct.pack("<HBBIIHHQ", 25, 0, 3, 0, 0, 88, len(token), 0) + token)
 
 

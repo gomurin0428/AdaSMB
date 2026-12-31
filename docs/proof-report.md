@@ -2278,7 +2278,9 @@ covers repeated interims and the final response.
 
 The existing one-request credit profile is retained: first interim credit must
 be positive, repeated interim credit may be zero, async final credit is zero,
-and synchronous response credit remains positive. Async NEGOTIATE,
+and synchronous response credit remains positive. (Since 2027 a response may
+grant none while the client has credits left, see
+[below](#responses-without-credits-smbengine-smbcore_wire).) Async NEGOTIATE,
 SESSION_SETUP, and TREE_CONNECT, SMB3, compounds, cancel, concurrency, and full
 credit-window management are outside scope.
 
@@ -3059,8 +3061,10 @@ exception mismatch), `/home/ubuntu/security-buffer-22-client-build.log`,
 `SMB.Core_Wire.Validate_Header` now specifies the successful response's
 protocol marker, StructureSize, credit availability, server-response and
 non-async flags, absence of a compound offset, exact command/MessageId, optional
-TreeId/SessionId matching and the expected SIGNED flag. Rejection must leave
-NTSTATUS zero. This strengthens the declared contract without changing the
+TreeId/SessionId matching and the expected SIGNED flag. (Since 2027 the credits
+are left to `SMB.Engine`, see
+[below](#responses-without-credits-smbengine-smbcore_wire).) Rejection must
+leave NTSTATUS zero. This strengthens the declared contract without changing the
 implementation. It is not a proof of HMAC verification: `Validate_Header` checks
 header syntax/correlation, while `SMB.Engine.Accept_Response` separately calls
 `Verify_Signature` before accepting signed data.
@@ -4782,6 +4786,35 @@ GNATprove 16.1.0 proved both units with nothing justified: the 1,517 checks of
 `test_suite` finds 34 of 49 single mistakes in the new loops. The other 15 only
 divide the work in another way (blocks of another length, fewer of them, or
 bytes copied twice) and change no result.
+
+## Responses without credits (`SMB.Engine`, `SMB.Core_Wire`)
+
+`Validate_Header` no longer looks at the credits of a synchronous or an interim
+response. Its postcondition keeps that a final response after an interim one
+grants none. The contracts of `SMB.Engine` say the rest:
+
+* `Begin_Request` succeeds only if the credits on hand pay for the request, and
+  takes exactly its charge off. The CreditRequest is `Credit_Request_For` of
+  what is left, and one for NEGOTIATE.
+* After `Accept_Response`, `Accept_Logon` or an interim response from
+  `Inspect_Interim_Response` the count is `Credits_After` of the one before and
+  of the packet's CreditResponse, and it is positive. A successful LOGOFF is the
+  exception, because it ends the state.
+
+GNATprove 16.1.0 on Windows proved every unit whose code or contracts changed,
+or that calls what changed, with nothing justified and no `pragma Assume`: the
+921 checks of `SMB.Engine` and `SMB.Core_Wire`, the 1,517 of `SMB.Core_Client`,
+and the 827 of `SMB.Core_Connection`, `SMB.Core_Logon`, `SMB.Core_Request`,
+`SMB.Core_Query` and `SMB.Core_Resize`.
+
+The contracts speak only of responses that are accepted, so only tests can show
+that one is refused without need. `Credit_Tests` has 51 checks more, 242 in all.
+They answer requests that leave the client with no credit and with some, and
+grant nothing: with a final response, an interim one or both, with an error, in
+a logon, in TREE_CONNECT, TREE_DISCONNECT and LOGOFF, and in an encrypted
+session. They also check a NEGOTIATE response without credits, a final response
+that grants some after an interim one, a grant that was taken out of a signed
+response, and what is asked for around 128.
 
 ## GNATprove 16.1.0
 

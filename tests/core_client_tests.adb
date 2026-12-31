@@ -125,7 +125,7 @@ package body Core_Client_Tests is
         (Status = SMB.Ok and then Used > 64
          and then SMB.Wire.Verify_Signature (Packet (0 .. Used - 1), Key)
          and then SMB.Wire.U16 (Packet, 6) = 1
-         and then SMB.Wire.U16 (Packet, 14) = 1
+         and then SMB.Wire.U16 (Packet, 14) = 129
          and then SMB.Wire.U32 (Packet, 16) = 8
          and then SMB.Wire.U64 (Packet, 72) = Offset
          and then SMB.Wire.U32 (Packet, 68) = SMB.DWord (Amount)
@@ -592,7 +592,7 @@ package body Core_Client_Tests is
          Check
            (Status = SMB.Ok and then Used = Required
             and then SMB.Wire.Verify_Signature (Output (0 .. Used - 1), Key)
-            and then SMB.Wire.U16 (Output, 14) = 1,
+            and then SMB.Wire.U16 (Output, 14) = 129,
             Label & ": signed CREATE " & SMB.Core_Status'Image (Status));
          Message_Id := SMB.Wire.U64 (Output, 24);
       end Create;
@@ -609,7 +609,7 @@ package body Core_Client_Tests is
          Check
            (Status = SMB.Ok and then Used = 88
             and then SMB.Wire.Verify_Signature (Output (0 .. Used - 1), Key)
-            and then SMB.Wire.U16 (Output, 14) = 1,
+            and then SMB.Wire.U16 (Output, 14) = 129,
             Label & ": signed CLOSE " & SMB.Core_Status'Image (Status));
          Message_Id := SMB.Wire.U64 (Output, 24);
       end Close;
@@ -939,6 +939,7 @@ package body Core_Client_Tests is
          Client.Prepare_Directory_Query (Value, State, Output, Used, Status);
          Check
            (Status = SMB.Ok and then Used = Client.Directory_Request_Size
+            and then SMB.Wire.U16 (Output, 14) = 129
             and then SMB.Wire.Verify_Signature (Output (0 .. Used - 1), Key),
             Label & ": signed QUERY_DIRECTORY "
             & SMB.Core_Status'Image (Status));
