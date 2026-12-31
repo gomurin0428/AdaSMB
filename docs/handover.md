@@ -440,9 +440,10 @@ first two the same day:
 
 * A user principal name with its suffix, `alice@ad.example.com`, is what many
   users type. It got error 6. Since #189 AdaSMB sends it as a name of another
-  type, and Samba accepts that. The test with Windows has three cases for it
-  that have not been run, because the ISO and the machine were deleted after the
-  trial.
+  type, and Samba accepts that. The test with Windows has four cases for it that
+  have not been run, because the ISO and the machine were deleted after the
+  trial. Look then at the last of them: by the specification Windows takes the
+  name before the `@` as an account's, whatever follows it, and Samba does not.
 * A server with `SmbServerNameHardeningLevel` 2 refuses the NTLMv2 logon with
   STATUS_ACCESS_DENIED, because AdaSMB does not say which server it wants
   (MsvAvTargetName, MS-NLMP 2.2.2.1). The Kerberos logon passes.

@@ -643,8 +643,9 @@ def random_records():
         # it may describe another one than the error did.
         known = account["preauthentication"] or (
             account["salt"] is None and account["iterations"] == 4_096)
+        # The default salt is right only while the client uses the account's own names.
         other = new_user(logon.user, logon.password, logon.realm, generator.choice((16, 32)),
-                         generator.choice((None, draw(9))), 4_100)
+                         generator.choice((account["salt"], draw(9))), 4_100)
 
         def change(kind: str, parts: dict) -> None:
             if kind == "realm reply":

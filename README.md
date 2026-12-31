@@ -42,6 +42,9 @@ sessions, file I/O and directory operations.
   the account's name or its user principal name (`alice@example.com`). The
   library gets the tickets itself, over TCP port 88, from the domain controller
   that the caller names or from the first address of the domain's DNS name.
+  * For a user principal name the domain controller has to confirm the request
+    (RFC 6806 11), as Samba and Windows Server 2025 do. Such a logon has been
+    tried with Samba only.
   * Only AES is used (encryption types 17 and 18). Both the user's account and
     the server's need an AES key. In a Windows domain, an account that needs no
     preauthentication also has to be marked for AES

@@ -447,7 +447,7 @@ package body SMB.Core_Kerberos is
 
    --  The type of a PrincipalName (RFC 4120 6.2): NT-SRV-INST for Service and
    --  Name, and without a Service NT-PRINCIPAL for the user Name. One with an
-   --  @ is a user principal name, which a KDC finds only as an NT-ENTERPRISE
+   --  @ is a user principal name, which goes to the KDC as an NT-ENTERPRISE
    --  name (RFC 6806 5).
    function Name_Type (Service, Name : SMB.Bytes) return Natural is
      (if Service'Length > 0 then 2

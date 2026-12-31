@@ -149,9 +149,10 @@ RFC 4120 over TCP port 88, one connection per request. A message has a
    confirm the request (RFC 6806 11), here and in step 3.
 2. KRB-ERROR 25 (preauthentication required). Its ETYPE-INFO2 names the
    encryption type, the salt and the iteration count, and its `stime` the
-   KDC's time. Without a salt it is the realm and the user name, and
-   without a count 4,096. An account that needs no preauthentication gets
-   its AS-REP here, and that names them instead.
+   KDC's time. Without a count it is 4,096. Without a salt it is the realm
+   and the user name as the caller gave them, which then have to be the
+   account's own; Windows and Samba send a salt. An account that needs no
+   preauthentication gets its AS-REP here, and that names them instead.
 3. AS-REQ with the time encrypted under the password's key (key usage 1).
 4. AS-REP (key usage 3): the ticket for the realm, its session key and, if
    the KDC confirms requests, a checksum of the one it has received (key
@@ -170,11 +171,13 @@ Rules:
   ticket must come from that realm.
 * **The type of the user's name** is NT-PRINCIPAL. One with an `@` is a user
   principal name and goes to the KDC whole, as an NT-ENTERPRISE name (RFC 6806
-  5). A domain controller then looks for the account that has this user
-  principal name. If there is none and the name after the `@` is that of its own
-  domain, it looks for the account with the name before the `@` (MS-KILE
-  3.3.5.6.1). The realm stays the one that the caller gives, because the suffix
-  of a user principal name need not be a domain's name.
+  5). The domain controller decides whose it is. By MS-KILE 3.3.5.6.1 and
+  MS-ADTS 3.1.1.13.7 that is the account with this user principal name, or if
+  there is none, the one whose name stands before the `@`, whatever follows it.
+  So `alice@partner.example` can log on the realm's own `alice`. Samba 4.19.5
+  takes the name before the `@` only if its own domain's name follows. The realm
+  stays the one that the caller gives, because the suffix of a user principal
+  name need not be a domain's name.
 * **The user and the realm.** The KDC may correct their names, and the AS-REP
   alone does not tell that from a request that somebody changed on its way.
   With the password's key it opens for every account that has the same
@@ -350,7 +353,8 @@ procedure Authenticate_Kerberos
 function Last_Kerberos_Error (Client : Connection) return Natural;
 ```
 
-* `User` is the account's name or its user principal name.
+* `User` is the account's name or, with a `KDC` that confirms requests, its user
+  principal name.
 * `Realm` is the domain's DNS name, in any letter case. The NetBIOS name
   will do with a `KDC` that confirms requests, but is weaker: see the security
   notes.

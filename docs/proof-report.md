@@ -4484,10 +4484,10 @@ gnatprove -P proof.gpr -u smb-core_der.adb smb-core_kerberos.adb smb-core_clock.
 
 GNATprove 16.1.0 on Windows proved all **676 checks** of the three units in
 176 seconds, on a machine that ran another proof as well, with nothing justified
-and no `pragma Assume`. `From_Filetime` in
-one piece left its postcondition unproved after five minutes; with the year
-and the month found by procedures of their own, the clock unit takes 9
-seconds.
+and no `pragma Assume`. With user principal names (#189) there are 677, all
+proved. `From_Filetime` in one piece left its postcondition unproved after five
+minutes; with the year and the month found by procedures of their own, the clock
+unit takes 9 seconds.
 
 `test_suite` reads and decrypts a logon recorded against Samba 4.19.5, writes
 the requests of that logon into buffers of every size, and checks the limits
@@ -4603,7 +4603,7 @@ tests:
   one, and over SMB 2.1 with signing, 29 logons with all kinds of accounts and
   names, the refusal of NTLM and a Kerberos logon beside it, a ticket that ends,
   after which the client logs on again, a clock that is eleven hours slow, and a
-  domain that requires FAST. CI does not run it. Its three logons with an `@` in
+  domain that requires FAST. CI does not run it. Its four logons with an `@` in
   the user's name came later and have not been run.
 
 ## GNATprove 16.1.0

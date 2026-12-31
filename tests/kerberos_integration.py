@@ -317,6 +317,8 @@ EXPIRED = {"exception": "SMB.NT_STATUS_ERROR", "connected": "TRUE",
            "status": f" {SESSION_EXPIRED}"}
 KDC_ERROR, SERVER_ERROR = "Kerberos error {} from the KDC", "Kerberos error {} from the server"
 FORBIDDEN = "a policy of the domain forbids it, such as one that requires FAST"
+OTHER_USER = ("the KDC answers for another user and does not confirm the request; give the"
+              " account's own name")
 MORE = unsigned(status=MORE_PROCESSING)
 # The errors that a Windows KDC explains with an NTSTATUS, as Windows Server
 # 2025 sent them
@@ -400,10 +402,10 @@ CASES = (
     ("another realm that nobody has confirmed",
      failed("the KDC answers for another realm, LOCALHOST"),
      {"confirms": False, "REALM": "NT4NAME", "account": user(salt=b"salt")}),
-    ("another user whom nobody has confirmed", failed("the KDC answers for another user"),
+    ("another user whom nobody has confirmed", failed(OTHER_USER),
      {"confirms": False, "at": "realm reply", "change": set_parts(client=[b"admin"])}),
     ("a user principal name that nobody has confirmed",
-     failed("the KDC answers for another user"),
+     failed(OTHER_USER),
      {"confirms": False, "USER": PRINCIPAL, "account": user(salt=b"salt")}),
     ("request changed on its way", failed("the KDC's answer is not for this request"),
      {"at": "realm reply", "change": set_parts(confirmed=b"another request")}),
