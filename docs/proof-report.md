@@ -4757,8 +4757,10 @@ requests.
 
 GNATprove 16.1.0 proved all of it with nothing justified and no `pragma
 Assume`: the 1,517 checks of `SMB.Core_Client` in 25 minutes (Mac mini, M4),
-and on Windows the 263 of `SMB.Core_Request`, `SMB.Core_Query` and
-`SMB.Core_Resize` in three minutes and @ENGINE@.
+and on Windows, beside other work, the 918 of `SMB.Engine` and
+`SMB.Core_Connection` in 19 minutes, the 263 of `SMB.Core_Request`,
+`SMB.Core_Query` and `SMB.Core_Resize` in three and the 66 of
+`SMB.Core_Logon`, which calls `Begin_Request` as well, in one.
 
 `test_suite` seals every command of a session and looks for the missing flag
 and the zeros, and the proxy of `samba_integration.py` looks at each encrypted

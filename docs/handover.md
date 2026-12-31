@@ -666,19 +666,21 @@ Now it has neither: the cipher's tag covers the whole request.
   [3.3.5.7](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/652e0c14-5014-4470-999d-b174d7b2da87)
   a 3.1.1 server even disconnects on a TREE_CONNECT that is "not signed or not
   encrypted".
-* Nobody follows that for encrypted requests. The Linux client
-  (`smb2_hdr_assemble`) and Samba's (`smb2cli_req_create`) leave the flag out
-  whenever they encrypt, and Samba and Windows Server 2025 accept such
-  requests, also in a session that they have not marked as encrypted.
-  `windows_integration.py` has such a session, and from its second run on it
-  sets `RequireSecuritySignature`, whatever the server's default is.
+* The implementations looked at do not follow that for encrypted requests. The
+  Linux client (`smb2_hdr_assemble`) and Samba's (`smb2cli_req_create`) leave
+  the flag out whenever they encrypt, and Samba and Windows Server 2025 accept
+  such requests, also in a session that they have not marked as encrypted.
+  `windows_integration.py` has such a session: it sets `EncryptData` to false
+  for its first two runs, and `RequireSecuritySignature` to true from the
+  second on, whatever the server's defaults are.
 * Microsoft's examples of encrypted requests have the flag and a Signature of
   zeros. Do not send that: ksmbd, the server in the Linux kernel, checks the
   signature of every request that has the flag, encrypted or not.
 * The notes of the next release must say this, also for those who call the
   core packages directly: `Begin_Request` can return `Expected.Request_Signed`
   as False where the parameter was True, and such a request must go out through
-  `Seal_Request`.
+  `Seal_Request`. `SMB.Core_Request.Sign_Packet` is gone, too; `Finish` writes
+  the header and signs if the request is to be signed.
 
 ## SMB 3.1.1 negotiate contexts (#120)
 
@@ -779,7 +781,8 @@ Phase 3 is complete: `Connect` offers SMB 3.1.1 by default and signs a
   with AES-CMAC under it.
 * Every request signer (`Sign_Packet` in both units, and the direct call in
   `Prepare_Close`) picks HMAC-SHA256 or AES-CMAC by `Current_Dialect`.
-  (Since #132, `Sign_Packet` picks by `Current_Signing`.)
+  (Since #132, `Sign_Packet` picks by `Current_Signing`. Since #194
+  `Prepare_Close` calls it too.)
 * The cipher is negotiated and recorded but not used; a share or session
   the server wants encrypted is refused. Because the request now offers
   encryption, that includes servers that only prefer it (Samba's
@@ -972,7 +975,7 @@ opens a received one. It is a stateless SPARK unit, like
   longer those of `Core_Query` and `Core_Resize`.)
 * Tests: `make check` and Windows CI build the library a second time with
   `-gnat2012` (and without `contracts.adc`, which could set the mode as
-  well), which fails without any one of the nine pragmas.
+  well), which fails without any one of these pragmas.
   `smb_example.gpr` leaves GNAT's defaults alone, as a caller's project
   does: no language switch and no `-gnata`.
 * GNAT 14 and 15 warned, wrongly, about eight constants of declare

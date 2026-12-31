@@ -302,6 +302,8 @@ def main() -> int:
                 f" -ChangeAccess {USER} | Out-Null")
             try:
                 powershell(f"Set-ItemProperty '{NTLM_SETTINGS}' ServerRequireNtlmSign 0")
+                # The client encrypts, but the server does not ask for it.
+                configure("-EncryptData $false")
                 run_client(password, "on", "SMB 3.1.1, cipher negotiated, not required")
                 powershell(f"Set-ItemProperty '{NTLM_SETTINGS}' ServerRequireNtlmSign 1")
                 configure("-RequireSecuritySignature $true")
