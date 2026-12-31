@@ -35,11 +35,29 @@ procedure NTLM_AV_Probe is
       end;
    end Hex;
 
+   --  At the end of the index range, unlike the other names
+   function Text (Value : SMB.Bytes) return String is
+   begin
+      if Value'Length = 0 then
+         return "";
+      end if;
+      declare
+         Result : String
+           (Positive'Last - (Value'Length - 1) .. Positive'Last);
+      begin
+         for I in 0 .. Value'Length - 1 loop
+            Result (Result'First + I) :=
+              Character'Val (Value (Value'First + I));
+         end loop;
+         return Result;
+      end;
+   end Text;
+
    --  An empty Expected means a rejection, with the status named by
    --  Rejection, or any status when Rejection is "-".
    procedure Check
      (Token, Expected_Key, Expected : SMB.Bytes; Clock : SMB.QWord;
-      Rejection : String := "-")
+      Host : String; Rejection : String := "-")
    is
       Nonce : constant SMB.Bytes := Hex ("ffffff0011223344");
    begin
@@ -54,7 +72,7 @@ procedure NTLM_AV_Probe is
             Status : SMB.Core_Status;
          begin
             SMB.Core_Auth.Authenticate
-              ("User", "Password", "Domain", Nonce, Input, Clock,
+              ("User", "Password", "Domain", Host, Nonce, Input, Clock,
                Output, Used, Key, Status);
             if Expected'Length = 0 then
                if Status = SMB.Ok or else Used /= 0
@@ -72,20 +90,25 @@ procedure NTLM_AV_Probe is
                   declare
                      Unexpected : constant SMB.NTLM.Authentication_Result :=
                        SMB.NTLM.Authenticate
-                         ("User", "Password", "Domain", Nonce, Input, Clock);
+                         ("User", "Password", "Domain", Host, Nonce, Input,
+                          Clock);
                      pragma Unreferenced (Unexpected);
                   begin
                      raise Program_Error with "public API accepted malformed AV input";
                   end;
                exception
-                  --  A message too large to build is a resource limit, not
-                  --  a protocol violation.
+                  --  A message too large to build and an unusable host are
+                  --  not protocol violations.
                   when SMB.Protocol_Error =>
-                     if Rejection = "Resource_Limit" then
-                        raise Program_Error with "public API reported a resource limit as a protocol error";
+                     if Rejection in "Resource_Limit" | "Unsupported_Feature"
+                     then
+                        raise Program_Error with "public API reported "
+                          & Rejection & " as a protocol error";
                      end if;
                   when SMB.Authentication_Error =>
-                     if Rejection /= "Resource_Limit" then
+                     if Rejection not in
+                       "Resource_Limit" | "Unsupported_Feature"
+                     then
                         raise;
                      end if;
                end;
@@ -100,7 +123,8 @@ procedure NTLM_AV_Probe is
                declare
                   Result : constant SMB.NTLM.Authentication_Result :=
                     SMB.NTLM.Authenticate
-                      ("User", "Password", "Domain", Nonce, Input, Clock);
+                      ("User", "Password", "Domain", Host, Nonce, Input,
+                       Clock);
                begin
                   if Result.Session_Key /= Expected_Key
                     or else Result.Security_Token /= Expected
@@ -118,32 +142,33 @@ begin
    while not Ada.Text_IO.End_Of_File loop
       declare
          Line : constant String := Ada.Text_IO.Get_Line;
-         Separators : array (1 .. 3) of Natural := (others => 0);
+         Separators : array (1 .. 4) of Natural := (others => 0);
          Found : Natural := 0;
       begin
          for I in Line'Range loop
             if Line (I) = ' ' then
                Found := Found + 1;
-               if Found > 3 then
+               if Found > 4 then
                   raise Program_Error with "too many fixture fields";
                end if;
                Separators (Found) := I;
             end if;
          end loop;
-         if Found /= 3 then
+         if Found /= 4 then
             raise Program_Error with "missing fixture fields";
          end if;
          declare
             Key_Field : constant String :=
-              Line (Separators (2) + 1 .. Separators (3) - 1);
+              Line (Separators (3) + 1 .. Separators (4) - 1);
             Rejected : constant Boolean :=
-              Line (Separators (3) + 1 .. Line'Last) = "-";
+              Line (Separators (4) + 1 .. Line'Last) = "-";
          begin
             Check
               (Hex (Line (1 .. Separators (1) - 1)),
                (if Rejected then Hex ("-") else Hex (Key_Field)),
-               Hex (Line (Separators (3) + 1 .. Line'Last)),
+               Hex (Line (Separators (4) + 1 .. Line'Last)),
                SMB.QWord'Value (Line (Separators (1) + 1 .. Separators (2) - 1)),
+               Text (Hex (Line (Separators (2) + 1 .. Separators (3) - 1))),
                (if Rejected then Key_Field else "-"));
          end;
          Count := Count + 1;

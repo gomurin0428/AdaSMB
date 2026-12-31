@@ -11,7 +11,7 @@ import struct
 from itertools import product
 
 from ntlm_av_conformance import (
-    COMPUTER, DOMAIN, EOL, FLAGS, av, challenge_token, expected_auth,
+    COMPUTER, DOMAIN, EOL, FLAGS, av, challenge_token, expected_auth, fixture,
     run_cases, wrap_challenge,
 )
 
@@ -28,9 +28,9 @@ def fixtures() -> list[tuple[str, str]]:
         token = wrap_challenge(raw)
         if accept:
             key, result = expected_auth(raw, pairs, clock, expected_flags)
-            cases.append((label, f"{token.hex()} {clock} {key.hex()} {result.hex()}"))
+            cases.append((label, fixture(token, clock, key.hex(), result.hex())))
         else:
-            cases.append((label, f"{token.hex()} {clock} {status} -"))
+            cases.append((label, fixture(token, clock, status, "-")))
 
     add("original active target name", original, True)
     ignored = bytearray(original)

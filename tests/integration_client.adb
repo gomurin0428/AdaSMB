@@ -100,12 +100,15 @@ begin
       Client : SMB.Client.Connection;
 
       procedure Check_Invalid_Credentials is
-         procedure Reject (Name, Secret, Domain : String) is
+         procedure Reject
+           (Name, Secret, Domain : String; Service_Host : String := "")
+         is
             Original_Status : constant SMB.DWord :=
               SMB.Client.Last_NT_Status (Client);
          begin
             begin
-               SMB.Client.Authenticate (Client, Name, Secret, Domain);
+               SMB.Client.Authenticate
+                 (Client, Name, Secret, Domain, Service_Host);
                raise Program_Error with "invalid credentials accepted";
             exception
                when SMB.Authentication_Error => null;
@@ -130,6 +133,10 @@ begin
          Reject (Too_Long, Password, "");
          Reject (User, Too_Long, "");
          Reject (User, Password, Too_Long);
+         Reject (User, Password, "", Service_Host => Invalid_UTF8);
+         Reject (User, Password, "",
+                 Service_Host =>
+                   Too_Long (1 .. SMB.Core_Auth.Maximum_Host_Bytes + 1));
       end Check_Invalid_Credentials;
 
       procedure Check_Invalid_Shares is

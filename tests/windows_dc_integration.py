@@ -19,8 +19,9 @@ and Microsoft lets it run for ten days. Delete MACHINE to be rid of it.
 The integration client goes through all its file operations, with each cipher as
 the only one that the server allows, and over SMB 2.1. kerberos_client logs on
 with all kinds of accounts and names, in the ways that the domain controller
-refuses, while the server refuses NTLM, and after its clock has jumped ahead, so
-that the ticket ends while the client is connected.
+refuses, with NTLM for this server and for another one, while the server refuses
+NTLM, and after its clock has jumped ahead, so that the ticket ends while the
+client is connected.
 
 It needs QEMU, a processor and a system that can run its machines (the Windows
 Hypervisor Platform or KVM; only the first has been tried), OpenSSH's client and
@@ -45,6 +46,7 @@ import time
 from kerberos_integration import (
     CLIENT, EXPIRED, FORBIDDEN, SERVER_ERROR, client_environment, compare, failed, refused,
     run_client)
+from ntlm_integration import another_server
 from windows_integration import CIPHERS, NTLM_SETTINGS, new_password
 
 INTEGRATION_CLIENT = CLIENT.with_name(CLIENT.name.replace("kerberos", "integration"))
@@ -292,9 +294,15 @@ class Tests:
         self.machine.powershell(
             "Set-SmbServerConfiguration -EncryptData 0 -Smb2DialectMax SMB210 -Force")
         self.run_file_operations(DIALECTS="any", ENCRYPTION="off")
+        self.machine.powershell("Set-SmbServerConfiguration -Smb2DialectMax SMB311"
+                                " -SmbServerNameHardeningLevel 2 -Force")
+        for host in (SERVER, "DC1"):
+            self.log_on(f"NTLM for {host}", sound, REALM="", SERVICE_HOST=host)
+        other = "other.ad.adasmb.test"
+        self.log_on("NTLM for another server", another_server(other), REALM="",
+                    SERVICE_HOST=other)
         self.machine.powershell(
-            "Set-SmbServerConfiguration -Smb2DialectMax SMB311 -Force;"
-            f" Set-ItemProperty '{NTLM_SETTINGS}' RestrictReceivingNTLMTraffic 2")
+            f"Set-ItemProperty '{NTLM_SETTINGS}' RestrictReceivingNTLMTraffic 2")
         self.log_on("NTLM, which the server refuses",
                     {"exception": "SMB.NT_STATUS_ERROR", "status": f" {NOT_SUPPORTED}",
                      "connected": "FALSE"}, REALM="")

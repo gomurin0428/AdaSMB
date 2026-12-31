@@ -2786,7 +2786,8 @@ fallback when absent, zero LM response with a server timestamp, and insertion
 or preservation of flags with the MIC bit set. Name encoding, fixed-width AV
 lengths, missing mandatory names, duplicates, truncation and EOL rules are
 covered. Nonzero channel bindings remain explicitly unsupported, not silently
-accepted as verified bindings. No new channel-binding or SPN feature is added.
+accepted as verified bindings. The name of the server that the client wants came
+later, see [below](#the-servers-name-in-the-ntlmv2-logon-smbcore_auth).
 
 The Python oracle is checked against existing known-answer keys, and the
 probe must reject deliberately corrupted expected output and a deliberately
@@ -4604,7 +4605,48 @@ tests:
   names, the refusal of NTLM and a Kerberos logon beside it, a ticket that ends,
   after which the client logs on again, a clock that is eleven hours slow, and a
   domain that requires FAST. CI does not run it. Its four logons with an `@` in
-  the user's name came later and have not been run.
+  the user's name and its three with NTLM for a named server came later and have
+  not been run.
+
+## The server's name in the NTLMv2 logon (`SMB.Core_Auth`)
+
+`SMB.Core_Auth.Authenticate` now takes the name of the server that the client
+wants, 1 to 255 bytes, and puts it into the target information of the answer as
+MsvAvTargetName, `cifs/` and the name in UTF-16LE. The pair of that kind that a
+challenge may have is left out, and the flag that calls the name untrusted is
+cleared.
+
+```sh
+gnatprove -P proof.gpr -u smb-core_auth.adb smb-core_client.adb --mode=all --level=2 --proof=progressive --report=fail --steps=1000000 --checks-as-errors=on --prover=cvc5,z3,altergo -j8
+```
+
+GNATprove 16.1.0 on Windows proved all **1,963 checks** of the two units in
+2,088 seconds, beside other tests, with nothing justified and no `pragma
+Assume`. They cover run-time errors and bounds, and that a failure leaves
+neither a token nor a key. What the answer says is not proved but tested:
+
+* `ntlm_av_conformance.py` compares the whole answer and the session key with
+  Python's, now in 365 fixtures (730 with other array bounds), of which 156 are
+  refusals. New are a challenge that names a server itself, before or after the
+  other names and with the time and the flags in every order, hosts of one to
+  255 bytes with characters of up to four bytes, answers of exactly 65,535 bytes
+  and of one more, and hosts that cannot be used. A third sensitivity check
+  gives the probe another host. `ntlm_challenge_fields.py` has 5,902 fixtures
+  (11,804).
+* `test_suite` has the known answer again with the name, 296 bytes and the key,
+  from the Python reference, which also gives the old answer without a name.
+  It checks the limits of `Validate_Credentials`, `Authenticate` and
+  `Prepare_Authenticate`, and that nothing stays in an output that is too small.
+* `ntlm_integration.py` is new: `SMB.Client.Authenticate` over sockets, with a
+  server in Python that compares the whole answer, for the host, for
+  `Service_Host` and with a server that refuses the logon.
+* `windows_integration.py` passed on Windows Server 2025 (the CI runner) and on
+  Windows 11 Enterprise 24H2 (build 26100.9974, in Windows Sandbox), neither in
+  a domain: with `SmbServerNameHardeningLevel` 0, 1 and 2 the server takes a
+  logon for its address and one for its computer name, and at 1 and 2 it refuses
+  one for `other.example` with STATUS_ACCESS_DENIED.
+* `samba_integration.py` and `samba_dc_integration.py` passed with Samba 4.19.5,
+  which does not look at the name.
 
 ## GNATprove 16.1.0
 

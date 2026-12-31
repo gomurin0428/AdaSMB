@@ -98,10 +98,13 @@ procedure Test_Suite is
 
    procedure Test_Authentication_Preflight is
       procedure Check
-        (User, Password, Domain : String; Expected : SMB.Core_Status) is
+        (User, Password, Domain : String; Expected : SMB.Core_Status;
+         Host : String := "files")
+      is
          Status : SMB.Core_Status;
       begin
-         SMB.Core_Auth.Validate_Credentials (User, Password, Domain, Status);
+         SMB.Core_Auth.Validate_Credentials
+           (User, Password, Domain, Host, Status);
          Assert (Status = Expected, "credential preflight status mismatch");
       end Check;
       Euro : constant String :=
@@ -113,6 +116,8 @@ procedure Test_Suite is
         (31 .. 30 + SMB.Core_Auth.Maximum_Credential_Bytes) := (others => 'a');
       Excess : constant String
         (31 .. 31 + SMB.Core_Auth.Maximum_Credential_Bytes) := (others => 'a');
+      Longest_Host : constant String
+        (31 .. 30 + SMB.Core_Auth.Maximum_Host_Bytes) := (others => 'a');
    begin
       Check ("user", "", "", SMB.Ok);
       Check ("user", Euro, Euro, SMB.Ok);
@@ -127,6 +132,12 @@ procedure Test_Suite is
       Check ("user", "", Invalid_UTF8, SMB.Unsupported_Feature);
       Check ("user", Nul, "", SMB.Unsupported_Feature);
       Check ("user", "", Nul, SMB.Unsupported_Feature);
+      Check ("user", "", "", SMB.Ok, Host => Euro);
+      Check ("user", "", "", SMB.Ok, Host => Longest_Host);
+      Check ("user", "", "", SMB.Resource_Limit, Host => Longest_Host & "a");
+      Check ("user", "", "", SMB.Unsupported_Feature, Host => "");
+      Check ("user", "", "", SMB.Unsupported_Feature, Host => Invalid_UTF8);
+      Check ("user", "", "", SMB.Unsupported_Feature, Host => Nul);
    end Test_Authentication_Preflight;
 
    procedure Test_NTLM_Uppercase is
@@ -4487,18 +4498,20 @@ procedure Test_Suite is
          & "00720076006500720002000c0044006f006d00610069006e0007000800080706"
          & "0504030201060004000200000000000000");
       Expected : constant SMB.Bytes := Hex
-        ("a182010a30820106a281ef0481ec4e544c4d5353500003000000180018005800"
-         & "000068006800700000000c000c00d800000008000800e400000000000000ec00"
-         & "000000000000ec0000001582882000000000000000003909823c8592086081bb"
-         & "35de5f578366000000000000000000000000000000000000000000000000a3e8"
-         & "7cafaf3a8c12a0bec29d2d579a5101010000000000000807060504030201ffff"
-         & "ff00112233440000000001000c0053006500720076006500720002000c004400"
-         & "6f006d00610069006e0007000800080706050403020106000400020000000000"
-         & "00000000000044006f006d00610069006e005500530045005200a31204100100"
-         & "0000dc73cbb3b8b19e6200000000");
+        ("a182012430820120a2820108048201044e544c4d535350000300000018001800"
+         & "5800000080008000700000000c000c00f000000008000800fc00000000000000"
+         & "0401000000000000040100001582882000000000000000007f9c9e5cd1702d43"
+         & "b11947ed6b3c58e3000000000000000000000000000000000000000000000000"
+         & "976c32bcee1560b101826d4caa14938f01010000000000000807060504030201"
+         & "ffffff00112233440000000001000c0053006500720076006500720002000c00"
+         & "44006f006d00610069006e000700080008070605040302010600040002000000"
+         & "0900140063006900660073002f00660069006c00650073000000000000000000"
+         & "44006f006d00610069006e005500530045005200a312041001000000669316f6"
+         & "c49c676d00000000");
       Auth : constant SMB.NTLM.Authentication_Result :=
         SMB.NTLM.Authenticate
-          ("User", "Password", "Domain", Hex ("ffffff0011223344"), Challenge);
+          ("User", "Password", "Domain", "files", Hex ("ffffff0011223344"),
+           Challenge);
 
       procedure Check_Output_Buffers is
          Negotiate : constant SMB.Bytes := Hex
@@ -4506,14 +4519,15 @@ procedure Test_Suite is
             & "a22204204e544c4d5353500001000000158288200000000000000000"
             & "0000000000000000");
          Nonce : constant SMB.Bytes := Hex ("ffffff0011223344");
-         Key : constant SMB.Bytes := Hex ("e711de05352dfa50de477e818cffec55");
+         Key : constant SMB.Bytes := Hex ("f9c0eb231198e9510a96eae3f1d779e7");
          Invalid_UTF8 : constant String := (1 => Character'Val (16#FF#));
          Cases : Natural := 0;
 
          procedure Check
            (Capacity, Rebased : Natural; Is_Auth : Boolean;
             User : String := "User"; Password : String := "Password";
-            Domain : String := "Domain"; Token : SMB.Bytes := Challenge;
+            Domain : String := "Domain"; Host : String := "files";
+            Token : SMB.Bytes := Challenge;
             Want : SMB.Core_Status := SMB.Ok)
          is
             First : constant Natural :=
@@ -4540,7 +4554,7 @@ procedure Test_Suite is
          begin
             if Is_Auth then
                SMB.Core_Auth.Authenticate
-                 (User, Password, Domain, Nonce, Token, 0,
+                 (User, Password, Domain, Host, Nonce, Token, 0,
                   Output, Used, Session_Key, Status);
             else
                SMB.Core_Auth.Build_Negotiate_Token (Output, Used, Status);
@@ -4570,8 +4584,9 @@ procedure Test_Suite is
                "token output retained unused bytes");
             if Is_Auth and then Status = SMB.Ok then
                SMB.Core_Auth.Authenticate
-                 (User, Password, Domain, Nonce, SMB.Bytes'(1 .. 0 => 0), 0,
-                  Output, Used, Session_Key, Status);
+                 (User, Password, Domain, Host, Nonce,
+                  SMB.Bytes'(1 .. 0 => 0), 0, Output, Used, Session_Key,
+                  Status);
                Assert (Status = SMB.Invalid_Encoding, "reused token rejection");
                Check_Cleared;
                Cases := Cases + 1;
@@ -4602,6 +4617,10 @@ procedure Test_Suite is
             Check (Expected'Length + 1, Rebased, True,
                    Domain => Invalid_UTF8, Want => SMB.Unsupported_Feature);
             Check (Expected'Length + 1, Rebased, True,
+                   Host => "", Want => SMB.Unsupported_Feature);
+            Check (Expected'Length + 1, Rebased, True,
+                   Host => Invalid_UTF8, Want => SMB.Unsupported_Feature);
+            Check (Expected'Length + 1, Rebased, True,
                    Token => SMB.Bytes'(0 .. 15 => 0),
                    Want => SMB.Invalid_Encoding);
          end loop;
@@ -4612,13 +4631,13 @@ procedure Test_Suite is
       Assert_Equal
         (Auth.Security_Token, Expected, "NTLM Type3 and SPNEGO MIC vector");
       Assert_Equal
-        (Auth.Session_Key, Hex ("e711de05352dfa50de477e818cffec55"),
+        (Auth.Session_Key, Hex ("f9c0eb231198e9510a96eae3f1d779e7"),
          "NTLM session base key vector");
       declare
          Type1 : constant SMB.Bytes := Hex
            ("4e544c4d53535000010000001582882000000000000000000000000000000000");
-         Type3_First : constant := 14;
-         Type3_Last : constant := 249;
+         Type3_First : constant := 16;
+         Type3_Last : constant := 275;
          MIC_First : constant := Type3_First + 72;
          MIC_Last : constant := MIC_First + 15;
          Fields : constant array (Positive range <>) of Natural := (14, 15, 42, 43);
@@ -4629,18 +4648,19 @@ procedure Test_Suite is
          procedure Check_MaxLen (Token : SMB.Bytes) is
             Result : constant SMB.NTLM.Authentication_Result :=
               SMB.NTLM.Authenticate
-                ("User", "Password", "Domain", Hex ("ffffff0011223344"), Token);
+                ("User", "Password", "Domain", "files",
+                 Hex ("ffffff0011223344"), Token);
             Type3 : SMB.Bytes := Expected (Type3_First .. Type3_Last);
             Expected_Token : SMB.Bytes := Expected;
          begin
             Type3 (MIC_First .. MIC_Last) := (others => 0);
             Expected_Token (MIC_First .. MIC_Last) := SMB.Crypto.HMAC_MD5
-              (Hex ("e711de05352dfa50de477e818cffec55"),
+              (Hex ("f9c0eb231198e9510a96eae3f1d779e7"),
                Type1 & Token
                  (Token'First + Type2_Offset
                   .. Token'First + Type2_Offset + Type2_Length - 1) & Type3);
             Assert_Equal
-              (Result.Session_Key, Hex ("e711de05352dfa50de477e818cffec55"),
+              (Result.Session_Key, Hex ("f9c0eb231198e9510a96eae3f1d779e7"),
                "ignored challenge MaxLen changed session key");
             Assert_Equal
               (Result.Security_Token, Expected_Token,
@@ -4698,7 +4718,7 @@ procedure Test_Suite is
             declare
                Rejected : constant SMB.NTLM.Authentication_Result :=
                  SMB.NTLM.Authenticate
-                   ("User", "Password", "Domain", Nonce, Token);
+                   ("User", "Password", "Domain", "files", Nonce, Token);
             begin
                Assert
                  (Rejected.Security_Token'Length = 0,
@@ -4763,7 +4783,7 @@ procedure Test_Suite is
            (Small_Status = SMB.Resource_Limit and then Small_Used = 0,
             "short negotiate output buffer was accepted");
          SMB.Core_Auth.Authenticate
-           ("User", "Password", "Domain", Nonce, Challenge, 0,
+           ("User", "Password", "Domain", "files", Nonce, Challenge, 0,
             Small_Auth_Output, Small_Auth_Used, Small_Auth_Key,
             Small_Auth_Status);
          Assert
@@ -4790,7 +4810,7 @@ procedure Test_Suite is
             begin
                Key := (others => 16#EE#);
                SMB.Core_Auth.Authenticate
-                 (User, Password, Domain, Nonce_Value, Token, 0,
+                 (User, Password, Domain, "files", Nonce_Value, Token, 0,
                   Buffer, Used, Key, Status);
                Assert
                  (Status = Wanted
@@ -4814,6 +4834,7 @@ procedure Test_Suite is
       --  The names in the challenge's target information. An empty DNS name
       --  may come as one NUL, as from Samba 4.11 and 4.13 on a host without
       --  a DNS domain, and goes back as it came; any other NUL is refused.
+      --  For which server the logon is, only the client says.
       declare
          Nonce : constant SMB.Bytes := Hex ("ffffff0011223344");
          --  The NTLM message in Challenge, and its target information.
@@ -4834,8 +4855,10 @@ procedure Test_Suite is
          Domain : constant SMB.Bytes := Hex ("44006f006d00610069006e00");
          Nul : constant SMB.Bytes := Hex ("0000");
          Time : constant SMB.Bytes := Item (7, Hex ("0807060504030201"));
-         --  With the MIC flag set already, the client adds nothing.
          MIC_Flag : constant SMB.Bytes := Item (6, Hex ("02000000"));
+         --  "cifs/files"
+         Target : constant SMB.Bytes :=
+           Item (9, Hex ("63006900660073002f00660069006c0065007300"));
 
          --  Challenge with these items as its target information.
          function Token
@@ -4854,11 +4877,15 @@ procedure Test_Suite is
                        & Challenge (Type2 + 44 .. Info_At - 1) & Info))));
          end Token;
 
+         --  The answer to a challenge with these items has the returned
+         --  ones and then the target's name as the last one.
          procedure Check
-           (Items : SMB.Bytes; Accepted : Boolean; Label : String;
+           (Items, Returned : SMB.Bytes; Accepted : Boolean; Label : String;
             Terminated : Boolean := True)
          is
             Source : constant SMB.Bytes := Token (Items, Terminated);
+            Wanted : constant SMB.Bytes :=
+              Returned & Target & Item (0, Nul (1 .. 0));
             Output : SMB.Bytes (0 .. 1023) := (others => 0);
             Used : Natural;
             Key : SMB.Crypto.Digest_128;
@@ -4873,7 +4900,7 @@ procedure Test_Suite is
                     (First .. First + (Source'Length - 1)) := Source;
                begin
                   SMB.Core_Auth.Authenticate
-                    ("User", "Password", "Domain", Nonce, Input, 0,
+                    ("User", "Password", "Domain", "files", Nonce, Input, 0,
                      Output, Used, Key, Status);
                end;
                Assert
@@ -4882,14 +4909,23 @@ procedure Test_Suite is
                   Label & ": " & SMB.Core_Status'Image (Status));
                Assert
                  ((if Accepted then
-                     (for some At_Byte in 0 .. Used - Items'Length =>
-                        Output (At_Byte .. At_Byte + Items'Length - 1)
-                          = Items)
+                     (for some At_Byte in 0 .. Used - Wanted'Length =>
+                        Output (At_Byte .. At_Byte + Wanted'Length - 1)
+                          = Wanted)
                    else Used = 0),
                   Label & ": target information in the response");
                Count := Count + 1;
             end loop;
          end Check;
+
+         procedure Check
+           (Items : SMB.Bytes; Accepted : Boolean; Label : String;
+            Terminated : Boolean := True) is
+         begin
+            Check (Items, Items, Accepted, Label, Terminated);
+         end Check;
+
+         Names : constant SMB.Bytes := Item (1, Server) & Item (2, Domain);
       begin
          Assert_Equal
            (Token (Challenge (Info_At .. Challenge'Last - 4)), Challenge,
@@ -4899,8 +4935,7 @@ procedure Test_Suite is
                procedure Check_Name
                  (Value : String; Accepted : Boolean; Label : String) is
                begin
-                  Check (Item (1, Server) & Item (2, Domain)
-                         & Item (Id, Hex (Value)) & MIC_Flag,
+                  Check (Names & Item (Id, Hex (Value)) & MIC_Flag,
                          Accepted, "DNS name" & Id'Image & ", " & Label);
                end Check_Name;
             begin
@@ -4918,14 +4953,26 @@ procedure Test_Suite is
                 "NUL as the computer name");
          Check (Item (1, Server) & Item (2, Nul) & MIC_Flag, False,
                 "NUL as the domain name");
-         Check (Item (1, Server) & Item (2, Domain) & Item (9, Nul)
-                & MIC_Flag, False, "NUL as the target name");
-         Check (Item (1, Server) & Item (2, Domain) & Item (3, Nul (1 .. 0)),
-                False, "empty DNS name last, and no terminator",
+         Check (Names & Item (9, Nul) & MIC_Flag, False,
+                "NUL as the target name");
+         Check (Names & Item (3, Nul (1 .. 0)), False,
+                "empty DNS name last, and no terminator",
                 Terminated => False);
-         Check (Item (2, Domain) & Item (1, Server) & Item (4, Nul)
-                & Item (3, Server) & Time, True,
-                "Samba's names on a host without a DNS domain");
+         declare
+            Samba : constant SMB.Bytes :=
+              Item (2, Domain) & Item (1, Server) & Item (4, Nul)
+              & Item (3, Server) & Time;
+         begin
+            Check (Samba, Samba & MIC_Flag, True,
+                   "Samba's names on a host without a DNS domain");
+         end;
+         Check (Item (9, Server) & Names & MIC_Flag, Names & MIC_Flag, True,
+                "target name from the server");
+         Check (Names & Item (9, Nul (1 .. 0)), Names & MIC_Flag, True,
+                "empty target name from the server");
+         Check (Names & Item (6, Hex ("fdffffff")),
+                Names & Item (6, Hex ("fbffffff")), True,
+                "every flag except the MIC's from the server");
          Ada.Text_IO.Put_Line
            ("NTLM challenge names:" & Natural'Image (Count) & " cases passed");
       end;
@@ -4948,12 +4995,13 @@ procedure Test_Suite is
 
          procedure Expect
            (User, Password, Domain : String; Nonce_Value, Token : SMB.Bytes;
-            Error : Ada.Exceptions.Exception_Id; Message : String)
+            Error : Ada.Exceptions.Exception_Id; Message : String;
+            Host : String := "files")
          is
             procedure Run is
                Ignored : constant SMB.NTLM.Authentication_Result :=
                  SMB.NTLM.Authenticate
-                   (User, Password, Domain, Nonce_Value, Token);
+                   (User, Password, Domain, Host, Nonce_Value, Token);
             begin
                null;
             end Run;
@@ -4961,9 +5009,12 @@ procedure Test_Suite is
             Expect_Error (Run'Access, Error, Message);
          end Expect;
 
-         procedure Accept_Limit (User, Password, Domain : String) is
+         procedure Accept_Limit
+           (User, Password, Domain : String; Host : String := "files")
+         is
             Result : constant SMB.NTLM.Authentication_Result :=
-              SMB.NTLM.Authenticate (User, Password, Domain, Nonce, Challenge);
+              SMB.NTLM.Authenticate
+                (User, Password, Domain, Host, Nonce, Challenge);
          begin
             Assert
               (Result.Security_Token'Length > 0,
@@ -4980,6 +5031,9 @@ procedure Test_Suite is
          Accept_Limit (Limit, "Password", "Domain");
          Accept_Limit ("User", Limit, "Domain");
          Accept_Limit ("User", "Password", Limit);
+         Accept_Limit
+           ("User", "Password", "Domain",
+            Limit (1 .. SMB.Core_Auth.Maximum_Host_Bytes));
          Expect
            (Excess, "Password", "Domain", Nonce, Challenge,
             SMB.Authentication_Error'Identity, "user over the length limit");
@@ -4990,6 +5044,13 @@ procedure Test_Suite is
          Expect
            ("User", "Password", Excess, Nonce, Challenge,
             SMB.Authentication_Error'Identity, "domain over the length limit");
+         Expect
+           ("User", "Password", "Domain", Nonce, Challenge,
+            SMB.Authentication_Error'Identity, "host over the length limit",
+            Host => Limit (1 .. SMB.Core_Auth.Maximum_Host_Bytes + 1));
+         Expect
+           ("User", "Password", "Domain", Nonce, Challenge,
+            SMB.Authentication_Error'Identity, "empty host", Host => "");
          Expect
            ("User", "Password", "Domain", Nonce (0 .. 6), Challenge,
             SMB.Authentication_Error'Identity, "seven-byte nonce");
@@ -5016,17 +5077,18 @@ procedure Test_Suite is
          & "00720076006500720002000c0044006f006d00610069006e0007000800080706"
          & "0504030201060004000200000000000000");
       Expected_Token : constant SMB.Bytes := Hex
-        ("a182010a30820106a281ef0481ec4e544c4d5353500003000000180018005800"
-         & "000068006800700000000c000c00d800000008000800e400000000000000ec00"
-         & "000000000000ec0000001582882000000000000000003909823c8592086081bb"
-         & "35de5f578366000000000000000000000000000000000000000000000000a3e8"
-         & "7cafaf3a8c12a0bec29d2d579a5101010000000000000807060504030201ffff"
-         & "ff00112233440000000001000c0053006500720076006500720002000c004400"
-         & "6f006d00610069006e0007000800080706050403020106000400020000000000"
-         & "00000000000044006f006d00610069006e005500530045005200a31204100100"
-         & "0000dc73cbb3b8b19e6200000000");
+        ("a182012430820120a2820108048201044e544c4d535350000300000018001800"
+         & "5800000080008000700000000c000c00f000000008000800fc00000000000000"
+         & "0401000000000000040100001582882000000000000000007f9c9e5cd1702d43"
+         & "b11947ed6b3c58e3000000000000000000000000000000000000000000000000"
+         & "976c32bcee1560b101826d4caa14938f01010000000000000807060504030201"
+         & "ffffff00112233440000000001000c0053006500720076006500720002000c00"
+         & "44006f006d00610069006e000700080008070605040302010600040002000000"
+         & "0900140063006900660073002f00660069006c00650073000000000000000000"
+         & "44006f006d00610069006e005500530045005200a312041001000000669316f6"
+         & "c49c676d00000000");
       Session_Key : constant SMB.Bytes :=
-        Hex ("e711de05352dfa50de477e818cffec55");
+        Hex ("f9c0eb231198e9510a96eae3f1d779e7");
       Nonce : constant SMB.Bytes (0 .. 7) :=
         (16#FF#, 16#FF#, 16#FF#, 0, 16#11#, 16#22#, 16#33#, 16#44#);
       Session_Id : constant SMB.QWord := 16#1234#;
@@ -5154,7 +5216,7 @@ procedure Test_Suite is
                "complete coordinator challenge");
          end;
          SMB.Core_Client.Prepare_Authenticate
-           (Value, State, "User", "Password", "Domain", Nonce, 0,
+           (Value, State, "User", "Password", "Domain", "files", Nonce, 0,
             Output, Used, Status);
          Assert (Status = SMB.Ok, "prepare coordinator authenticate");
          declare
@@ -5288,15 +5350,15 @@ procedure Test_Suite is
                when 1 =>
                   SMB.Core_Client.Prepare_Authenticate
                     (Fail_Value, Fail_State, "User", "Password", "Domain",
-                     Nonce, 0, Fail_Output, Fail_Used, Status);
+                     "files", Nonce, 0, Fail_Output, Fail_Used, Status);
                when 2 =>
                   SMB.Core_Client.Prepare_Authenticate
                     (Fail_Value, Fail_State, "User", Bad_Text, "Domain",
-                     Nonce, 0, Fail_Output, Fail_Used, Status);
+                     "files", Nonce, 0, Fail_Output, Fail_Used, Status);
                when others =>
                   SMB.Core_Client.Prepare_Authenticate
                     (Fail_Value, Fail_State, Bad_Text, "Password", "Domain",
-                     Nonce, 0, Fail_Output, Fail_Used, Status);
+                     "files", Nonce, 0, Fail_Output, Fail_Used, Status);
             end case;
             Assert
               (Status /= SMB.Ok
@@ -5540,7 +5602,7 @@ procedure Test_Suite is
            SMB.Core_Client.Challenge_Received,
          "duplicate challenge completion advanced authentication");
       SMB.Core_Client.Prepare_Authenticate
-        (Value, State, "User", "Password", "Domain", Nonce, 0,
+        (Value, State, "User", "Password", "Domain", "files", Nonce, 0,
          Request, Used, Status);
       Assert (Status = SMB.Ok, "prepare authentication token");
       Assert
@@ -5665,8 +5727,8 @@ procedure Test_Suite is
             and then SMB.Engine.Has_Validated_Response (State_A),
            "second authentication consumed challenge receipt");
          SMB.Core_Client.Prepare_Authenticate
-           (Value_A, State_B, "User", "Password", "Domain", Nonce, 0,
-            Request_A, Used_A, Status);
+           (Value_A, State_B, "User", "Password", "Domain", "files", Nonce,
+            0, Request_A, Used_A, Status);
          Assert
            (Status = SMB.Invalid_State_Status
             and then SMB.Core_Client.Authentication_Stage_Of (Value_A) =
@@ -5675,12 +5737,12 @@ procedure Test_Suite is
             and then SMB.Engine.Has_Validated_Response (State_B),
            "foreign authentication preparation mutated engine");
          SMB.Core_Client.Prepare_Authenticate
-           (Value_A, State_A, "User", "Password", "Domain", Nonce, 0,
-            Request_A, Used_A, Status);
+           (Value_A, State_A, "User", "Password", "Domain", "files", Nonce,
+            0, Request_A, Used_A, Status);
          Assert (Status = SMB.Ok, "prepare owner A authenticate");
          SMB.Core_Client.Prepare_Authenticate
-           (Value_B, State_B, "User", "Password", "Domain", Nonce, 0,
-            Request_B, Used_B, Status);
+           (Value_B, State_B, "User", "Password", "Domain", "files", Nonce,
+            0, Request_B, Used_B, Status);
          Assert (Status = SMB.Ok, "prepare owner B authenticate");
          SMB.Core_Client.Authentication_Send_Succeeded
            (Value_A, State_A, Status);
@@ -5868,8 +5930,8 @@ procedure Test_Suite is
               (Failed_Value, Failed_State, Failed_Response, Nt_Status, Status);
          end;
          SMB.Core_Client.Prepare_Authenticate
-           (Failed_Value, Failed_State, "User", "Password", "Domain", Nonce,
-            0, Failed_Request, Failed_Used, Status);
+           (Failed_Value, Failed_State, "User", "Password", "Domain",
+            "files", Nonce, 0, Failed_Request, Failed_Used, Status);
          Assert
            (Status in SMB.Invalid_Encoding | SMB.Invalid_Protocol
             and then SMB.Core_Client.Authentication_Stage_Of (Failed_Value) =
@@ -6072,6 +6134,7 @@ procedure Test_Suite is
             Output : out SMB.Bytes;
             Used : out Natural;
             Result : out SMB.Core_Status;
+            Host : String := "files";
             Install_Key_First : Boolean := False)
          is
             Edge_State : SMB.Engine.Engine_State;
@@ -6099,7 +6162,7 @@ procedure Test_Suite is
             end if;
             Output := (others => 16#EE#);
             SMB.Core_Client.Prepare_Authenticate
-              (Edge_Value, Edge_State, User, Password, Domain, Nonce, 0,
+              (Edge_Value, Edge_State, User, Password, Domain, Host, Nonce, 0,
                Output, Used, Result);
             if Result /= SMB.Ok then
                Assert
@@ -6122,6 +6185,8 @@ procedure Test_Suite is
          Over : constant String
            (1 .. SMB.Core_Auth.Maximum_Credential_Bytes + 1) :=
              (others => 'u');
+         Longest_Host : constant String
+           (1 .. SMB.Core_Auth.Maximum_Host_Bytes) := (others => 'h');
       begin
          Negotiate_Into (Probe, Size, Status);
          Assert
@@ -6186,6 +6251,18 @@ procedure Test_Suite is
          Assert (Status = SMB.Resource_Limit, "domain over the length limit");
          Authenticate_Into
            ("User", "Password", "Domain", Probe, Edge_Used, Status,
+            Host => Longest_Host);
+         Assert (Status = SMB.Ok, "host at the length limit");
+         Authenticate_Into
+           ("User", "Password", "Domain", Probe, Edge_Used, Status,
+            Host => Longest_Host & "a");
+         Assert (Status = SMB.Resource_Limit, "host over the length limit");
+         Authenticate_Into
+           ("User", "Password", "Domain", Probe, Edge_Used, Status,
+            Host => "");
+         Assert (Status = SMB.Unsupported_Feature, "empty host");
+         Authenticate_Into
+           ("User", "Password", "Domain", Probe, Edge_Used, Status,
             Install_Key_First => True);
          Assert (Status /= SMB.Ok, "authenticate over an installed key");
       end;
@@ -6237,8 +6314,8 @@ procedure Test_Suite is
               (Edge_Value) = Largest'Length,
             "largest challenge token");
          SMB.Core_Client.Prepare_Authenticate
-           (Edge_Value, Edge_State, "User", "Password", "Domain", Nonce, 0,
-            Request, Request_Used, Status);
+           (Edge_Value, Edge_State, "User", "Password", "Domain", "files",
+            Nonce, 0, Request, Request_Used, Status);
          Assert
            (Status = SMB.Invalid_Encoding,
             "authenticate over the largest challenge token "
@@ -6262,8 +6339,8 @@ procedure Test_Suite is
             "empty challenge token at the end of the response "
             & SMB.Core_Status'Image (Status));
          SMB.Core_Client.Prepare_Authenticate
-           (Empty_Value, Empty_State, "User", "Password", "Domain", Nonce, 0,
-            Request, Request_Used, Status);
+           (Empty_Value, Empty_State, "User", "Password", "Domain", "files",
+            Nonce, 0, Request, Request_Used, Status);
          Assert
            (Status = SMB.Invalid_Encoding and then Request_Used = 0
             and then SMB.Engine.Current_Phase (Empty_State) =
@@ -6362,8 +6439,8 @@ procedure Test_Suite is
                SMB.Core_Preauth.Update (Chain, Response_1);
             end;
             SMB.Core_Client.Prepare_Authenticate
-              (Value_311, State_311, "User", "Password", "Domain", Nonce, 0,
-               Output, Output_Used, Status);
+              (Value_311, State_311, "User", "Password", "Domain", "files",
+               Nonce, 0, Output, Output_Used, Status);
             Assert (Status = SMB.Ok, "3.1.1 second SESSION_SETUP");
             SMB.Core_Preauth.Update (Chain, Output (0 .. Output_Used - 1));
             Assert
@@ -12228,7 +12305,8 @@ procedure Test_Suite is
             declare
                Invalid_Challenge : constant SMB.NTLM.Authentication_Result :=
                  SMB.NTLM.Authenticate
-                   ("User", "Password", "Domain", Nonce, Empty_Token);
+                   ("User", "Password", "Domain", "files", Nonce,
+                    Empty_Token);
             begin
                Assert
                  (Invalid_Challenge.Security_Token'Length = 0,

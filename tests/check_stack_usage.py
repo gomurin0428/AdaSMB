@@ -36,6 +36,7 @@ DYNAMIC_ALLOWED = {
     ("smb-client.adb", "MEANING"),
     ("smb-client.adb", "RENAME"),
     ("smb-client.adb", "REQUIRE_TRANSFER_STATUS"),
+    ("smb-client.adb", "UNSIGNED_FAILURE"),
     ("smb-client.adb", "VALIDATED_PATH"),
 }
 # Frames that write into a whole packet buffer and must not copy it in the

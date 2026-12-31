@@ -677,10 +677,27 @@ package body SMB.Client is
          raise SMB.Protocol_Error with Ada.Exceptions.Exception_Message (E);
    end Connect;
 
+   --  The name of the server that a logon is for
+   function Wanted_Server
+     (Client : Connection; Service_Host : String) return String is
+     (if Service_Host = "" then Ada.Strings.Unbounded.To_String (Client.Host)
+      else Service_Host);
+
+   --  What to say about an error in an unsigned response to the NTLMv2 logon.
+   --  A function of its own, so that the length of the name does not decide
+   --  the size of Authenticate_Internal's stack frame.
+   function Unsigned_Failure
+     (Status : SMB.DWord; Server : String) return String is
+     ("unsigned authentication failure: unverified peer NTSTATUS"
+      & SMB.DWord'Image (Status)
+      & (if Status = SMB.Status_Access_Denied
+         then ": access denied, perhaps because the server refuses the name "
+           & Server
+         else ""));
+
    procedure Authenticate_Internal
      (Client : in out Connection;
-      User, Password : String;
-      Domain : String := "") is
+      User, Password, Domain, Server : String) is
       Authentication : Authentication_Owners.Owner;
       Request : Erased_Bytes_Owners.Owner;
       Used : Natural;
@@ -732,7 +749,7 @@ package body SMB.Client is
       Get_Entropy (Client, Nonce);
       SMB.Core_Client.Prepare_Authenticate
         (Authentication.Item.all, Client.Engine_Core, User, Password, Domain,
-         Nonce, SMB.Clock.Current_Filetime, Request.Item.all, Used,
+         Server, Nonce, SMB.Clock.Current_Filetime, Request.Item.all, Used,
          Engine_Status);
       Require_Authentication_Status
         (Engine_Status, "cannot construct NTLM authentication token");
@@ -757,8 +774,7 @@ package body SMB.Client is
       if Engine_Status /= SMB.Ok then
          if Unverified_Status /= 0 then
             raise SMB.Authentication_Error with
-              "unsigned authentication failure: unverified peer NTSTATUS"
-              & SMB.DWord'Image (Unverified_Status);
+              Unsigned_Failure (Unverified_Status, Server);
          end if;
          raise SMB.Authentication_Error with
            "server did not complete signed SMB authentication";
@@ -810,15 +826,20 @@ package body SMB.Client is
    procedure Authenticate
      (Client : in out Connection;
       User, Password : String;
-      Domain : String := "") is
+      Domain : String := "";
+      Service_Host : String := "")
+   is
+      Server : constant String := Wanted_Server (Client, Service_Host);
       Status : SMB.Core_Status;
    begin
       if SMB.Engine.Current_Phase (Client.Engine_Core) = SMB.Engine.Negotiated
       then
-         SMB.Core_Auth.Validate_Credentials (User, Password, Domain, Status);
-         Require_Authentication_Status (Status, "invalid NTLM credentials");
+         SMB.Core_Auth.Validate_Credentials
+           (User, Password, Domain, Server, Status);
+         Require_Authentication_Status
+           (Status, "invalid NTLM credentials or service host");
       end if;
-      Authenticate_Internal (Client, User, Password, Domain);
+      Authenticate_Internal (Client, User, Password, Domain, Server);
    end Authenticate;
 
    --  Sends the next request to the KDC, on a connection of its own, and
@@ -1003,9 +1024,7 @@ package body SMB.Client is
       KDC_Port : Positive := 88;
       Service_Host : String := "")
    is
-      Server : constant String :=
-        (if Service_Host = "" then Ada.Strings.Unbounded.To_String (Client.Host)
-         else Service_Host);
+      Server : constant String := Wanted_Server (Client, Service_Host);
       Exchange : Exchange_Owners.Owner;
       Refusal : SMB.DWord := 0;
 

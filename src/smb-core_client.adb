@@ -492,7 +492,7 @@ is
    procedure Prepare_Authenticate
      (Value : in out Authentication;
       State : in out SMB.Engine.Engine_State;
-      User, Password, Domain : String;
+      User, Password, Domain, Host : String;
       Nonce : SMB.Bytes;
       Current_Filetime : SMB.QWord;
       Output : out SMB.Bytes;
@@ -521,6 +521,7 @@ is
         or else User'Length > SMB.Core_Auth.Maximum_Credential_Bytes
         or else Password'Length > SMB.Core_Auth.Maximum_Credential_Bytes
         or else Domain'Length > SMB.Core_Auth.Maximum_Credential_Bytes
+        or else Host'Length > SMB.Core_Auth.Maximum_Host_Bytes
         or else Nonce'Length /= 8
         or else Output'Length < Header_Length
         or else Output'First > Natural'Last - Header_Length
@@ -529,7 +530,7 @@ is
          return;
       end if;
       SMB.Core_Auth.Authenticate
-        (User, Password, Domain, Nonce,
+        (User, Password, Domain, Host, Nonce,
          Value.Challenge (0 .. Value.Challenge_Length - 1),
          Current_Filetime, Token, Token_Used, Key, Status);
       if Status /= SMB.Ok or else Token_Used = 0 then

@@ -7,12 +7,12 @@ with SMB.Client;
 with Test_Dialects;
 with Test_Logon;
 
---  Logs on with Kerberos and prints how that ended, for
---  kerberos_integration.py and the tests against Samba and Windows: "logged
---  on", or the exception and what the connection says about it. It then goes
---  on to SMB_TEST_SHARE, if there is one. If SMB_TEST_PAUSE is set, it waits
---  there for a line of input and lists the share. At the end it connects
---  again, and logs on again if the session has expired.
+--  Logs on and prints how that ended, for kerberos_integration.py,
+--  ntlm_integration.py and the tests against Samba and Windows: "logged on",
+--  or the exception and what the connection says about it. It then goes on to
+--  SMB_TEST_SHARE, if there is one. If SMB_TEST_PAUSE is set, it waits there
+--  for a line of input and lists the share. At the end it connects again, and
+--  logs on again if the session has expired.
 procedure Kerberos_Client is
    use type SMB.DWord;
 
@@ -106,6 +106,17 @@ procedure Kerberos_Client is
                and then SMB.Client.Last_Kerberos_Error (Client) = 0,
                "an unusable name ended the connection");
       end Refuse;
+      procedure Refuse_With_NTLM (Service_Host : String) is
+      begin
+         SMB.Client.Authenticate
+           (Client, User, Password, Service_Host => Service_Host);
+         raise Program_Error with "an unusable name was accepted";
+      exception
+         when SMB.Authentication_Error =>
+            Assert
+              (SMB.Client.Is_Connected (Client),
+               "an unusable name ended the connection");
+      end Refuse_With_NTLM;
       Not_UTF8 : constant String := (1 => Character'Val (16#FF#));
    begin
       Refuse ("", "REALM", "server");
@@ -113,6 +124,7 @@ procedure Kerberos_Client is
       Refuse ("user", "", "server");
       Refuse ("user", Not_UTF8, "server");
       Refuse ("user", "REALM", Not_UTF8);
+      Refuse_With_NTLM (Not_UTF8);
    end Check_Refused_Names;
 
    --  A logon is refused where none is due, and that changes nothing.

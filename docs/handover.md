@@ -121,6 +121,7 @@ of date.
 | after 0.5.0 | Kerberos: checks for the gaps that the mutation runs showed | merged (#187) |
 | after 0.5.0 | A test with a Windows Server 2025 domain controller in a virtual machine | merged (#188) |
 | after 0.5.0 | User principal names (`alice@example.com`) with Kerberos | merged (#189) |
+| after 0.5.0 | The NTLMv2 logon says for which server it is meant | merged (#190) |
 
 * Mutation testing: [AdaMutant](https://github.com/gomurin0428/AdaMutant)
   came in with #103. The first full run over `src/*.adb` was triaged in
@@ -132,8 +133,7 @@ of date.
   result. The runs of #178 and #179 reached the limit of 200 minutes with 245
   and 343 mutants still to be tried. They are left to the weekly run, which has
   failed since 2026-11-21, because `actions/cache/save` does not save the proof
-  cache that its shards need. The run of #186 had not ended on 2026-12-31. Its
-  `mutation-report` artifact is still to be judged.
+  cache that its shards need. The run of #186 found all of its 43.
 
 ## AES-128 (#113)
 
@@ -349,8 +349,9 @@ whose message says what to repair (`Require_Progress`, `Meaning`).
 * `Disconnect` does not report STATUS_NETWORK_SESSION_EXPIRED: with it a
   server refuses to disconnect the share once the ticket has ended, and the
   caller wants to log on again.
-* `kerberos_client` logs on once and prints how that ended. Four scripts drive
-  it: these two, and those against Windows of the next two sections.
+* `kerberos_client` logs on once and prints how that ended. Five scripts drive
+  it: these two, those against Windows of the next two sections, and with NTLM
+  `tests/ntlm_integration.py`.
   * `tests/kerberos_integration.py` (`make kerberos-client-test`, in CI on
     Linux and Windows) puts the KDC and the server of `tests/kerberos_kdc.py`
     behind ports. Its table `CASES` has a case for every message about the
@@ -444,9 +445,10 @@ first two the same day:
   have not been run, because the ISO and the machine were deleted after the
   trial. Look then at the last of them: by the specification Windows takes the
   name before the `@` as an account's, whatever follows it, and Samba does not.
-* A server with `SmbServerNameHardeningLevel` 2 refuses the NTLMv2 logon with
-  STATUS_ACCESS_DENIED, because AdaSMB does not say which server it wants
-  (MsvAvTargetName, MS-NLMP 2.2.2.1). The Kerberos logon passes.
+* A server with `SmbServerNameHardeningLevel` 2 refused the NTLMv2 logon with
+  STATUS_ACCESS_DENIED, because AdaSMB did not say which server it wants. Since
+  #190 it does, see
+  [below](#the-servers-name-in-the-ntlmv2-logon-190).
 * Servers in another domain of the forest need referrals.
 
 ## AES-128-CCM (#118)
@@ -965,6 +967,55 @@ opens a received one. It is a stateless SPARK unit, like
   `Get_Host_By_Name` as before, which uses the first address it gets.
 * `transport_integration.py` connects to 127.7.7.7 and to ::1. macOS has no
   127.7.7.7 and says so in the output.
+
+## The server's name in the NTLMv2 logon (#190)
+
+* `Authenticate` has a new last parameter, `Service_Host`, as
+  `Authenticate_Kerberos` has. The answer to the challenge names the server
+  that the client wants, `cifs/Service_Host` (MsvAvTargetName, AvId 9), by
+  default the Host given to `Connect`. The library used to send no name.
+* The notes of the next release must say this:
+  * A server whose `SmbServerNameHardeningLevel` is 1 took a logon through an
+    alias up to 0.5.0, because it named no server, and now refuses it with
+    STATUS_ACCESS_DENIED. Without a domain the same goes for the server's DNS
+    name. `Service_Host` with the computer name repairs that, and so does the
+    refused name in the server's `SrvAllowedServerNames`.
+  * `SMB.NTLM.Authenticate`, `Authenticate` and `Validate_Credentials` of
+    `SMB.Core_Auth`, and `SMB.Core_Client.Prepare_Authenticate` have a new
+    parameter `Host` without a default. Whoever calls them directly has to
+    change the calls.
+* Only the client knows which server it wants. So AvId 9 of a challenge is
+  checked as before but not copied into the answer, and the flag 0x4 (the name
+  comes from an untrusted source) is cleared.
+* What a Windows server does with the name, tried on 2026-12-31 with Windows 11
+  24H2 (build 26100.9974) in Windows Sandbox, without a domain, and with a small
+  client in Python that can send any name. It ran on the server itself. The
+  setting works at once, and a refusal is STATUS_ACCESS_DENIED in the
+  SESSION_SETUP response.
+  * Level 0, the default: every logon passes.
+  * Level 2: only `cifs/` with the computer's NetBIOS name, `localhost`,
+    `127.0.0.1`, `::1` or another address of the computer, all in any letter
+    case. An IPv6 address may have brackets or the scope id that it has on the
+    server, or be an `ipv6-literal.net` name. What follows another slash is
+    ignored (`cifs/NAME/x`). Refused are no name, an empty one, another service
+    (`host/`), the DNS name that DHCP had given to the computer, a dot at the
+    end, a port, `127.0.0.2`, and the right name with the flag 0x4.
+  * Level 1: as 2, but a logon without the pair passes. An empty name does not.
+  * `SrvAllowedServerNames` (REG_MULTI_SZ under
+    `HKLM\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters`) adds
+    names. The service was restarted before that was tried, so whether it has to
+    be is not known.
+  * MsvAvChannelBindings with 16 zero bytes, which a client should send
+    according to MS-NLMP 3.1.5.1.2, changes nothing, and AdaSMB does not send
+    it.
+  * Not tried: the DNS name of a member of a domain. The test with a Windows
+    domain controller has cases for it that have not been run.
+* Tests: `test_suite` (`Test_NTLM_Authenticate`) and `ntlm_av_conformance.py`
+  for the core, and `ntlm_integration.py` (`make ntlm-client-test`, in CI on
+  Linux and Windows) for the call in `SMB.Client`: a server in Python compares
+  the client's whole answer. `windows_integration.py` logs on to a real server
+  for two of its names and for another server at each of the three levels. CI's
+  Samba takes the logon and does not look at the name.
 
 ## An empty DNS name sent as one NUL (#173)
 

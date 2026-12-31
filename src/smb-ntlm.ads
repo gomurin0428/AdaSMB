@@ -7,7 +7,7 @@ package SMB.NTLM is
 
    function Negotiate_Token return SMB.Bytes;
    function Authenticate
-     (User, Password, Domain : String;
+     (User, Password, Domain, Host : String;
       Nonce : SMB.Bytes;
       Server_Token : SMB.Bytes;
       Current_Filetime : SMB.QWord := 0) return Authentication_Result;

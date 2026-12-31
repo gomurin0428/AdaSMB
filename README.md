@@ -33,11 +33,17 @@ sessions, file I/O and directory operations.
 * NTLMv2 (`Authenticate`) or Kerberos (`Authenticate_Kerberos`), both inside
   SPNEGO. The caller chooses, and neither falls back to the other. NTLMv2 takes
   only ASCII user names, because the library does not carry the complete
-  Windows upper-case table for Unicode; Kerberos takes any. The library's NTLMv2
-  logon does not say for which server it is meant, so a Windows server that
-  insists on that (`SmbServerNameHardeningLevel` 2) refuses it. All strings are
-  UTF-8. File names, and with NTLMv2 the password and the domain, are converted
-  strictly to UTF-16LE, including surrogate pairs for non-BMP characters.
+  Windows upper-case table for Unicode; Kerberos takes any. All strings are
+  UTF-8. File names, and with NTLMv2 the password, the domain and the server's
+  name, are converted strictly to UTF-16LE, including surrogate pairs for
+  non-BMP characters.
+* A logon says for which server it is meant: `cifs/` and the host given to
+  `Connect`. With NTLMv2 a Windows server can check that
+  (`SmbServerNameHardeningLevel` 1 or 2), so that nobody can pass on to it a
+  logon for another server. It then takes its computer name and its addresses,
+  but refuses an alias, and without a domain it refused its DNS name, too. For
+  such a host, `Service_Host` gives the computer name. A server in a domain has
+  not been tried.
 * Kerberos logs on accounts of an Active Directory domain, with a password and
   the account's name or its user principal name (`alice@example.com`). The
   library gets the tickets itself, over TCP port 88, from the domain controller
@@ -244,6 +250,7 @@ make build                  # static library build/lib/libsmb.a
 make test                   # crypto, wire, UTF-8/UTF-16 and SPNEGO tests, then spec_test
 make unicode-test           # all Unicode scalars against Python's standard codecs
 make ntlm-test              # NTLM challenge handling and authentication output
+make ntlm-client-test       # Authenticate over sockets, with a server in Python
 make crypto-test            # hashes and HMAC against OpenSSL / Python
 make aes-test               # AES-128 and AES-256 against Python's cryptography package
 make cmac-test              # AES-128-CMAC against Python's cryptography package
@@ -437,6 +444,12 @@ machine and calls `SMB.Client.Authenticate_Kerberos`
 logons that go on to a share, and one for each way in which the KDC, the
 server or the network can fail, with the message that the caller gets.
 
+`make ntlm-client-test`
+([`tests/ntlm_integration.py`](tests/ntlm_integration.py)) calls
+`SMB.Client.Authenticate` in the same way. The server knows the password and
+compares the client's whole answer to its challenge with Python's, including
+the name of the server that the logon is meant for. It also refuses logons.
+
 The example takes the host, share and path as arguments, but not the
 password. It reads the `SMB_USER`, `SMB_DOMAIN` and `SMB_PASSWORD` environment
 variables. With `SMB_REALM`, the DNS name of an Active Directory domain, it logs
@@ -483,12 +496,13 @@ administrator, such as the CI runner, and refuses to start unless
 `ADASMB_WINDOWS_SERVER=1` is set. It adds an `adasmb_test_only` local account
 with a random password it generates and never prints, and a share. For the
 runs it changes which dialects and ciphers the server allows and lets it
-require NTLM signing. Then it gives the machine a Kerberos realm and a new
-computer password (`ksetup`) and logs on with tickets that it makes itself. At
-the end it removes the account and the share and restores the settings. What
-`ksetup` has changed stays: the realm, the mapping of its users to local
-accounts, the workgroup's name and that password. NTLM logons to the machine
-then have to name a domain. It needs Python's `cryptography`.
+require NTLM signing and check for which server a logon is meant. Then it gives
+the machine a Kerberos realm and a new computer password (`ksetup`) and logs on
+with tickets that it makes itself. At the end it removes the account and the
+share and restores the settings. What `ksetup` has changed stays: the realm, the
+mapping of its users to local accounts, the workgroup's name and that password.
+NTLM logons to the machine then have to name a domain. It needs Python's
+`cryptography`.
 
 [`tests/windows_dc_integration.py`](tests/windows_dc_integration.py) logs on to
 a domain controller with Windows Server 2025: file operations over SMB 3.1.1
@@ -521,17 +535,18 @@ cached).
 * `ci.yml` (pushes to main, pull requests and manual runs; not run for
   documentation-only changes)
   * Linux: `make check` (including `stack-check`), `make test`, the comparison
-    tests, `make transport-test`, `make kerberos-client-test`, and on the
-    disposable VM the Samba integration test and the Kerberos logons to a Samba
-    domain controller
+    tests, `make transport-test`, `make ntlm-client-test`,
+    `make kerberos-client-test`, and on the disposable VM the Samba integration
+    test and the Kerberos logons to a Samba domain controller
   * Windows: build with warnings as errors, source and stack checks, unit
     tests, the integration client against the runner's own SMB server
     (SMB 3.1.1 with a cipher negotiated, the same with AES-GMAC signing
     allowed, SMB 2.1, then SMB 3.1.1 with encryption required under each of
     AES-128-GCM, AES-128-CCM, AES-256-GCM and AES-256-CCM as the only cipher
     allowed; NTLM signing is required in all but the first), the same server
-    with Kerberos tickets that the test makes,
-    the comparison tests, the TCP transport test and the Kerberos client test
+    checking for which server a logon is meant, and with Kerberos tickets that
+    the test makes, the comparison tests, the TCP transport test and the NTLM
+    and Kerberos client tests
   * macOS (ARM64): build with warnings as errors
   * Pull requests only: the full proof into the proof cache, which must pass,
     then mutation testing of the `src/*.adb` lines the pull request changes,
