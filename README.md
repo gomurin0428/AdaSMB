@@ -292,6 +292,10 @@ a check off itself), and `-XADASMB_CONTRACT_CHECKS=all` gives the library
 build the same. `spec_test` runs the specification packages (`SMB.Spec.*`)
 on their own, on published vectors and known values.
 
+The library and the test programs are compiled with `-O2`; without it signing
+and encryption take about three times as long. For a debugger, build with
+`gprbuild -P smb.gpr -cargs:Ada -O0 -g`.
+
 `make mutation` checks the tests and the proof with
 [AdaMutant](https://github.com/gomurin0428/AdaMutant), which must be on `PATH`
 (or named with `ADAMUTANT=`), as must GNATprove; AdaMutant builds with Alire

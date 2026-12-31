@@ -188,8 +188,10 @@ jobs:
           gprbuild -p -P smb.gpr -XADASMB_CONTRACT_CHECKS=all --subdirs=ada2012 -cargs:Ada -gnatwe -gnat2012
           python tests/check_sources.py
           gprbuild -p -P smb.gpr --subdirs=stack-usage -cargs:Ada -fcallgraph-info=su
-          python tests/check_stack_usage.py build/obj/stack-usage
-          gprbuild -p -P smb.gpr -XADASMB_CONTRACT_CHECKS=all --subdirs=stack-usage-all -cargs:Ada -fcallgraph-info=su
+          python tests/check_stack_usage.py --budget build/obj/stack-usage
+          gprbuild -p -P smb.gpr --subdirs=stack-usage-frames -cargs:Ada -fcallgraph-info=su -fno-inline
+          python tests/check_stack_usage.py build/obj/stack-usage-frames
+          gprbuild -p -P smb.gpr -XADASMB_CONTRACT_CHECKS=all --subdirs=stack-usage-all -cargs:Ada -fcallgraph-info=su -fno-inline
           python tests/check_stack_usage.py --all-contracts build/obj/stack-usage-all
       - name: Unit tests
         run: |

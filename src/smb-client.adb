@@ -59,6 +59,7 @@ package body SMB.Client is
    procedure Erase (Item : in out SMB.Bytes) is
    begin
       Item := (others => 0);
+      pragma Inspection_Point (Item);  --  or -O2 may drop the wipe
    end Erase;
 
    --  Authentication requests carry the NTLM token, so they are erased first.

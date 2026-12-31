@@ -272,6 +272,7 @@ package body SMB.AES.GCM is
    begin
       Tag := Final_Tag (Context);
       Context := Cleared;
+      pragma Inspection_Point (Context);  --  or -O2 may drop the wipe
    end Finish;
 
    function MAC

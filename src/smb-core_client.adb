@@ -128,6 +128,7 @@ is
    is
    begin
       Output := (others => 0);
+      pragma Inspection_Point (Output);  --  or -O2 may drop the wipe
    end Clear_Output;
 
    procedure Clear_Authentication_Buffer (Value : in out Authentication)

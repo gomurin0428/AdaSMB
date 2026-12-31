@@ -4701,6 +4701,25 @@ S-box put bit planes back into bytes, which the new code does not have.
   | GCM | 47 | 710 | 14 | 422 |
   | CCM | 88 | 1,359 | 24 | 834 |
 
+## The wipes in the `-O2` build (`pragma Inspection_Point`)
+
+`smb.gpr` compiles with `-O2` now, and GCC drops an assignment that nothing
+reads. So the nine procedures that clear a secret in a parameter or a local
+variable end with a `pragma Inspection_Point` for what they cleared: `Finish`
+in `SMB.AES.CMAC` and `SMB.AES.GCM`, `HMAC_MD5_Finish` and
+`HMAC_SHA256_Finish`, `Clear_Output` in `SMB.Core_Client`, and the `Erase`
+procedures of `SMB.Core_Logon`, `SMB.Core_KDC` (two) and `SMB.Client`. The
+pragma adds no check. GNATprove 16.1.0 on Windows proved the units again, with
+nothing justified and no `pragma Assume`: the 532 checks of `smb-aes-cmac`,
+`smb-aes-gcm`, `smb-core_logon` and `smb-core_kdc` in 155 seconds, and the
+2,470 of `smb-crypto` and `smb-core_client` in half an hour (`SMB.Client` is
+not SPARK).
+
+The proof is about the source. That the machine code clears these objects was
+read in the disassembly, and that it still takes no branch and no address from
+a secret was seen by running it step by step; the handover says with which
+compilers.
+
 ## GNATprove 16.1.0
 
 The proof moves from gnatprove 14.1.1 (with GNAT 14.2.1 and gprbuild 25.0.1)

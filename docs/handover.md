@@ -123,6 +123,7 @@ of date.
 | after 0.5.0 | User principal names (`alice@example.com`) with Kerberos | merged (#189) |
 | after 0.5.0 | The NTLMv2 logon says for which server it is meant | merged (#190) |
 | after 0.5.0 | AES on four blocks at once: signing and encrypting take a tenth of the time | merged (#191) |
+| after 0.5.0 | The library is built with `-O2`: requests take a third of the time | merged (#192) |
 
 * Mutation testing: [AdaMutant](https://github.com/gomurin0428/AdaMutant)
   came in with #103. The first full run over `src/*.adb` was triaged in
@@ -184,9 +185,9 @@ Decisions worth keeping for phase 3:
 * `Core_Wire.Verify_Signature` can feed the header (48 bytes), a zero
   signature and the rest, as it does for HMAC-SHA256; the `Update`
   preconditions discharge the same way.
-* AES bounds the speed. Since #191 a 64 KiB CMAC takes 4 ms in the default
-  unoptimized build on Windows and 1.2 ms at `-O2`, before that 45 ms and
-  28 ms.
+* AES bounds the speed. Since #191 a 64 KiB CMAC takes 4 ms on Windows
+  without optimization and 1.2 ms at `-O2` (the default since #192), before
+  that 45 ms and 28 ms.
 
 ## Key derivation (#115)
 
@@ -546,11 +547,49 @@ maintainer decided to make AES faster first.
   | encrypted WRITE | 127 | 1,548 | 40 | 870 |
   | encrypted READ | 61 | 770 | 18 | 429 |
 
-* What takes the time now: `smb.gpr` sets no `-O`; a request that gets
-  encrypted is also signed, so it is computed over twice; CMAC goes block by
-  block; GHASH goes bit by bit.
+* What takes the time after that: `smb.gpr` sets no `-O` (#192, below); a
+  request that gets encrypted is also signed, so it is computed over twice;
+  CMAC goes block by block; GHASH goes bit by bit.
 * Taking whole pieces of a block instead of single bytes in CMAC's `Update`
   saves only 3 %, so it stayed as it was.
+
+## The library is built with -O2 (#192)
+
+`smb.gpr` and `smb_tests.gpr` set no `-O` before, which for GNAT means `-O0`.
+With `-O2` the `-O2` columns of the section above hold for the default build:
+a request of 960 KiB to Samba on the same PC takes 18 to 40 ms instead of 61
+to 127, and `test_suite` 4 s instead of 16. The optimizer needed three things
+looked at:
+
+* **Clearing.** GCC drops an assignment that nothing reads. In
+  `Core_Logon.Take_Response` that was the clearing of the session key of a
+  Kerberos logon. Every place that clears a secret in a local variable, or in
+  a parameter that inlining can turn into one, now has a
+  `pragma Inspection_Point` (Ada RM H.3.2) after it, which GNAT turns into an
+  empty `asm` that reads the object. The machine code of GNAT 16.1.0 (Windows
+  on x86-64, macOS on ARM64) and of GNAT Commons 27.0 (Linux on x86-64) has
+  the clearing at each of them. New code that clears a local secret needs one
+  too.
+* **Branches and addresses that depend on secrets.** The code avoids them, but
+  the optimizer may put them back. A program outside the repository ran the
+  library's code on Linux one instruction at a time (`ptrace`) and compared,
+  for twelve secrets of the same length, the addresses of the instructions and
+  those of the memory they use. They were the same for AES, CMAC, GCM, GMAC,
+  CCM, MD4, MD5, SHA-1, SHA-256, SHA-512, the HMACs, PBKDF2, the key
+  derivation, Kerberos' encryption and checksum, and `Constant_Time_Equal`
+  with equal and with different data; it did find an `if`, a table index and a
+  comparison with `=` that were put in to test it. That holds for this
+  compiler, GNAT Commons 27.0, and for these lengths. It is not a proof, and
+  it is no claim about the time that an instruction takes.
+* **The stack check.** Inlining puts one subprogram's frame into another's,
+  so the list of subprograms that must have a static frame no longer matched.
+  `make stack-check` now checks the budget with the build that users get
+  (`--budget`), and the single frames with a second build that has
+  `-fno-inline`, as the build with all contracts has. The largest call is
+  still `Authenticate`, 229,904 bytes (232,880 before).
+
+For a debugger, `gprbuild -P smb.gpr -cargs:Ada -O0 -g` builds the library as
+before: switches after `-cargs:Ada` come last, and the last `-O` counts.
 
 ## SMB 3.1.1 negotiate contexts (#120)
 
@@ -763,8 +802,9 @@ opens a received one. It is a stateless SPARK unit, like
 * Kerberos is done as [kerberos-design.md](kerberos-design.md) planned it.
   "Later" there lists what could follow.
 * Faster transfers come before the next feature, by the maintainer's decision
-  of 2026-12-31. [AES](#aes-on-four-blocks-at-once-191) is done, and that
-  section says what takes the time now.
+  of 2026-12-31. [AES](#aes-on-four-blocks-at-once-191) and
+  [`-O2`](#the-library-is-built-with--o2-192) are done; what the first of
+  these sections says of double signing, CMAC and GHASH still takes the time.
 * The features after it, in the maintainer's order of 2026-11-18: several
   requests in flight, several shares per connection, DFS, share listing
   (DCE/RPC), then the remaining file operations (times and attributes,

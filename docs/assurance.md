@@ -472,7 +472,8 @@ does not make the above bodies formally verified.
   information. Postconditions keep pre-state values as
   `F (State)'Old` rather than `F (State'Old)`, so the runtime check stores a
   function result instead of a copy of the whole engine state; only two-state
-  relations and `State = State'Old` copy it. The check also rejects
+  relations and `State = State'Old` copy it. In a build without inlining,
+  which shows each subprogram's own frame, the check also rejects
   runtime-sized frames in `SMB.Client` and `SMB.Transport` other than those
   sized by host, path, name or exception-message strings: frame-, packet-,
   transfer-, request- and directory-sized buffers there are heap-allocated and
@@ -497,7 +498,10 @@ does not make the above bodies formally verified.
   budget. Timeout/backpressure behavior is tested, not proved.
 * Cryptographic hardness, generated machine code's timing/side-channel resistance,
   secure key erasure, FIPS certification, complete SMB conformance, all servers
-  and all Windows versions/configurations are not established.
+  and all Windows versions/configurations are not established. Where the code
+  sets a key or a password to zero that nothing reads any more, a
+  `pragma Inspection_Point` keeps the optimizer from dropping that, but nothing
+  clears the copies that the compiler makes in registers and stack frames.
 * The SET_INFO coordinator proves bounded disposition/rename body construction,
   signed command-17 request framing, validated response correlation and
   single-use receipt consumption while preserving validated file/directory

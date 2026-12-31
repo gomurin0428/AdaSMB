@@ -271,6 +271,10 @@ make mutation-diff          # 同じことを origin/main から変わった行�
 ライブラリのビルドも同じになります。`spec_test` は仕様パッケージ（`SMB.Spec.*`）
 だけを、公開ベクタと既知の値で動かします。
 
+ライブラリと試験プログラムは `-O2` でコンパイルします。付けないと、署名と暗号化に
+約 3 倍の時間がかかります。デバッガーで追うときは
+`gprbuild -P smb.gpr -cargs:Ada -O0 -g` でビルドしてください。
+
 `make mutation` は [AdaMutant](https://github.com/gomurin0428/AdaMutant) で
 試験と証明を検査します。AdaMutant と GNATprove は `PATH` に置きます（AdaMutant は
 `ADAMUTANT=` でも指定できます）。AdaMutant は Alire でビルドします（`alr build`。

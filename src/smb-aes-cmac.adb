@@ -103,6 +103,7 @@ package body SMB.AES.CMAC is
    begin
       Tag := Final_Tag (Context);
       Context := Cleared;
+      pragma Inspection_Point (Context);  --  or -O2 may drop the wipe
    end Finish;
 
    function MAC (Key : Key_128; Message : SMB.Bytes) return Tag_128 is

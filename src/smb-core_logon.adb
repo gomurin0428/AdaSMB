@@ -81,6 +81,7 @@ package body SMB.Core_Logon is
    is
    begin
       Data := (others => 0);
+      pragma Inspection_Point (Data);  --  or -O2 may drop the wipe
    end Erase;
 
    procedure Take_Response

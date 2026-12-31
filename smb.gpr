@@ -23,7 +23,7 @@ library project SMB is
 
    package Compiler is
       for Default_Switches ("Ada") use
-        ("-gnat2022", "-gnatW8", "-gnata", "-gnatwa", "-gnatwJ");
+        ("-O2", "-gnat2022", "-gnatW8", "-gnata", "-gnatwa", "-gnatwJ");
       case Contract_Checks is
          when "proved" =>
             for Local_Configuration_Pragmas use "contracts.adc";

@@ -5,6 +5,10 @@ Reads the GCC call-graph files written by `-fcallgraph-info=su` (see
 `make stack-check`) and sums the largest static frame chain below every public
 SMB.Client subprogram. GNAT runtime frames and indirect calls (the entropy
 callback) are not in the graph and are not counted.
+
+It then checks the frames of single subprograms, for which the build needs
+`-fno-inline`: inlining puts the frame of one subprogram into another's.
+`--budget` leaves that out, for the library as it is built for its users.
 """
 
 import re
@@ -14,8 +18,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 # --all-contracts: the build that checks every contract at run time
 # (ADASMB_CONTRACT_CHECKS=all), whose postconditions keep 'Old copies.
-ARGUMENTS = [argument for argument in sys.argv[1:] if argument != "--all-contracts"]
+ARGUMENTS = [argument for argument in sys.argv[1:] if not argument.startswith("--")]
 ALL_CONTRACTS = "--all-contracts" in sys.argv[1:]
+BUDGET_ONLY = "--budget" in sys.argv[1:]
 OBJ = Path(ARGUMENTS[0]) if ARGUMENTS else ROOT / "build/obj/stack-usage"
 # Static stack budget per public call.
 STATIC_BUDGET = 256 * 1024
@@ -164,8 +169,10 @@ def runtime_sized(kind):
 
 
 seen = set()
-for title, frame in sorted(frames.items()):
-    key = (frame["file"], frame["name"])
+for title, frame in sorted(frames.items()) if not BUDGET_ONLY else ():
+    # The optimizer's copies of a subprogram for certain callers have names
+    # like CHECK_HANDLE.CONSTPROP.
+    key = (frame["file"], frame["name"].split(".")[0])
     seen.add(key)
     if frame["file"] in IO_UNITS and runtime_sized(frame["kind"]) \
             and key not in DYNAMIC_ALLOWED:
@@ -178,9 +185,8 @@ for title, frame in sorted(frames.items()):
     if key in STATIC_REQUIRED and runtime_sized(frame["kind"]):
         failures.append(
             f"packet-sized stack frame in {key[0]}: {key[1]} ({frame['kind']})")
-for key in sorted(STATIC_REQUIRED - seen):
-    failures.append(f"expected subprogram not in call graph: {key[0]}: {key[1]}")
-for key in sorted(LIBRARY_STATIC_REQUIRED - seen):
+for key in sorted((STATIC_REQUIRED | LIBRARY_STATIC_REQUIRED) - seen) \
+        if not BUDGET_ONLY else ():
     failures.append(f"expected subprogram not in call graph: {key[0]}: {key[1]}")
 
 if failures:
