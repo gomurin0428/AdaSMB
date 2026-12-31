@@ -46,7 +46,8 @@ import time
 from kerberos_integration import (
     CLIENT, EXPIRED, FORBIDDEN, SERVER_ERROR, client_environment, compare, failed, refused,
     run_client)
-from windows_integration import CIPHERS, NTLM_SETTINGS, another_server, new_password
+from ntlm_integration import another_server
+from windows_integration import CIPHERS, NTLM_SETTINGS, new_password
 
 INTEGRATION_CLIENT = CLIENT.with_name(CLIENT.name.replace("kerberos", "integration"))
 SETUP = pathlib.Path(__file__).with_name("windows_dc")

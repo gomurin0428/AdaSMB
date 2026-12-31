@@ -41,9 +41,11 @@ SMB パケットを生成するだけのサンプルではなく、NTLMv2 と Ke
 * ログオンは、どのサーバー宛てかを伝えます。`cifs/` と、`Connect` に渡した
   ホスト名の組です。NTLMv2 では、Windows サーバーがこれを確かめる設定に
   できます（`SmbServerNameHardeningLevel` が 1 か 2）。ほかのサーバー宛ての
-  ログオンを中継されないためです。そのサーバーは自分の名前とアドレスだけを
-  受け入れ、別名は拒否します。別名で接続するときは、`Service_Host` に
-  サーバーの本来の名前を指定してください。
+  ログオンを中継されないためです。そのサーバーは、自分のコンピューター名と
+  アドレスを受け入れ、別名は拒否します。ドメインに参加していないサーバーは、
+  自分の DNS 名も拒否しました。そうした名前で接続するときは、`Service_Host` に
+  コンピューター名を指定してください。ドメインに参加しているサーバーでは、
+  まだ試していません。
 * Kerberos は Active Directory ドメインのアカウントに、ユーザー名と
   パスワードでログオンします。ユーザー名は、アカウントの名前でも
   ユーザープリンシパル名（`alice@example.com`）でも構いません。チケットは
@@ -228,6 +230,7 @@ make build                  # 静的ライブラリ build/lib/libsmb.a
 make test                   # 暗号、wire、UTF-8/UTF-16、SPNEGO のテストと spec_test
 make unicode-test           # Python 標準 codec との Unicode 全スカラー差分試験
 make ntlm-test              # NTLM challenge と認証出力の差分試験
+make ntlm-client-test       # Python のサーバーを相手に、ソケット経由で Authenticate を試験
 make crypto-test            # OpenSSL / Python と hash・HMAC の差分試験
 make aes-test               # Python の cryptography と AES-128・AES-256 の差分試験
 make cmac-test              # Python の cryptography と AES-128-CMAC の差分試験
@@ -416,6 +419,12 @@ KDC とサーバーをこのマシンのポートで待ち受けさせ、
 正常なログオンのほか、KDC・サーバー・ネットワークの失敗の仕方ごとに 1 つ
 ずつログオンし、呼び出し側が受け取るメッセージも確かめます。
 
+`make ntlm-client-test`
+（[`tests/ntlm_integration.py`](tests/ntlm_integration.py)）は、同じように
+`SMB.Client.Authenticate` を呼び出します。サーバーはパスワードを知っていて、
+challenge への応答の全体を、どのサーバー宛てのログオンかも含めて、Python の
+計算と比較します。サーバーが拒否するログオンも試します。
+
 example はホスト、share、パスを引数に取れますが、パスワードを引数に
 取りません。`SMB_USER`、`SMB_DOMAIN`、`SMB_PASSWORD` 環境変数を使います。
 `SMB_REALM` に Active Directory ドメインの DNS 名を設定すると、NTLMv2 ではなく
@@ -498,8 +507,9 @@ Alire 2.1.1 で GNAT 16.1.0・gprbuild 26.0.1・gnatprove 16.1.0 を導入しま
 * `ci.yml`（main への push、pull request、手動実行。文書だけの変更では
   動きません）
   * Linux: `make check`（`stack-check` を含む）、`make test`、各照合試験、
-    `make transport-test`、`make kerberos-client-test`、使い捨ての VM 上での
-    Samba 統合試験と、Samba のドメインコントローラーへの Kerberos ログオン
+    `make transport-test`、`make ntlm-client-test`、`make kerberos-client-test`、
+    使い捨ての VM 上での Samba 統合試験と、Samba のドメインコントローラーへの
+    Kerberos ログオン
   * Windows: 警告をエラー扱いにしたビルド、ソース・スタック検査、単体試験、
     ランナー自身の SMB サーバーに対する統合試験（cipher をネゴシエーション
     した SMB 3.1.1、同じ設定で AES-GMAC 署名を許可した場合、SMB 2.1、続いて
@@ -507,7 +517,7 @@ Alire 2.1.1 で GNAT 16.1.0・gprbuild 26.0.1・gnatprove 16.1.0 を導入しま
     cipher にして暗号化を必須にした場合。最初の 1 つ以外は NTLM の署名を必須に
     する）、どのサーバー宛てかを確かめるようにした同じサーバーへのログオン、
     試験が自分で作ったチケットでの同じサーバーへの Kerberos ログオン、
-    各照合試験、TCP 転送試験、Kerberos クライアントの試験
+    各照合試験、TCP 転送試験、NTLM と Kerberos のクライアントの試験
   * macOS（ARM64）: 警告をエラー扱いにしたビルド
   * pull request のみ: 証明キャッシュへの全体証明（通らなければ失敗）の後、
     その pull request が変えた `src/*.adb` の行に対する、試験と証明による

@@ -691,8 +691,8 @@ package body SMB.Client is
      ("unsigned authentication failure: unverified peer NTSTATUS"
       & SMB.DWord'Image (Status)
       & (if Status = SMB.Status_Access_Denied
-         then ": access denied, perhaps because the server does not have the "
-           & "name " & Server
+         then ": access denied, perhaps because the server refuses the name "
+           & Server
          else ""));
 
    procedure Authenticate_Internal

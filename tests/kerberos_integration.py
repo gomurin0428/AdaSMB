@@ -140,6 +140,7 @@ class SMBServer:
                 response = response_with(parts)
                 keys = session_keys(self.dialect, "No_Cipher", parts["key"],
                                     preauth_hash(bytes(64), parts["messages"]))
+                messages += [request, response]
             else:
                 if (request != self.signed(keys, request)
                         or int.from_bytes(request[40:48], "little") != session_id):

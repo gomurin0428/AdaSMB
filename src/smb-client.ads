@@ -56,10 +56,11 @@ package SMB.Client is
    --  The logon says for which server it is meant: cifs/Service_Host, by
    --  default the Host given to Connect. A Windows server can check that
    --  (SmbServerNameHardeningLevel), so that nobody can pass on to it a logon
-   --  that was meant for another server. It then takes its own names and
-   --  addresses, but refuses an alias with STATUS_ACCESS_DENIED. When Host is
-   --  one, Service_Host is the server's real name, which must come from
-   --  somebody whom the caller trusts.
+   --  that was meant for another server. It then takes its computer name and
+   --  its addresses, but refuses an alias with STATUS_ACCESS_DENIED, and
+   --  without a domain it refused its DNS name, too. For such a Host,
+   --  Service_Host is the computer name, which must come from somebody whom
+   --  the caller trusts.
    procedure Authenticate
      (Client : in out Connection;
       User, Password : String;

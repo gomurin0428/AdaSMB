@@ -21,7 +21,7 @@ PROOF_REPORT ?= all
 # Source files to prove alone (gnatprove -u); the whole project when empty.
 PROOF_UNITS ?=
 
-.PHONY: all build test integration transport-test unicode-test ntlm-test crypto-test aes-test cmac-test ccm-test gcm-test kdf-test sha1-test kerberos-crypto-test kerberos-message-test kerberos-exchange-test kerberos-logon-test kerberos-client-test signing-test clock-test check stack-check clean example prove mutation mutation-diff
+.PHONY: all build test integration transport-test unicode-test ntlm-test crypto-test aes-test cmac-test ccm-test gcm-test kdf-test sha1-test kerberos-crypto-test kerberos-message-test kerberos-exchange-test kerberos-logon-test ntlm-client-test kerberos-client-test signing-test clock-test check stack-check clean example prove mutation mutation-diff
 
 all: build
 
@@ -96,6 +96,10 @@ kerberos-exchange-test:
 kerberos-logon-test:
 	$(GPRBUILD) -p -P smb_tests.gpr kerberos_probe.adb
 	$(PYTHON) tests/kerberos_logon_conformance.py
+
+ntlm-client-test:
+	$(GPRBUILD) -p -P smb_tests.gpr kerberos_client.adb
+	$(PYTHON) tests/ntlm_integration.py
 
 kerberos-client-test:
 	$(GPRBUILD) -p -P smb_tests.gpr kerberos_client.adb

@@ -4605,7 +4605,8 @@ tests:
   names, the refusal of NTLM and a Kerberos logon beside it, a ticket that ends,
   after which the client logs on again, a clock that is eleven hours slow, and a
   domain that requires FAST. CI does not run it. Its four logons with an `@` in
-  the user's name came later and have not been run.
+  the user's name and its three with NTLM for a named server came later and have
+  not been run.
 
 ## The server's name in the NTLMv2 logon (`SMB.Core_Auth`)
 
@@ -4625,16 +4626,20 @@ Assume`. They cover run-time errors and bounds, and that a failure leaves
 neither a token nor a key. What the answer says is not proved but tested:
 
 * `ntlm_av_conformance.py` compares the whole answer and the session key with
-  Python's, now in 364 fixtures (728 with other array bounds). New are a
-  challenge that names a server itself, in every order of the pairs, hosts of
-  one to 255 bytes with characters of up to four bytes, answers of exactly
-  65,535 bytes and of one more, and hosts that cannot be used. A third
-  sensitivity check gives the probe another host. `ntlm_challenge_fields.py`
-  has 5,902 fixtures (11,804).
+  Python's, now in 365 fixtures (730 with other array bounds), of which 156 are
+  refusals. New are a challenge that names a server itself, before or after the
+  other names and with the time and the flags in every order, hosts of one to
+  255 bytes with characters of up to four bytes, answers of exactly 65,535 bytes
+  and of one more, and hosts that cannot be used. A third sensitivity check
+  gives the probe another host. `ntlm_challenge_fields.py` has 5,902 fixtures
+  (11,804).
 * `test_suite` has the known answer again with the name, 296 bytes and the key,
   from the Python reference, which also gives the old answer without a name.
   It checks the limits of `Validate_Credentials`, `Authenticate` and
   `Prepare_Authenticate`, and that nothing stays in an output that is too small.
+* `ntlm_integration.py` is new: `SMB.Client.Authenticate` over sockets, with a
+  server in Python that compares the whole answer, for the host, for
+  `Service_Host` and with a server that refuses the logon.
 * `windows_integration.py` passed on Windows Server 2025 (the CI runner) and on
   Windows 11 Enterprise 24H2 (build 26100.9974, in Windows Sandbox), neither in
   a domain: with `SmbServerNameHardeningLevel` 0, 1 and 2 the server takes a

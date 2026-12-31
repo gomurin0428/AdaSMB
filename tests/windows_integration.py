@@ -48,6 +48,7 @@ import tempfile
 import kerberos_integration as kerberos
 from kerberos_crypto_conformance import string_to_key
 from kerberos_kdc import HOUR, KDC, MINUTE, Account, new_user
+from ntlm_integration import another_server
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -58,7 +59,6 @@ SHARE = "adasmb_test"
 CLIENT = ROOT / "build" / "bin" / "integration_client.exe"
 NTLM_SETTINGS = r"HKLM:\SYSTEM\CurrentControlSet\Control\Lsa\MSV1_0"
 CIPHERS = ("AES_128_GCM", "AES_128_CCM", "AES_256_GCM", "AES_256_CCM")
-ACCESS_DENIED = 0xC0000022
 
 
 def powershell(script: str, env: dict[str, str] | None = None) -> None:
@@ -147,14 +147,6 @@ def log_on(label: str, password: str, wanted: dict[str, str], **variables: str) 
         "DIALECTS": "311", **variables})
     kerberos.compare(label, found, wanted)
     print(f"Windows SMB server, {label}: passed", flush=True)
-
-
-def another_server(name: str) -> dict[str, str]:
-    """What the client says when a server refuses a logon that is meant for this one"""
-    return kerberos.failed(
-        f"unsigned authentication failure: unverified peer NTSTATUS {ACCESS_DENIED}: access"
-        f" denied, perhaps because the server does not have the name {name}",
-        refusal=ACCESS_DENIED)
 
 
 def check_server_names(password: str) -> None:

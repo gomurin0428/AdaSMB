@@ -61,8 +61,15 @@ def wrap_challenge(raw: bytes) -> bytes:
                         + tlv(0xA2, tlv(4, raw))))
 
 
+def mechanism_mic(key: bytes, direction: str) -> bytes:
+    """The mechListMIC for a list with only NTLM (MS-NLMP 3.4.5.2 and 3.4.4.2)"""
+    signing_key = hashlib.md5(key + f"session key to {direction} signing key magic constant\0".encode()).digest()
+    return b"\x01\0\0\0" + mac(signing_key, EOL + bytes.fromhex("300c060a2b06010401823702020a"))[:8] + EOL
+
+
 def expected_auth(raw: bytes, pairs: list[tuple[int, bytes]], clock: int,
-                  server_flags: int = FLAGS, host: str | None = HOST) -> tuple[bytes, bytes]:
+                  server_flags: int = FLAGS, host: str | None = HOST,
+                  nonce: bytes = NONCE) -> tuple[bytes, bytes]:
     response_key = mac(md4("Password".encode("utf-16le")), "USERDomain".encode("utf-16le"))
     if response_key.hex() != "0c868a403bfd7a93a3001ef22ef02e3f":
         raise AssertionError("NTLMv2 reference key known-answer mismatch")
@@ -75,10 +82,10 @@ def expected_auth(raw: bytes, pairs: list[tuple[int, bytes]], clock: int,
     if host is not None:
         normalized.append((9, f"cifs/{host}".encode("utf-16le")))
     target_info = b"".join(av(kind, value) for kind, value in normalized) + EOL
-    blob = b"\x01\x01" + b"\0" * 6 + timestamp + NONCE + b"\0" * 4 + target_info + EOL
+    blob = b"\x01\x01" + b"\0" * 6 + timestamp + nonce + b"\0" * 4 + target_info + EOL
     proof = mac(response_key, CHALLENGE + blob)
     key = mac(response_key, proof)
-    lm = b"\0" * 24 if 7 in values else mac(response_key, CHALLENGE + NONCE) + NONCE
+    lm = b"\0" * 24 if 7 in values else mac(response_key, CHALLENGE + nonce) + nonce
     fields = [lm, proof + blob, DOMAIN, "USER".encode("utf-16le"), b"", b""]
     type3 = bytearray(88)
     type3[:12] = b"NTLMSSP\0" + struct.pack("<I", 3)
@@ -87,8 +94,7 @@ def expected_auth(raw: bytes, pairs: list[tuple[int, bytes]], clock: int,
         struct.pack_into("<HHI", type3, position, len(field), len(field), len(type3))
         type3.extend(field)
     type3[72:88] = mac(key, TYPE1 + raw + type3)
-    signing_key = hashlib.md5(key + b"session key to client-to-server signing key magic constant\0").digest()
-    mic = b"\x01\0\0\0" + mac(signing_key, EOL + bytes.fromhex("300c060a2b06010401823702020a"))[:8] + EOL
+    mic = mechanism_mic(key, "client-to-server")
     return key, tlv(0xA1, tlv(0x30, tlv(0xA2, tlv(4, type3)) + tlv(0xA3, tlv(4, mic))))
 
 
@@ -147,6 +153,7 @@ def fixtures() -> list[tuple[str, str]]:
           (7, bytes.fromhex("0807060504030201"))])
     good("zero channel binding", names + [(10, b"\0" * 16)])
     good("zero channel binding before the names", [(10, b"\0" * 16)] + names)
+    good("zero channel binding after the flags", baseline + [(10, b"\0" * 16)])
     for kind, value in ((8, b"\x11" * 48), (11, b"ab"), (0xFFFF, b"")):
         good("other AV passed through", names + [(kind, value)])
     # AUTHENTICATE tokens whose DER lengths run through 255 and 256.

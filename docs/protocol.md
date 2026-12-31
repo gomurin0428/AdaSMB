@@ -224,10 +224,12 @@ Type 3 の target info には、接続先の名前（MsvAvTargetName、AvId 9）
 
 これを確かめる Windows サーバー（`SmbServerNameHardeningLevel` が 1 か 2）は、
 コンピューター名、`localhost`、自分の IP アドレスを、大文字と小文字を区別せずに
-受け入れます。それ以外の名前は STATUS_ACCESS_DENIED で拒否し、0x4 が立って
-いれば正しい名前でも拒否します。名前のないログオンを受け入れるのは 1 だけです。
-別名は、サーバーの `SrvAllowedServerNames` に登録すると受け入れます。以上は、
-ドメインに参加していない Windows 11 24H2 で確かめました。
+受け入れます。名前の後ろに 2 つ目の `/` があれば、そこから後は無視します。
+それ以外の名前は、DHCP から受け取った自分の DNS 名も含めて
+STATUS_ACCESS_DENIED で拒否し、0x4 が立っていれば正しい名前でも拒否します。
+名前のないログオンを受け入れるのは 1 だけです。別名は、サーバーの
+`SrvAllowedServerNames` に登録すると受け入れます。以上は、ドメインに参加して
+いない Windows 11 24H2 で、そのマシン自身から接続して確かめました。
 
 `NTLMSSP_REQUEST_TARGET` が解除されている場合、TargetName の長さ・最大長・
 オフセットは仕様に従って無視し、名前を読み取りません。設定されている場合は
