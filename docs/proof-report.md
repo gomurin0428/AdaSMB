@@ -4720,27 +4720,27 @@ read in the disassembly, and that it still takes no branch and no address from
 a secret was seen by running it step by step; the handover says with which
 compilers.
 
-## GHASH with integer multiplications (`SMB.AES.GCM`)
+## GHASH from precomputed multiples (`SMB.AES.GCM`)
 
-GHASH multiplies in GF(2^128) with integer multiplications of 64-bit words
-now, and no longer bit by bit; the handover explains how. The contracts of
-`SMB.AES.GCM` are the same: run-time safety, and only zeros in `Data` when
-`Open` rejects a tag. GNATprove 16.1.0 on Windows proved the unit's 177 checks
-in 32 seconds, with nothing justified and no `pragma Assume`.
+GHASH adds up multiples of the hash subkey that it computes once per call, and
+no longer makes each of them anew for every block; the handover explains why.
+The contracts of `SMB.AES.GCM` are the same: run-time safety, and only zeros in
+`Data` when `Open` rejects a tag. GNATprove 16.1.0 on Windows proved the unit's
+164 checks in 20 seconds, with nothing justified and no `pragma Assume`.
 
 That the product is the right one is tested, not proved. `gcm_conformance.py`
-compares 909 messages with `cryptography`'s `AESGCM` and 368 with its AES-GMAC,
-and `signing_conformance.py` compares whole signed messages. How much those
-messages would notice was tried with 332 single mistakes in the new code that
-compile: another constant, operand, operator or mask, or a term left out.
-`gcm_conformance.py` finds 321 of them. The other 11 change no result: they
-make an `or` of words without a common bit an `xor`, or add to a mask a bit
-that the shift beside it drops.
+compares 909 messages with `cryptography`'s `AESGCM`, and 368 GMACs with its tag
+for a message without data; `signing_conformance.py` compares whole signed
+messages. How much those messages would notice was tried with 568 single
+mistakes in the new code that compile: another constant, index, shift, operand
+or operator, or a term left out. `gcm_conformance.py` finds 562 of them. The
+other six change no result: three make an `or` of words without a common bit
+an `xor`, two loosen a precondition that every caller meets, and one shifts a
+sign bit by 32 places instead of 31.
 
 At `-O2` on Linux (GNAT Commons 27.0), GMAC and GCM ran the same instructions
 on the same addresses for twelve keys, nonces and messages of one length, as
-in the entry above. The time that a multiplication takes is up to the
-processor.
+in the entry above.
 
 ## GNATprove 16.1.0
 
@@ -4887,9 +4887,10 @@ bytes, down through `Absorb_AAD` into AES's S-box. Sealing 64 KiB takes about
 postcondition states. Associated data and data may each be up to
 `Maximum_Frame_Size`. GHASH multiplies in GF(2^128) bit by bit on two 64-bit
 words (algorithm 1 of the standard); adding a term and reducing by R use
-masks made from a bit. That no branch or table index depends on the key,
-the data or the tag is a coding rule, not a proved property. Nothing in the
-library calls the package yet.
+masks made from a bit. (Since #193 it adds up precomputed multiples, see
+above.) That no branch or table index depends on the key, the data or the tag
+is a coding rule, not a proved property. Nothing in the library calls the
+package yet.
 
 ```sh
 gnatprove -P proof.gpr -u smb-aes-gcm.adb --mode=all --level=2 --proof=progressive --report=fail --checks-as-errors=on --prover=cvc5,z3,altergo -j4

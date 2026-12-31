@@ -124,7 +124,7 @@ of date.
 | after 0.5.0 | The NTLMv2 logon says for which server it is meant | merged (#190) |
 | after 0.5.0 | AES on four blocks at once: signing and encrypting take a tenth of the time | merged (#191) |
 | after 0.5.0 | The library is built with `-O2`: requests take a third of the time | merged (#192) |
-| after 0.5.0 | GHASH with integer multiplications: AES-GCM takes three fifths of the time | merged (#193) |
+| after 0.5.0 | GHASH from precomputed multiples: AES-GCM takes three fifths of the time | merged (#193) |
 
 * Mutation testing: [AdaMutant](https://github.com/gomurin0428/AdaMutant)
   came in with #103. The first full run over `src/*.adb` was triaged in
@@ -594,46 +594,44 @@ last, and the last `-O` counts. Building `smb.gpr` alone that way does not
 last: gprbuild 26 compiles the library again with `-O2` when the caller's
 project is built without them.
 
-## GHASH with integer multiplications (#193)
+## GHASH from precomputed multiples (#193)
 
-GHASH multiplies by the hash subkey in GF(2^128) once for every 16 bytes. It
-did so bit by bit, with 128 masked steps, and took more than half of AES-GCM's
-time. Now the product comes from integer multiplications of 64-bit words, the
-method of BearSSL's `ghash_ctmul64` by T. Pornin.
+GHASH multiplies by the hash subkey in GF(2^128) once for every 16 bytes. The
+product is a sum of multiples of the subkey, times x^0 to x^127, one for each
+bit that is set in the block. Each multiple was made anew for every block, one
+after the other, and that took more than half of AES-GCM's time. Now
+`Multiples_Of` makes the 128 multiples once per call, and `Multiply` only adds
+them up.
 
-* An integer multiplication adds the shifted copies that the product of two
-  polynomials over GF(2) xors, so only its carries are wrong. `Low_Terms`
-  splits each word into four that hold every fourth bit. At most 15 bits then
-  meet at one place of a product, their carries stay in the three places above
-  it, and a mask drops those. (From place 60 on 16 bits can meet, but their
-  carry leaves the word.)
-* A multiplication in Ada returns the lower half of the product. The upper half
-  is, mirrored, the lower half of the product of the mirrored words, so a
-  `Factor` has each word and its mirror image.
-* Karatsuba's method makes three products of 64-bit words out of four. Each of
-  them takes 32 integer multiplications, so a block takes 96. The reduction
-  uses x^128 = 1 + x + x^2 + x^7 twice.
+* `Multiply` reads all of them for every block and takes or drops each with a
+  mask made from the bit, as before. So no table index depends on a secret.
+* The loop goes over the 32 bits of a word and takes one bit of each of the
+  block's four words at a time. The table is laid out for that: the 32-bit
+  words that meet the same word of the block are next to each other. GCC makes
+  vector instructions of it at `-O2`, SSE2 on x86-64 and NEON on ARM64, which
+  every such processor has. `Bit_Mask` takes the bit from a table of constants
+  because SSE2 cannot shift each word by a number of its own; with
+  `Shift_Right (Value, 31 - I)` the loop took almost three times as long.
 * Milliseconds for 960 KiB at `-O2` with GNAT 16.1.0, on the Windows PC and
   on a Mac mini with an Apple M4:
 
   | | Windows | before | Mac | before |
   | --- | --- | --- | --- | --- |
-  | GMAC | 2.7 | 8.6 | 1.6 | 7.2 |
-  | GCM | 8.7 | 14.9 | 7.7 | 13.1 |
+  | GMAC | 2.4 | 8.0 | 2.0 | 7.1 |
+  | GCM | 8.0 | 13.7 | 7.8 | 13.1 |
 
-* **The time of a multiplication** must not depend on the words. It does not on
-  Intel's 64-bit processors since the Core 2 and AMD's since the K8, says
-  [BearSSL's page](https://www.bearssl.org/ctmul.html). ARM's 64-bit
-  processors promise it for a list of instructions, this one (`MADD`) among
-  them, while their DIT bit is set, and for no instruction at all without the
-  bit; nothing here sets it. On a 32-bit processor a 64-bit multiplication
-  takes several instructions or a routine of the compiler, and on some of
-  them its time depends on the words.
+  At `-O0` it takes as long as before (GMAC 20 ms). The table takes 2 KiB of
+  stack, and a message of 104 bytes is not slower for it either.
+* **Integer multiplications** of 64-bit words that hold every fourth bit, as
+  in BearSSL's `ghash_ctmul64`, are equally fast (GMAC 2.4 ms on the PC, 1.6
+  on the Mac). They were tried first and dropped: the time of a multiplication
+  must then not depend on the words, and it does on ARM's Cortex-A53
+  ([arXiv 2311.14246](https://arxiv.org/abs/2311.14246), section 2.1) and on
+  several 32-bit processors
+  ([BearSSL's page](https://www.bearssl.org/ctmul.html)). The code now needs
+  no more of a processor than AES's bit planes do.
 * The comparison step by step, as for `-O2` above, found no branch and no
   address in the new GMAC and GCM that depends on a secret.
-* A table with the 16 multiples of the subkey by four bits, all of them read
-  and masked at each step, would do without multiplications. A prototype took
-  half of the bit-by-bit time on the PC, against a third for this one.
 
 ## SMB 3.1.1 negotiate contexts (#120)
 
@@ -848,7 +846,7 @@ opens a received one. It is a stateless SPARK unit, like
 * Faster transfers come before the next feature, by the maintainer's decision
   of 2026-12-31. [AES](#aes-on-four-blocks-at-once-191),
   [`-O2`](#the-library-is-built-with--o2-192) and
-  [GHASH](#ghash-with-integer-multiplications-193) are done; what the first
+  [GHASH](#ghash-from-precomputed-multiples-193) are done; what the first
   of these sections says of double signing and CMAC still takes the time.
 * The features after it, in the maintainer's order of 2026-11-18: several
   requests in flight, several shares per connection, DFS, share listing
