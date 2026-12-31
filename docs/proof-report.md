@@ -4731,9 +4731,9 @@ The contracts of `SMB.AES.GCM` are the same: run-time safety, and only zeros in
 That the product is the right one is tested, not proved. `gcm_conformance.py`
 compares 909 messages with `cryptography`'s `AESGCM`, and 368 GMACs with its tag
 for a message without data; `signing_conformance.py` compares whole signed
-messages. How much those messages would notice was tried with 568 single
+messages. How much those messages would notice was tried with 566 single
 mistakes in the new code that compile: another constant, index, shift, operand
-or operator, or a term left out. `gcm_conformance.py` finds 562 of them. The
+or operator, or a term left out. `gcm_conformance.py` finds 560 of them. The
 other six change no result: three make an `or` of words without a common bit
 an `xor`, two loosen a precondition that every caller meets, and one shifts a
 sign bit by 32 places instead of 31.
