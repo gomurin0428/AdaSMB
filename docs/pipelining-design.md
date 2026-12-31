@@ -1,8 +1,8 @@
 # Several requests in flight: design
 
 This is the design of READs and WRITEs that are under way at the same time. It
-was written on 2027-01-01 and waits for the maintainer's approval. Nothing of
-it is implemented yet.
+was written on 2027-01-01, and the maintainer approved it on that day. How far
+its [phases](#phases) are is in [handover.md](handover.md).
 
 ## Why
 
