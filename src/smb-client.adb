@@ -876,9 +876,11 @@ package body SMB.Client is
      ": the domain controllers' clocks differ";
 
    --  What a KRB-ERROR means to somebody who has to repair it, if that is
-   --  known
+   --  known. Windows and Samba say with an NTSTATUS which of several reasons
+   --  the KDC has.
    function Meaning
      (Code : Natural;
+      Status : SMB.DWord;
       Stage : SMB.Core_KDC.Stage;
       Service, Realm : String) return String is
      (case Stage is
@@ -893,22 +895,43 @@ package body SMB.Client is
                when others => ""),
          when SMB.Core_KDC.Service_Request =>
            (case Code is
-               when 7 => ": no account has the name " & Service,
+               when 7 =>
+                 (if Status = 16#C000_0072#
+                  then ": the account of " & Service & " is disabled"
+                  else ": no account has the name " & Service),
+               when 12 => ": a policy of the domain forbids it",
                when 14 => ": the server's account has no AES key",
                when 37 => Different_Clocks,
                when others => ""),
          when others =>
-           (case Code is
-               when 6 => ": unknown user or realm",
-               when 14 => ": the user's account has no AES key",
-               when 18 =>
-                  ": the account is disabled, locked, expired or outside its "
-                  & "logon hours",
-               when 23 => ": the password has expired or must be changed",
-               when 24 => ": wrong password",
-               when 37 => Different_Clocks,
-               when 68 => ": the user belongs to " & Another_Realm (Realm),
-               when others => ""));
+           (case Status is
+               when 16#C000_006F# =>
+                  ": the account may not log on at this time",
+               when 16#C000_0071# => ": the password has expired",
+               when 16#C000_0072# => ": the account is disabled",
+               when 16#C000_0193# => ": the account has expired",
+               when 16#C000_0224# => ": the password must be changed",
+               when 16#C000_0234# => ": the account is locked out",
+               when 16#C000_02FA# => ": the account needs a smart card",
+               when others =>
+                 (case Code is
+                     when 6 => ": unknown user or realm",
+                     when 12 =>
+                        ": a policy of the domain forbids it, such as one "
+                        & "that requires FAST",
+                     when 14 => ": the user's account has no AES key",
+                     when 18 =>
+                        ": the account is disabled, locked, expired or "
+                        & "outside its logon hours",
+                     when 23 =>
+                        ": the password has expired or must be changed",
+                     when 24 => ": wrong password",
+                     when 37 => Different_Clocks,
+                     when 68 =>
+                       (if Realm = "" then ": it does not serve this realm"
+                        else ": the user belongs to "
+                          & Another_Realm (Realm)),
+                     when others => "")));
 
    --  Raises the exception for a failed step of a Kerberos logon to Service.
    procedure Require_Progress
@@ -916,6 +939,7 @@ package body SMB.Client is
    is
       Stage : constant SMB.Core_KDC.Stage := SMB.Core_KDC.Stage_Of (Exchange);
       Code : constant Natural := SMB.Core_KDC.Error_Code (Exchange);
+      Status : constant SMB.DWord := SMB.Core_KDC.Error_Status (Exchange);
       Realm : constant String := SMB.Core_KDC.Named_Realm (Exchange);
       Peer : constant String :=
         (if Stage = SMB.Core_KDC.Logon then "the server" else "the KDC");
@@ -931,7 +955,7 @@ package body SMB.Client is
             raise SMB.Authentication_Error with
               (if Code = 0 then Peer & " refused the logon"
                else "Kerberos error" & Natural'Image (Code) & " from " & Peer
-                 & Meaning (Code, Stage, Service, Realm));
+                 & Meaning (Code, Status, Stage, Service, Realm));
          when SMB.Core_KDC.Other_Realm =>
             raise SMB.Authentication_Error with
               (if Stage = SMB.Core_KDC.Service_Request
@@ -1044,7 +1068,9 @@ package body SMB.Client is
             Clear_State (Client);
             Client.Kerberos_Error :=
               SMB.Core_KDC.Error_Code (Exchange.Item.all);
-            Client.Unverified_Authentication_Status := Refusal;
+            Client.Unverified_Authentication_Status :=
+              (if Refusal /= 0 then Refusal
+               else SMB.Core_KDC.Error_Status (Exchange.Item.all));
             if Ada.Exceptions.Exception_Identity (E) in
                  SMB.Authentication_Error'Identity
                  | SMB.Protocol_Error'Identity

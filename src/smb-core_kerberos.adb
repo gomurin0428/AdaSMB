@@ -1,3 +1,5 @@
+with SMB.Core_Wire;
+
 package body SMB.Core_Kerberos is
    pragma SPARK_Mode (On);
 
@@ -27,6 +29,9 @@ package body SMB.Core_Kerberos is
    Time_Method : constant := 2;
    Key_Description_Method : constant := 19;
    Confirmation_Method : constant := 149;
+
+   --  KERB_ERR_TYPE_EXTENDED (MS-KILE 2.2.2)
+   Extended_Error : constant := 3;
 
    function Type_Number (Kind : Crypto.Encryption_Type) return Natural is
      (if Kind = Crypto.AES_128 then 17 else 18);
@@ -161,19 +166,36 @@ package body SMB.Core_Kerberos is
       return Result;
    end Secret_Field;
 
+   --  The NTSTATUS at the start of a KERB-EXT-ERROR (MS-KILE 2.2.1), if that
+   --  is what the KERB-ERROR-DATA with these Fields has, otherwise 0
+   function Extended_Status
+     (Data : SMB.Bytes; Fields : DER.Part) return SMB.DWord
+     with Pre => DER.Is_Message (Data) and then DER.Inside (Fields, Data)
+   is
+      Value : constant DER.Part :=
+        DER.Field (Data, Fields, 2, DER.Octet_String_Tag);
+   begin
+      return
+        (if Number_Field (Data, Fields, 1) = Extended_Error
+           and then Value.Length = 12
+         then SMB.Core_Wire.Encoded_U32 (Data, Value.First) else 0);
+   end Extended_Status;
+
    function Read_Error
      (Data : SMB.Bytes; Within : DER.Part) return Error_Message
    is
       Fields : constant DER.Part := Message (Data, Within, Error_Reply);
+      Details : constant DER.Part := DER.Element
+        (Data, DER.Field (Data, Fields, 12, DER.Octet_String_Tag),
+         DER.Sequence_Tag);
    begin
       return
         (Code => Number_Field (Data, Fields, 6),
+         Nt_Status => Extended_Status (Data, Details),
          Server_Time => Time_Field (Data, Fields, 4),
          Client_Realm =>
            DER.Field (Data, Fields, 7, DER.General_String_Tag),
-         Methods => DER.Element
-           (Data, DER.Field (Data, Fields, 12, DER.Octet_String_Tag),
-            DER.Sequence_Tag));
+         Methods => Details);
    end Read_Error;
 
    function Read_Reply

@@ -31,7 +31,7 @@ import tempfile
 import time
 
 from kerberos_integration import (
-    CLIENT, DISABLED, EXPIRED, compare, failed, refused, run_client)
+    CLIENT, EXPIRED, compare, failed, refused, run_client)
 from windows_integration import populate
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -186,8 +186,9 @@ def check_names_and_errors(password: str) -> None:
          {"HOST": "127.0.0.1"}),
         ("a server without AES", refused(14, "the server's account has no AES key"),
          {"SERVICE_HOST": "old.adasmb.test"}),
-        ("disabled", refused(18, DISABLED), {"USER": "disabled"}),
-        ("a new password is due", refused(23, "the password has expired or must be changed"),
+        ("disabled", refused(18, "the account is disabled", status=0xC0000072),
+         {"USER": "disabled"}),
+        ("a new password is due", refused(23, "the password must be changed", status=0xC0000224),
          {"USER": "newcomer"}),
         ("wrong password", refused(24, "wrong password"), {"PASSWORD": "wrong"}),
         ("NTLM", failed("unsigned authentication failure: unverified peer NTSTATUS "

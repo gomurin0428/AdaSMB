@@ -47,7 +47,8 @@ package SMB.Core_KDC is
       Other_Realm,       --  the KDC answers for Named_Realm, or at the stage
                          --  Service_Request, the server belongs to it
       Other_User,        --  the KDC answers for another user
-      No_AES_Key,        --  the KDC describes no key for AES
+      No_AES_Key,        --  the KDC describes no key for AES, or encrypts
+                         --  its answer with something else
       Iterations,        --  too few or too many for the password's key
       Not_Decrypted,     --  not encrypted under the right key
       Mismatched,        --  not the answer to this request
@@ -70,6 +71,10 @@ package SMB.Core_KDC is
    --  The number of the KRB-ERROR that refused the last request (RFC 4120
    --  7.5.9), otherwise 0.
    function Error_Code (Item : Exchange) return Natural;
+
+   --  The NTSTATUS with which the KDC explains that error, otherwise 0. It
+   --  tells the reasons apart that share one number, such as 18.
+   function Error_Status (Item : Exchange) return SMB.DWord;
 
    --  With Other_Realm that realm, and with Refused and error 68 the one to
    --  which the KDC refers the user, if it is visible ASCII, otherwise empty.
@@ -162,6 +167,7 @@ private
       Problem : Failure := None;
       Waiting : Boolean := False;
       Code : Natural := 0;
+      Nt_Status : SMB.DWord := 0;
 
       User : SMB.Bytes (0 .. User_Length'Last - 1) := (others => 0);
       User_Size : User_Length := 0;

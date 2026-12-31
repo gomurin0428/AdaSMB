@@ -186,13 +186,14 @@ procedure Kerberos_Probe is
            Time - Time mod SMB.Core_Clock.Ticks_Per_Second, "time");
    end Check_Time_Text;
 
-   --  E message code time realm (- | kind salt iterations)
+   --  E message code status time realm (- | kind salt iterations)
    procedure Check_Error is
       Data : constant SMB.Bytes := Hex (Field);
       Message : constant Kerberos.Error_Message :=
         Kerberos.Read_Error (Data, DER.Whole (Data));
    begin
       Check_Number (Message.Code, "error code");
+      Check (Message.Nt_Status = SMB.DWord'Value (Field), "error's NTSTATUS");
       Check_Time (Message.Server_Time, "server time");
       Check_Part (Data, Message.Client_Realm, "client realm");
       declare
@@ -362,7 +363,7 @@ procedure Kerberos_Probe is
    end Check_Names;
 
    --  X user password realm host
-   --  {random time request answer time stage failure code realm}* [key]
+   --  {random time request answer time stage failure code status realm}* [key]
    procedure Check_Exchange is
       User : constant String := Text;
       Password : constant String := Text;
@@ -391,6 +392,9 @@ procedure Kerberos_Probe is
          Check
            (KDC.Failure_Of (Item.all) = KDC.Failure'Value (Field), "failure");
          Check_Number (KDC.Error_Code (Item.all), "error code");
+         Check
+           (KDC.Error_Status (Item.all) = SMB.DWord'Value (Field),
+            "error's NTSTATUS");
          Check (KDC.Named_Realm (Item.all) = Text, "named realm");
       end Check_Step;
    begin

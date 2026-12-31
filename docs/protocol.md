@@ -268,9 +268,10 @@ SMB サーバーとのやり取り（`SMB.Core_Logon`）は次のとおりです
 * セッション鍵は AP-REP の subkey、なければクライアントの subkey です。先頭
   16 byte が SMB 2.1 の署名鍵になり、3.1.1 の署名鍵と AES-128 の暗号鍵の導出元に
   なります。AES-256 の暗号鍵は全体から導出します。
-* KRB-ERROR の番号は `Last_Kerberos_Error` に残ります。KRB-ERROR なしで拒否した
-  サーバーの NTSTATUS は `Last_Unverified_Authentication_Status` に残ります。
-  どちらも認証されていない値です。どの失敗でも接続を破棄します。
+* KRB-ERROR の番号は `Last_Kerberos_Error` に残ります。KDC が KRB-ERROR の理由を
+  示した NTSTATUS（KERB-ERROR-DATA、MS-KILE 2.2.2 節）と、KRB-ERROR なしで拒否
+  したサーバーの NTSTATUS は、`Last_Unverified_Authentication_Status` に残ります。
+  どれも認証されていない値です。どの失敗でも接続を破棄します。
 
 公式仕様:
 
@@ -280,6 +281,7 @@ SMB サーバーとのやり取り（`SMB.Core_Logon`）は次のとおりです
 * [RFC 4121 Kerberos V5 GSS-API Mechanism: Version 2](https://www.rfc-editor.org/rfc/rfc4121)
 * [RFC 4178 SPNEGO](https://www.rfc-editor.org/rfc/rfc4178)
 * [RFC 6806 Kerberos Principal Name Canonicalization](https://www.rfc-editor.org/rfc/rfc6806)
+* [MS-KILE 2.2.2 KERB-ERROR-DATA](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-kile/25fabd02-560d-4c1f-8f42-b32e9d97996a)
 * [MS-SMB2 3.2.5.3.1 Handling a New Authentication](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/7fd079ca-17e6-4f02-8449-46b606ea289c)
 
 ## 暗号と入力制限

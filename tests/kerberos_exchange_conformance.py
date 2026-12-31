@@ -28,6 +28,7 @@ import pathlib
 import random
 import subprocess
 import sys
+import typing
 
 import kerberos_reference as reference
 from kerberos_crypto_conformance import checksum, string_to_key
@@ -47,15 +48,31 @@ generator = random.Random(4120)
 draw = generator.randbytes
 
 
+class Outcome(typing.NamedTuple):
+    """How a logon ends: the stage, the Failure of SMB.Core_KDC, and the error's
+    code, the realm that it names and the NTSTATUS that explains it"""
+    stage: str
+    failure: str = "None"
+    code: int = 0
+    realm: bytes = b""
+    status: int = 0
+
+    def fields(self) -> list[str]:
+        return [self.stage, self.failure, str(self.code), str(self.status), text(self.realm)]
+
+
+FINISHED = Outcome("Finished")
+
+
 class Failed(Exception):
     """The logon ends with this Failure of SMB.Core_KDC. A realm counts only if
     a message can show it."""
 
-    def __init__(self, failure: str, code: int = 0, realm: bytes | None = None):
+    def __init__(self, failure: str, code: int = 0, realm: bytes | None = None, status: int = 0):
         super().__init__(failure)
         realm = realm or b""
         shown = len(realm) <= 255 and all(0x21 <= value <= 0x7E for value in realm)
-        self.outcome = failure, code, realm if shown else b""
+        self.outcome = failure, code, realm if shown else b"", status
 
 
 def client(user: bytes, password: bytes, realm: bytes, host: bytes, moments):
@@ -83,12 +100,15 @@ def client(user: bytes, password: bytes, realm: bytes, host: bytes, moments):
         error = find(answer, 0x7E, SEQUENCE)
         code = number(field(error, 6, INTEGER))
         if code >= 0:
-            raise Failed("Refused", code, field(error, 7, STRING) if code == 68 else None)
+            raise Failed("Refused", code, field(error, 7, STRING) if code == 68 else None,
+                         reference.explained(field(error, 12, OCTET_STRING, SEQUENCE)))
         message = find(answer, tag, SEQUENCE)
-        parts = field(message, 3), field(message, 4), field(message, 5), secret(message, 6)
-        if None in parts:
+        granted, sealed = tuple(field(message, at) for at in (3, 4, 5)), secret(message, 6)
+        if None in granted:
             raise Failed("Malformed")
-        return field(message, 2, SEQUENCE), parts[:3], parts[3]
+        if sealed is None:
+            raise Failed("No_AES_Key" if tag == 0x6B else "Malformed")
+        return field(message, 2, SEQUENCE), granted, sealed
 
     def opened(sealed, key: bytes, usage: int, *tags: int) -> bytes | None:
         plain = unseal(key, usage, sealed[1]) if sealed[0] == key_type(key) else None
@@ -242,9 +262,8 @@ def text(data: bytes) -> str:
     return data.hex() or "."
 
 
-def play(logon: Logon) -> tuple[str, tuple]:
-    """The record of a logon for kerberos_probe, and its outcome: the stage, the
-    failure, the error's code and the realm that it names"""
+def play(logon: Logon) -> tuple[str, Outcome]:
+    """The record of a logon for kerberos_probe, and its outcome"""
     fields = ["X", *map(text, (logon.user, logon.password, logon.realm, logon.host))]
     clock = logon.clock
     inputs: list[str] = []
@@ -266,17 +285,14 @@ def play(logon: Logon) -> tuple[str, tuple]:
         fields += [*inputs, request.hex(), text(answer), str(arrived)]
         try:
             stage, request = exchange.send((answer, arrived))
-            fields += [stage, "None", "0", "."]
+            fields += Outcome(stage).fields()
         except Failed as failure:
-            outcome = stage, *failure.outcome
-            fields += [stage, failure.outcome[0], str(failure.outcome[1]),
-                       text(failure.outcome[2])]
-            return " ".join(fields), outcome
+            outcome = Outcome(stage, *failure.outcome)
+            return " ".join([*fields, *outcome.fields()]), outcome
         except StopIteration as end:
-            fields += ["Finished", "None", "0", ".", end.value.hex()]
             if end.value != logon.server.session_key:
                 raise RuntimeError("the client and the server have different keys")
-            return " ".join(fields), ("Finished", "None", 0, b"")
+            return " ".join([*fields, *FINISHED.fields(), end.value.hex()]), FINISHED
 
 
 USERS = (b"alice", b"Administrator", "加藤".encode(), "Jörg Größe".encode(), b"a")
@@ -344,12 +360,18 @@ def entry(kind: int = 18, salt: bytes = b"salt", iterations: int = 4_096) -> byt
         reference.context(2, reference.octets(iterations.to_bytes(4, "big"))))
 
 
-# The answer that is wrong, what is wrong, and the failure, the code and the
-# realm that the logon at that stage ends with
+RC4_SECRET = reference.sequence(
+    reference.context(0, reference.integer(23)), reference.context(2, reference.octets(bytes(200))))
+
+# The answer that is wrong, what is wrong, and what the logon at that stage
+# ends with: the failure, the code, the realm and the status if there is one
 FAULTS = (
     ("error", set_parts(code=6), "Refused", 6, b""),
     ("error", set_parts(code=18), "Refused", 18, b""),
+    ("error", set_parts(code=18, methods=reference.explanation(0xC0000234)), "Refused", 18, b"",
+     0xC0000234),
     ("error", set_parts(code=0), "Refused", 0, b""),
+    ("error", set_parts(code=0, methods=reference.explanation(1)), "Refused", 0, b"", 1),
     ("error", set_parts(code=68, client_realm=b"OTHER.TEST"), "Refused", 68, b"OTHER.TEST"),
     ("error", set_parts(code=68, client_realm=b"R" * 255), "Refused", 68, b"R" * 255),
     ("error", set_parts(code=68, client_realm=b"R" * 256), "Refused", 68, b""),
@@ -363,6 +385,7 @@ FAULTS = (
     ("error", set_parts(code=None), "Malformed", 0, b""),
     ("error", set_parts(time=None), "Malformed", 0, b""),
     ("error", set_parts(methods=None), "No_AES_Key", 0, b""),
+    ("error", set_parts(methods=reference.explanation(0xC0000234)), "No_AES_Key", 0, b""),
     ("error", entries(), "No_AES_Key", 0, b""),
     ("error", entries(entry(23), entry(3)), "No_AES_Key", 0, b""),
     ("error", entries(entry(iterations=4_095)), "Iterations", 0, b""),
@@ -372,6 +395,8 @@ FAULTS = (
     ("error", entries(entry(iterations=1), entry(17)), "Iterations", 0, b""),
     ("error", entries(entry(salt=bytes(1_025))), "Malformed", 0, b""),
 
+    ("realm reply", refuse(23, methods=reference.explanation(0xC0000071)), "Refused", 23, b"",
+     0xC0000071),
     ("realm reply", refuse(24), "Refused", 24, b""),
     ("realm reply", refuse(25), "Refused", 25, b""),
     ("realm reply", refuse(37), "Refused", 37, b""),
@@ -411,9 +436,13 @@ FAULTS = (
     ("realm reply", set_parts(client_realm=None), "Malformed", 0, b""),
     ("realm reply", set_parts(client=None), "Malformed", 0, b""),
     ("realm reply", set_parts(ticket=None), "Malformed", 0, b""),
-    ("realm reply", set_parts(secret=None), "Malformed", 0, b""),
+    ("realm reply", set_parts(ticket=None, secret=RC4_SECRET), "Malformed", 0, b""),
+    ("realm reply", set_parts(secret=RC4_SECRET), "No_AES_Key", 0, b""),
+    ("realm reply", set_parts(secret=None), "No_AES_Key", 0, b""),
 
     ("service reply", refuse(7), "Refused", 7, b""),
+    ("service reply", refuse(12, methods=reference.explanation(0xC0000413)), "Refused", 12, b"",
+     0xC0000413),
     ("service reply", refuse(14), "Refused", 14, b""),
     ("service reply", refuse(25, methods=reference.sequence()), "Refused", 25, b""),
     ("service reply", set_parts(usage=9), "Not_Decrypted", 0, b""),
@@ -437,6 +466,7 @@ FAULTS = (
     ("service reply", set_parts(client_realm=None), "Malformed", 0, b""),
     ("service reply", set_parts(client=None), "Malformed", 0, b""),
     ("service reply", set_parts(ticket=None), "Malformed", 0, b""),
+    ("service reply", set_parts(secret=RC4_SECRET), "Malformed", 0, b""),
     ("service reply", set_parts(secret=None), "Malformed", 0, b""),
 
     ("logon answer", set_parts(code=37, state=1), "Refused", 37, b""),
@@ -486,13 +516,10 @@ def fault_records():
             for sizes in ((32, 32, 32), (16, 16, 16)):
                 account = {"preauthentication": stage == STAGES[where]}
                 record, found = play(with_change(new_logon(*sizes, **account), where, change))
-                if found != (stage, *outcome):
+                if found != Outcome(stage, *outcome):
                     raise RuntimeError(
                         f"a fault in the {where} should lead to {outcome}, not {found}")
                 yield record
-
-
-FINISHED = "Finished", "None", 0, b""
 
 
 def changed(old: bytes, new: bytes):
@@ -542,7 +569,7 @@ def name_change_records():
             logon = Logon(asked["user"], b"the same", asked["realm"], b"server", kdc,
                           Server(realm, service.key, clock.servers, draw), clock, on_the_way)
             record, outcome = play(with_change(logon, "realm reply", set_parts(**reply)))
-            if outcome != wanted:
+            if outcome != Outcome(*wanted):
                 raise RuntimeError(f"{given} with {reply} should lead to {wanted}, not {outcome}")
             yield record
 
@@ -557,7 +584,7 @@ def limit_records():
     longest = b"R" * 255
     record, outcome = play(with_change(new_logon(), "realm reply", set_parts(
         realm=longest, service=[b"krbtgt", longest])))
-    if outcome != ("Service_Request", "Refused", 68, b""):
+    if outcome != Outcome("Service_Request", "Refused", 68):
         raise RuntimeError(f"a realm of 255 bytes leads to {outcome}")
     yield record
 
@@ -594,7 +621,8 @@ def loose_change(kind: str, parts: dict) -> None:
         "confirmed": lambda: generator.choice((None, b"", draw(150))),
         "realm": lambda: generator.choice((b"", b"OTHER", b"krbtgt")),
         "service": lambda: generator.choice(([], [b"krbtgt", b"OTHER"], [b"cifs", b"server"])),
-        "methods": lambda: generator.choice((None, reference.sequence(), draw(30))),
+        "methods": lambda: generator.choice((None, reference.sequence(), draw(30),
+                                             reference.explanation(0xC0000234))),
         "tag": lambda: generator.choice((25, 26, 27)),
         "usage": lambda: generator.choice((3, 8, 9, 12)),
         "state": lambda: generator.choice((None, 0, 0, 0, 1, 2, 3, 100)),
@@ -652,7 +680,7 @@ def clock_records():
     """The first answer says that it is the last second of the year 9999. The
     KDC refuses the time that follows from it; a second later there is none,
     and the client sends its own, which is right."""
-    for step, wanted in ((SECOND - 1, ("Timed_Request", "Refused", 37, b"")), (SECOND, FINISHED)):
+    for step, wanted in ((SECOND - 1, Outcome("Timed_Request", "Refused", 37)), (SECOND, FINISHED)):
         logon = new_logon()
         logon.clock.difference, logon.clock.step = 0, step
         record, outcome = play(with_change(logon, "error", set_parts(time=END - SECOND)))
@@ -693,9 +721,9 @@ def altered(record: str):
     fields = record.split()
     others = {"request": lambda value: "00" + value[2:], "stage": lambda _: "Not_Started",
               "failure": lambda _: "Too_Long", "error code": lambda _: "1",
-              "named realm": lambda _: "41"}
-    for step in range(5, len(fields) - 1, 9):
-        for at, name in zip((2, 5, 6, 7, 8), others):
+              "error's NTSTATUS": lambda _: "1", "named realm": lambda _: "41"}
+    for step in range(5, len(fields) - 1, 10):
+        for at, name in zip((2, 5, 6, 7, 8, 9), others):
             yield fields[:step + at] + [others[name](fields[step + at])] + fields[step + at + 1:], name
     yield fields[:-1] + ["00" * (len(fields[-1]) // 2)], "session key"
 

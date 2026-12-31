@@ -160,8 +160,10 @@ to retry automatically. The value 0 means no diagnosis; `Connect` and
 After `Authenticate_Kerberos`, `Last_Kerberos_Error` has the number of the
 error with which the domain controller or the server refused the logon, and
 the exception's message says what it means: 24 is a wrong password, and 7 a
-server that the domain does not know under that name. These errors are not
-authenticated either.
+server that the domain does not know under that name. A domain controller can
+add an NTSTATUS, for example for an account that is locked out. The message
+then gives that reason, and `Last_Unverified_Authentication_Status` the value.
+None of this is authenticated either.
 
 ## What SPARK covers
 

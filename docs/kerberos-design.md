@@ -212,7 +212,10 @@ files open, is the first thing to add afterwards.
 ## Errors
 
 A Kerberos error says what to repair, so the exception's message gives its
-number and meaning, and `Last_Kerberos_Error` the number.
+number and meaning, and `Last_Kerberos_Error` the number. Windows and Samba
+add an NTSTATUS to some of the KDC's errors (KERB-ERROR-DATA, MS-KILE 2.2.2).
+Then `Last_Unverified_Authentication_Status` has it, and the message names
+that one of the reasons below.
 
 Nobody has authenticated these errors. Most only make the logon fail. Error
 25 also decides under which key the client sends the time in step 3: it
@@ -223,20 +226,24 @@ security notes.
 | Error | From | Meaning |
 | --- | --- | --- |
 | 6 | KDC | unknown user or realm |
-| 7 | KDC | no account has the name `cifs/<server>`: an alias, an address |
+| 7 | KDC | no account has the name `cifs/<server>`: an alias, an address; or that account is disabled (C0000072) |
+| 12 | KDC | a policy of the domain forbids the logon: the account needs a smart card (C00002FA), or the domain requires FAST (C00002FB) |
 | 14 | KDC | the user's or the server's account has no AES key |
-| 18 | KDC | the account is disabled, locked, expired or outside its logon hours |
-| 23 | KDC | the password has expired or must be changed |
+| 18 | KDC | the account is disabled (C0000072), locked out (C0000234), expired (C0000193) or outside its logon hours (C000006F) |
+| 23 | KDC | the password has expired (C0000071) or must be changed (C0000224) |
 | 24 | KDC | wrong password |
 | 37 | KDC | two domain controllers' clocks differ, or somebody changed the time |
 | 37 | server | its clock differs from the KDC's by more than five minutes |
 | 41 | server | it cannot open the ticket: the name belongs to another account |
-| 68 | KDC | the user belongs to another realm, which the message names |
+| 68 | KDC | the user belongs to another realm, which the message names, or this KDC does not serve the realm |
 
 Other failures have no number, only a message:
 
-* The KDC offers no AES encryption for the account, or its iteration count is
-  outside the limits.
+* The KDC offers no AES encryption for the user's account. An account that
+  needs no preauthentication gets its AS-REP in RC4 from Windows, whatever the
+  request says, until its administrator sets AES in the account's encryption
+  types (msDS-SupportedEncryptionTypes) or requires preauthentication.
+* The KDC's iteration count is outside the limits.
 * The KDC answers for another realm or another user than was asked for, without
   a confirmation of the request.
 * The KDC's answer is not for the request that was sent.

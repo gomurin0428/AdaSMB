@@ -10,6 +10,7 @@ with Test_Bytes;
 package body Kerberos_Message_Tests is
    use type SMB.Byte;
    use type SMB.Bytes;
+   use type SMB.DWord;
    use type SMB.QWord;
    use type SMB.Core_DER.Part;
    use type SMB.Core_DER.Space;
@@ -262,7 +263,8 @@ package body Kerberos_Message_Tests is
          Description : constant Kerberos.Key_Description :=
            Kerberos.Read_Key_Description (Data, Error.Methods);
       begin
-         Check (Error.Code = Kerberos.Preauthentication_Required, "error 25");
+         Check (Error.Code = Kerberos.Preauthentication_Required
+                and then Error.Nt_Status = 0, "error 25");
          Check (Error.Server_Time = 134_431_220_460_000_000, "server's time");
          Check
            (Holds
