@@ -35,8 +35,8 @@ of date.
 * On 2026-12-31 the maintainer asked for 0.6.0, on the Alire index too, so
   that the crate's users get Kerberos (#175 to #189), NTLMv2 logons that name
   their server (#190) and the faster transfers (#191 to #195). It is tagged
-  `v0.6.0` with a GitHub release (#197), and submitted to the index as the
-  pull request "smb 0.6.0" in alire-project/alire-index. A project that has
+  `v0.6.0` with a GitHub release (#197) and on the Alire index
+  (alire-project/alire-index#2579, merged on 2026-12-31). A project that has
   `smb = "~0.5.0"` has to change that line to get it.
 * The work toward 0.2.0 followed [smb3-design.md](smb3-design.md); read it
   first. The maintainer approved its decisions:
@@ -135,6 +135,7 @@ of date.
 | after 0.5.0 | A transfer's data: no proved assertion reads it at run time, and it is copied in blocks | merged (#195) |
 | after 0.5.0 | The Windows server test: the server's restart is tried again if PowerShell missed it | merged (#196) |
 | after 0.5.0 | Release 0.6.0 (`alire.toml`, tag, GitHub release) | merged (#197) |
+| after 0.5.0 | 0.6.0 on the Alire index | merged (alire-project/alire-index#2579) |
 
 * Mutation testing: [AdaMutant](https://github.com/gomurin0428/AdaMutant)
   came in with #103. The first full run over `src/*.adb` was triaged in
@@ -724,6 +725,21 @@ profile showed what else did.
   The line needs 8 ms for 960 KiB, but nothing overlaps: neither the cipher
   with the line nor one request with the next. That is what several requests
   in flight can save.
+* Over a real line, from a Mac mini (M4) on Wi-Fi (802.11ax) through an SSH
+  tunnel to the same Samba, 0.5.0 and 0.6.0 as `smb.gpr` builds them with GNAT
+  16.1, in milliseconds for a request of 960 KiB, medians of three:
+
+  | | 0.5.0 | 0.6.0 |
+  | --- | --- | --- |
+  | SMB 2.1 WRITE | 95 | 43 |
+  | SMB 2.1 READ | 111 | 67 |
+  | signed WRITE | 973 | 63 |
+  | signed READ | 978 | 88 |
+  | encrypted WRITE | 1,889 | 51 |
+  | encrypted READ | 1,002 | 75 |
+
+  The tunnel alone carried 50 MB/s to the PC and 20 MB/s from it. An encrypted
+  WRITE got 19 MB/s of that and an encrypted READ 13 MB/s.
 * Tried and dropped, since they made no difference that could be measured:
   AES's round steps inlined, and whole blocks instead of bytes in the loops of
   `CMAC.Update` and of GCM's `Transform`.
@@ -936,9 +952,6 @@ opens a received one. It is a stateless SPARK unit, like
 
 ## Next steps
 
-* Follow the pull request "smb 0.6.0" in alire-project/alire-index until
-  it is merged, answer its review if there is one, and record the merge
-  here.
 * Kerberos is done as [kerberos-design.md](kerberos-design.md) planned it.
   "Later" there lists what could follow.
 * Faster transfers came before the next feature, by the maintainer's decision
@@ -997,11 +1010,23 @@ opens a received one. It is a stateless SPARK unit, like
     with "New solution is incomplete (timed out)", and a second
     `alr update` works. At a terminal it asks whether to keep solving, and
     "yes" works. The notes of 0.5.0 say so.
+  * The notes say how many checks GNATprove proved. `proof.yml` runs on `main`
+    only, one run at a time: for 0.6.0 the release commit's ended three and a
+    half hours after the merge. Meanwhile the same sources were proved on the
+    PC, from nothing, with the options of `make prove` and `-j18`: 11,677
+    checks in 2 h 17 min. CI's run had the same number.
   * Open the index pull request before the GitHub release, and link it in
     the notes: until it is merged, `alr with smb` still gives the previous
     release. That took from 75 minutes to almost three days. The index
-    merges a new release of a crate it already has by itself, about an hour
-    after the checks have passed.
+    merges a new release of a crate it already has by itself: its bot looks
+    once an hour, and wants the checks passed and the last push an hour old.
+  * One of the index's checks can fail for a reason of its own: for 0.6.0 a
+    macOS machine could not resolve github.com. Only the index's maintainers
+    can run a job again. Closing the pull request and opening it again runs
+    every check, but the merge bot also counts the failed run as long as the
+    head commit is the same, and leaves the pull request to the maintainers
+    (label `auto-merge: manual`). Push an empty commit instead: the bot then
+    sees only the new runs. It squashes the commits, and its hour starts anew.
 * The adversarial proxy speaks 3.1.1 signing (#142) and encryption (#144;
   below). Hostile transform headers themselves are covered by unit tests
   through the engine. The other proxy modes still run over 2.1 only.
