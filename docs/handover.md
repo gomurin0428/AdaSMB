@@ -139,6 +139,7 @@ of date.
 | after 0.6.0 | NTLM tests: checks for the gaps that the mutation run of #190 showed | merged (#199) |
 | after 0.6.0 | Several requests in flight: the design ([pipelining-design.md](pipelining-design.md)) | merged (#200) |
 | after 0.6.0 | Several requests in flight, phase 2: a response may grant no credits, and requests ask for more | merged (#201) |
+| after 0.6.0 | Several requests in flight, phase 3: the engine keeps up to 32 READs and WRITEs that wait for their answers | merged (#202) |
 
 * Mutation testing: [AdaMutant](https://github.com/gomurin0428/AdaMutant)
   came in with #103. The first full run over `src/*.adb` was triaged in
@@ -761,10 +762,10 @@ request asks for.
   connection (`Invalid_Protocol`) if the client has no credit left after the
   response. `Accept_Response` and `Accept_Logon` check the signature first.
 * So the client always has at least one credit when nothing is in flight. The
-  contracts say so right after each response. The other procedures of the engine
-  leave the count alone, but their contracts do not say that; phase 3 adds it.
-  `Begin_Request` now refuses every request that the credits on hand do not pay
-  for. A request that costs one credit used to go even with none.
+  contracts say so right after each response, and since #202 also that the other
+  procedures of the engine leave the count alone. `Begin_Request` now refuses
+  every request that the credits on hand do not pay for. A request that costs
+  one credit used to go even with none.
 * `Credit_Target` is 128 instead of 32, also without LARGE_MTU. A request that
   leaves 128 credits or more asks for one, no longer for its charge: Samba
   grants the charge plus what was asked for, less one, so the count grew with
@@ -776,8 +777,49 @@ request asks for.
 * If the server refuses a logon with a response that grants nothing,
   `Last_Unverified_Authentication_Status` now has its NTSTATUS, which was lost
   before.
-* Phase 3 has one thing to loosen: with other requests in flight, a response
-  may also leave the client without credits.
+* #202 loosens one thing: with other requests in flight, a response may also
+  leave the client without credits.
+
+## Requests in flight in the engine (#202)
+
+Phase 3 of [pipelining-design.md](pipelining-design.md). `SMB.Engine` can keep
+several requests that wait for their answers. Nothing uses it yet, so programs
+see no difference.
+
+* The engine still has its one pending request, and a new table for up to 32
+  that have been sent. `Park_Request` moves the pending READ or WRITE there.
+  `Recall_Request` makes the one that a response answers the pending one again,
+  by the MessageId in the packet's header, and returns it. The response is then
+  checked as before (`Inspect_Interim_Response`, `Accept_Response`), and after
+  an interim one the request is parked again, with its AsyncId.
+* A response to a MessageId that is not in the table ends the connection, so
+  also a second response to the same request, or one to the second MessageId of
+  a request that takes several.
+* `Begin_Request` checks what the design asks for: beside requests in flight it
+  refuses everything but a READ or WRITE (`Invalid_State_Status`), and the 33rd
+  request (`Resource_Limit`), before anything is sent. So parking a request
+  never fails for lack of room.
+* In an encrypted session, `Unwrap_Response` decrypts a frame before anybody
+  knows to which request it belongs. It now needs the pending request or one in
+  the table. While a decrypted response is held, no request begins and none is
+  parked.
+* What holds of the table is a type invariant of `Engine_State`, the first in
+  this project: all MessageIds differ and are below the next one, the table has
+  only READs and WRITEs, and there is a free place for the pending request.
+  GNATprove proves it for every operation. As with postconditions, the test
+  build runs it and the library build does not (`contracts.adc`).
+* **`Connection` must not have a component whose type has an invariant.** GNAT
+  14, 15 and 16 then compile the programs that use the library differently,
+  whether the invariant is run or not. They copy the result of a function that
+  has such an `in out` parameter, for instance of `Read` or `List_Directory`,
+  to the stack of its caller. So a task with a small stack could no longer list
+  a large directory. If the invariant is run, they also reject expressions such
+  as `SMB.Client.Query_Information (Client, File).Size /= Size` with "value of
+  actual may be affected by call in other actual". Therefore `Connection` keeps
+  the engine's state on the heap now, held by an `SMB.Heap_Owner`.
+  `make stack-check` compiles a program that keeps such results
+  (`tests/result_caller.adb`) and accepts only frames of a fixed size.
+* Tests: `tests/in_flight_tests.adb` (`test_suite in-flight`).
 
 ## SMB 3.1.1 negotiate contexts (#120)
 
@@ -1003,8 +1045,9 @@ opens a received one. It is a stateless SPARK unit, like
   server-side copy) and durable handles. Since 2026-12-30 they come before
   the rest of Platinum. The maintainer approved the design of the first on
   2027-01-01: [pipelining-design.md](pipelining-design.md). Its phase 2, the
-  credits, is merged (#201). Next is phase 3: the engine parks requests that
-  have been sent and recalls them when their responses come.
+  credits, and phase 3, the engine, are merged (#201, #202). Next is phase 4:
+  `SMB.Core_Window`, and single READs and WRITEs from and into the caller's
+  data in `SMB.Core_Client`.
 * SPARK Platinum ([platinum-design.md](platinum-design.md)), whose
   decisions the maintainer approved on 2026-11-18: phase 2 is merged
   (#149); phase 3 (the SMB2 messages) started with the header (#150) and

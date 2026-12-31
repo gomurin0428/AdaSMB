@@ -193,6 +193,8 @@ jobs:
           python tests/check_stack_usage.py build/obj/stack-usage-frames
           gprbuild -p -P smb.gpr -XADASMB_CONTRACT_CHECKS=all --subdirs=stack-usage-all -cargs:Ada -fcallgraph-info=su -fno-inline
           python tests/check_stack_usage.py --all-contracts build/obj/stack-usage-all
+          gprbuild -p -c -u -P smb_tests.gpr --subdirs=stack-usage result_caller.adb -cargs:Ada -fcallgraph-info=su -fno-inline
+          python tests/check_stack_usage.py --caller build/test-obj/stack-usage
       - name: Unit tests
         run: |
           ./build/bin/test_suite.exe

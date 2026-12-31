@@ -23,6 +23,8 @@ is
    pragma Unevaluated_Use_Of_Old (Allow);
 
    Maximum_Handles : constant := 256;
+   --  The most requests in flight, with the pending one.
+   Maximum_In_Flight : constant := 32;
    --  The most credits counted as on hand, and up to how many a request asks
    --  to have the rest filled up, besides what it costs itself. A server may
    --  grant more or fewer.
@@ -134,6 +136,37 @@ is
    function Current_Async_Id (State : Engine_State) return SMB.QWord;
    function Has_Open_Handles (State : Engine_State) return Boolean;
    function Has_Pending_Request (State : Engine_State) return Boolean;
+   --  The requests in flight are READs and WRITEs that have been sent and
+   --  parked, each until its response comes. Their MessageIds differ, also
+   --  from the pending request's, and no later request gets one of them.
+   function Has_Requests_In_Flight (State : Engine_State) return Boolean;
+   function Is_In_Flight
+     (State : Engine_State; Message_Id : SMB.QWord) return Boolean
+   with Ghost,
+     Post =>
+       (if Is_In_Flight'Result then
+          Has_Requests_In_Flight (State)
+          and then Message_Id < Next_Request_Id (State)
+          and then
+            (if Has_Pending_Request (State)
+             then Message_Id /= Pending_Request (State).Message_Id));
+   --  Whether the request in flight with Expected's MessageId is Expected,
+   --  and Async_Id the AsyncId from its interim response, or zero.
+   function Request_In_Flight_Matches
+     (State : Engine_State;
+      Expected : Request_Expectation;
+      Async_Id : SMB.QWord) return Boolean
+   with Ghost,
+     Post =>
+       (if Request_In_Flight_Matches'Result
+        then Is_In_Flight (State, Expected.Message_Id));
+   function Requests_In_Flight_Equivalent
+     (Left, Right : Engine_State) return Boolean
+   with Ghost;
+   --  The same requests are in flight, but for the one with Message_Id.
+   function Other_Requests_Preserved
+     (Left, Right : Engine_State; Message_Id : SMB.QWord) return Boolean
+   with Ghost;
    function Has_Signing_Key (State : Engine_State) return Boolean;
    function Current_Response_Info (State : Engine_State)
      return SMB.Core_Protocol.Response_Info;
@@ -217,10 +250,15 @@ is
         and then Current_Max_Write (Left) = Current_Max_Write (Right)
         and then Has_Signing_Key (Left) = Has_Signing_Key (Right)
         and then Current_Signing_Key (Left) = Current_Signing_Key (Right)
-        and then Handle_Table_Equivalent (Left, Right));
+        and then Handle_Table_Equivalent (Left, Right)
+        and then Requests_In_Flight_Equivalent (Left, Right));
    function Interim_Context_Equivalent
      (Left, Right : Engine_State) return Boolean
-   with Ghost;
+   with Ghost,
+     Post =>
+       (if Interim_Context_Equivalent'Result then
+          Pending_Request (Left) = Pending_Request (Right)
+          and then Requests_In_Flight_Equivalent (Left, Right));
    procedure Lemma_Connection_Context_Transitive
      (First, Middle, Last : Engine_State)
    with Ghost,
@@ -288,6 +326,8 @@ is
       Command : SMB.Core_Wire.Command_Code;
       Nt_Status : SMB.DWord;
       Signed, MIC_Valid : Boolean) return Boolean;
+   function Pending_Request (State : Engine_State) return Request_Expectation
+   with Ghost;
    function Pending_Command
      (State : Engine_State) return SMB.Core_Wire.Command_Code
    with Ghost;
@@ -354,6 +394,7 @@ is
           and Current_Max_Write (State) = 0
           and not Has_Open_Handles (State)
           and not Has_Pending_Request (State)
+          and not Has_Requests_In_Flight (State)
           and not Has_Validated_Response (State)
           and not Has_Signing_Key (State)
           and Current_Async_Id (State) = 0
@@ -541,6 +582,7 @@ is
    with
      Post =>
        Next_Request_Id (State) = Next_Request_Id (State)'Old
+       and then Current_Credits (State) = Current_Credits (State)'Old
        and then
        Last_Allocated_Handle_Ticket (State) = Last_Allocated_Handle_Ticket (State)'Old
        and then
@@ -571,6 +613,7 @@ is
    with
      Post =>
        Next_Request_Id (State) = Next_Request_Id (State)'Old
+       and then Current_Credits (State) = Current_Credits (State)'Old
        and then
        Last_Allocated_Handle_Ticket (State) = Last_Allocated_Handle_Ticket (State)'Old
        and then
@@ -607,6 +650,7 @@ is
    with
      Post =>
        Next_Request_Id (State) = Next_Request_Id (State)'Old
+       and then Current_Credits (State) = Current_Credits (State)'Old
        and then
        Last_Allocated_Handle_Ticket (State) = Last_Allocated_Handle_Ticket (State)'Old
        and then
@@ -645,7 +689,8 @@ is
    --  the whole message, so it gets neither the signed flag nor a signature,
    --  as in the Linux and Samba clients. Expected.Request_Signed says which.
    --  A request that is not signed for that reason must go out through
-   --  Seal_Request.
+   --  Seal_Request. While requests are in flight, only a READ or WRITE can
+   --  begin, and only if there is room to park it.
    procedure Begin_Request
      (State : in out Engine_State;
       Command : SMB.Core_Wire.Command_Code;
@@ -679,6 +724,9 @@ is
        and then
        (if Status = SMB.Ok then
           Has_Pending_Request (State)
+          and (if Has_Requests_In_Flight (State)
+               then Command = 8 or else Command = 9)
+          and not Holds_Decrypted_Response (State)
           and Next_Request_Id (State)'Old < SMB.QWord'Last
           and Expected.Credit_Charge =
             (if (Command = 8 or else Command = 9)
@@ -728,6 +776,72 @@ is
           and Pending_Request_Matches (State, Expected)
         else Message_Id = 0 and Expected = Request_Expectation'(others => <>));
 
+   function Only_Requests_Moved (Before, After : Engine_State) return Boolean
+   with Ghost;
+
+   --  Parks the pending READ or WRITE, which has been sent, so that another
+   --  one can begin. Its AsyncId stays with it. A decrypted response must be
+   --  taken first.
+   procedure Park_Request
+     (State : in out Engine_State;
+      Status : out SMB.Core_Status)
+   with
+     Post =>
+       Status =
+         (if Has_Pending_Request (State)'Old
+            and then Pending_Command (State)'Old in 8 | 9
+            and then not Holds_Decrypted_Response (State)'Old
+          then SMB.Ok else SMB.Invalid_State_Status)
+       and then
+       (if Status = SMB.Ok then
+          not Has_Pending_Request (State)
+          and then not Is_In_Flight
+            (State'Old, Pending_Request (State)'Old.Message_Id)
+          and then Request_In_Flight_Matches
+            (State, Pending_Request (State)'Old, Current_Async_Id (State)'Old)
+          and then Other_Requests_Preserved
+            (State'Old, State, Pending_Request (State)'Old.Message_Id)
+          and then Only_Requests_Moved (State'Old, State)
+        else State = State'Old);
+
+   --  Makes the request in flight that Packet answers, by its MessageId, the
+   --  pending one again; it is Expected. Then Inspect_Interim_Response and
+   --  Accept_Response check Packet; nothing in it counts before. The receipt
+   --  of the response before must be gone. A response to a MessageId that is
+   --  not in flight invalidates the engine, so also a second one to the same
+   --  request.
+   procedure Recall_Request
+     (State : in out Engine_State;
+      Packet : SMB.Bytes;
+      Expected : out Request_Expectation;
+      Status : out SMB.Core_Status)
+   with
+     Pre => Packet'Length <= SMB.Maximum_Frame_Size,
+     Post =>
+       (Status = SMB.Ok) =
+         (Packet'Length >= SMB.Core_Wire.Header_Size
+          and then not Has_Pending_Request (State)'Old
+          and then not Has_Validated_Response (State)'Old
+          and then Is_In_Flight
+            (State'Old, SMB.Core_Wire.Encoded_U64 (Packet, 24)))
+       and then
+       (if Status = SMB.Ok then
+          not Has_Validated_Response (State)
+          and then Pending_Request_Matches (State, Expected)
+          and then Pending_Request (State) = Expected
+          and then Expected.Command in 8 | 9
+          and then Expected.Message_Id =
+            SMB.Core_Wire.Encoded_U64 (Packet, 24)
+          and then Request_In_Flight_Matches
+            (State'Old, Expected, Current_Async_Id (State))
+          and then not Is_In_Flight (State, Expected.Message_Id)
+          and then Other_Requests_Preserved
+            (State'Old, State, Expected.Message_Id)
+          and then Only_Requests_Moved (State'Old, State)
+        else Is_Invalid (State)
+          and then Expected = Request_Expectation'(others => <>)
+          and then Status in SMB.Invalid_State_Status | SMB.Invalid_Protocol);
+
    procedure Inspect_Interim_Response
      (State : in out Engine_State;
       Packet : SMB.Bytes;
@@ -752,7 +866,8 @@ is
              and then Packet'Length >= 72
              and then Current_Credits (State) =
                Credits_After (Current_Credits (State)'Old, Packet)
-             and then Current_Credits (State) > 0
+             and then (Current_Credits (State) > 0
+                       or else Has_Requests_In_Flight (State))
              and then Has_Large_MTU (State) = Has_Large_MTU (State)'Old
              and then Current_Async_Id (State) =
                SMB.Core_Wire.Encoded_U64 (Packet, 32)
@@ -770,6 +885,7 @@ is
           and then Current_Tree_Id (State) = 0
           and then Current_Async_Id (State) = 0
           and then not Has_Pending_Request (State)
+          and then not Has_Requests_In_Flight (State)
           and then not Has_Validated_Response (State)
           and then not Has_Open_Handles (State)
           and then Signing_Key_Is_Zero (State))
@@ -824,12 +940,12 @@ is
           else State = State'Old and then Used = 0);
 
    --  Checks and decrypts Packet, a whole received frame, in place with the
-   --  decryption key (SMB.Core_Transform.Unwrap), for the pending request:
-   --  on Ok the message after the transform header is what Accept_Response
-   --  or Inspect_Interim_Response may take, without a signature. It needs
-   --  encryption on, a pending request and no decrypted response held; any
-   --  failure, a plaintext frame included, invalidates the engine and leaves
-   --  no bytes after the transform header.
+   --  decryption key (SMB.Core_Transform.Unwrap), for the pending request or
+   --  one in flight: on Ok the message after the transform header is what
+   --  Recall_Request, Accept_Response or Inspect_Interim_Response may take,
+   --  without a signature. It needs encryption on, such a request and no
+   --  decrypted response held; any failure, a plaintext frame included,
+   --  invalidates the engine and leaves no bytes after the transform header.
    procedure Unwrap_Response
      (State : in out Engine_State;
       Packet : in out SMB.Bytes;
@@ -839,7 +955,8 @@ is
      Post =>
        (if Status = SMB.Ok then
           Is_Encrypting (State)'Old
-          and then Has_Pending_Request (State)'Old
+          and then (Has_Pending_Request (State)'Old
+                    or else Has_Requests_In_Flight (State)'Old)
           and then not Holds_Decrypted_Response (State)'Old
           and then Holds_Decrypted_Response (State)
           and then Only_Decryption_Recorded (State'Old, State)
@@ -851,6 +968,7 @@ is
         else
           Current_Phase (State) = Disconnected
           and then not Has_Pending_Request (State)
+          and then not Has_Requests_In_Flight (State)
           and then not Has_Validated_Response (State)
           and then not Has_Signing_Key (State)
           and then not Is_Encrypting (State)
@@ -889,6 +1007,20 @@ is
        and then Left_MIC = Right_MIC,
      Post => Final_Token_MIC_Matches (Packet, Right_Info, Right_MIC);
 
+   --  A successful answer to a READ or WRITE brings or confirms no more than
+   --  Request asks for, and a READ's data lies inside the packet.
+   function Fits_Request
+     (Info : SMB.Core_Protocol.Response_Info;
+      Request : Request_Expectation;
+      Packet_Length : Natural) return Boolean
+   is
+     (if Request.Command = 8 then
+        Info.Data_Length <= Request.Request_Amount
+        and then Info.Data_Offset <= Packet_Length
+        and then Info.Data_Length <= Packet_Length - Info.Data_Offset
+      elsif Request.Command = 9 then Info.Count <= Request.Request_Amount)
+   with Ghost;
+
    procedure Accept_Response
      (State : in out Engine_State;
       Packet : SMB.Bytes;
@@ -915,6 +1047,7 @@ is
           and Current_Async_Id (State) = 0
           and Nt_Status = 0
           and not Has_Pending_Request (State)
+          and not Has_Requests_In_Flight (State)
           and not Has_Validated_Response (State)
           and not Has_Open_Handles (State)
           and Signing_Key_Is_Zero (State)
@@ -923,14 +1056,16 @@ is
           and then Response_Header_Matches_Request (State, Packet, False)'Old
           and then Nt_Status = SMB.Core_Wire.Header_Nt_Status (Packet)
           --  The credits the response grants are on hand, unless a LOGOFF
-          --  ended the connection's state. It may grant none, but not leave
-          --  the client without any, which could then never send again.
+          --  ended the connection's state. It may grant none, but if no other
+          --  request is in flight, it may not leave the client without any,
+          --  which could then never send again.
           and then
           (if not (Pending_Command (State)'Old = 2
                    and then Nt_Status = SMB.Success)
            then Current_Credits (State) =
              Credits_After (Current_Credits (State)'Old, Packet)
-             and then Current_Credits (State) > 0
+             and then (Current_Credits (State) > 0
+                       or else Has_Requests_In_Flight (State))
              and then Has_Large_MTU (State) = Has_Large_MTU (State)'Old)
           and then
           (if Pending_Command (State)'Old = 2
@@ -1058,6 +1193,11 @@ is
                   then
                     Current_Phase (State) = Current_Phase (State)'Old
                     and then Handle_Table_Equivalent (State'Old, State)))
+       and then
+         (if Status = SMB.Ok and then Nt_Status = SMB.Success
+          then Fits_Request
+            (Current_Response_Info (State), Pending_Request (State)'Old,
+             Packet'Length))
        --  While encrypting, only a decrypted response is taken; the flag is
        --  consumed either way, and only a successful LOGOFF, which ends the
        --  session, stops encryption or moves the nonce counter.
@@ -1096,6 +1236,7 @@ is
       and then Current_Tree_Id (State) = 0
       and then not Has_Open_Handles (State)
       and then not Has_Pending_Request (State)
+      and then not Has_Requests_In_Flight (State)
       and then Current_Async_Id (State) = 0
       and then not Has_Validated_Response (State)
       and then not Holds_Decrypted_Response (State)
@@ -1207,6 +1348,7 @@ is
    with
       Post =>
        Next_Request_Id (State) = Next_Request_Id (State)'Old
+       and then Current_Credits (State) = Current_Credits (State)'Old
        and then
        (if Status = SMB.Counter_Exhausted then
           Last_Allocated_Handle_Ticket (State) = SMB.QWord'Last)
@@ -1257,6 +1399,7 @@ is
    with
      Post =>
        Next_Request_Id (State) = Next_Request_Id (State)'Old
+       and then Current_Credits (State) = Current_Credits (State)'Old
        and then
        Last_Allocated_Handle_Ticket (State) = Last_Allocated_Handle_Ticket (State)'Old
        and then
@@ -1292,6 +1435,7 @@ is
    with
      Post =>
        Next_Request_Id (State) = Next_Request_Id (State)'Old
+       and then Current_Credits (State) = Current_Credits (State)'Old
        and then
        Last_Allocated_Handle_Ticket (State) = Last_Allocated_Handle_Ticket (State)'Old
        and then
@@ -1317,6 +1461,7 @@ is
        Current_Phase (State) = Disconnected
        and not Has_Open_Handles (State)
        and not Has_Pending_Request (State)
+       and not Has_Requests_In_Flight (State)
        and not Has_Validated_Response (State)
        and Signing_Key_Is_Zero (State)
        and not Has_Signing_Key (State)
@@ -1370,6 +1515,15 @@ private
    type Handle_Table is array (Handle_Slot)
       of Handle_Record;
 
+   type Sent_Request is record
+      Active : Boolean := False;
+      Expected : Request_Expectation;
+      Async_Id : SMB.QWord := 0;
+   end record;
+
+   subtype Request_Slot is Natural range 0 .. Maximum_In_Flight - 1;
+   type Request_Table is array (Request_Slot) of Sent_Request;
+
    type Engine_State is record
       Current : Phase := Disconnected;
       Owner_Id : SMB.QWord := 0;
@@ -1403,6 +1557,7 @@ private
       Pending : Boolean := False;
       Pending_Async_Id : SMB.QWord := 0;
       Pending_Expected : Request_Expectation;
+      In_Flight : Request_Table;
       Receipt_Valid : Boolean := False;
       Receipt_Command : SMB.Core_Wire.Command_Code := 0;
       Receipt_Status : SMB.DWord := 0;
@@ -1411,7 +1566,34 @@ private
       Receipt_Close_Token : Handle_Token := (others => 0);
       Receipt_Info : SMB.Core_Protocol.Response_Info;
       Handles : Handle_Table;
-   end record;
+   end record
+   with Type_Invariant => Requests_Are_Valid (Engine_State);
+
+   function Has_Room (State : Engine_State) return Boolean is
+     (for some Item of State.In_Flight => not Item.Active);
+
+   --  The pending request can be parked. Those in flight are READs and
+   --  WRITEs. Every request has a MessageId of its own, and the next one's
+   --  is higher than all of them.
+   function Requests_Are_Valid (State : Engine_State) return Boolean is
+     ((if State.Pending
+       then Has_Room (State)
+         and then State.Pending_Expected.Message_Id < State.Next_Message_Id)
+      and then
+        (for all Slot in Request_Slot =>
+           (if State.In_Flight (Slot).Active then
+              State.In_Flight (Slot).Expected.Command in 8 | 9
+              and then State.In_Flight (Slot).Expected.Message_Id <
+                State.Next_Message_Id
+              and then
+                (if State.Pending
+                 then State.In_Flight (Slot).Expected.Message_Id /=
+                   State.Pending_Expected.Message_Id)
+              and then
+                (for all Other in Request_Slot =>
+                   (if Other /= Slot and then State.In_Flight (Other).Active
+                    then State.In_Flight (Other).Expected.Message_Id /=
+                      State.In_Flight (Slot).Expected.Message_Id)))));
 
    function Only_SMB3_Keys_Changed (Before, After : Engine_State) return Boolean
    is (After.Current = Before.Current
@@ -1434,6 +1616,7 @@ private
        and then After.Pending = Before.Pending
        and then After.Pending_Async_Id = Before.Pending_Async_Id
        and then After.Pending_Expected = Before.Pending_Expected
+       and then After.In_Flight = Before.In_Flight
        and then After.Receipt_Valid = Before.Receipt_Valid
        and then After.Receipt_Command = Before.Receipt_Command
        and then After.Receipt_Status = Before.Receipt_Status
@@ -1474,6 +1657,7 @@ private
        and then After.Pending = Before.Pending
        and then After.Pending_Async_Id = Before.Pending_Async_Id
        and then After.Pending_Expected = Before.Pending_Expected
+       and then After.In_Flight = Before.In_Flight
        and then After.Receipt_Valid = Before.Receipt_Valid
        and then After.Receipt_Command = Before.Receipt_Command
        and then After.Receipt_Status = Before.Receipt_Status
@@ -1513,6 +1697,43 @@ private
        and then After.Pending = Before.Pending
        and then After.Pending_Async_Id = Before.Pending_Async_Id
        and then After.Pending_Expected = Before.Pending_Expected
+       and then After.In_Flight = Before.In_Flight
+       and then After.Receipt_Valid = Before.Receipt_Valid
+       and then After.Receipt_Command = Before.Receipt_Command
+       and then After.Receipt_Status = Before.Receipt_Status
+       and then After.Receipt_Signed = Before.Receipt_Signed
+       and then After.Receipt_MIC_Valid = Before.Receipt_MIC_Valid
+       and then After.Receipt_Close_Token = Before.Receipt_Close_Token
+       and then SMB.Core_Protocol."=" (After.Receipt_Info, Before.Receipt_Info)
+       and then After.Handles = Before.Handles);
+
+   --  Every field but the pending request's and the requests in flight.
+   function Only_Requests_Moved (Before, After : Engine_State) return Boolean
+   is (After.Current = Before.Current
+       and then After.Owner_Id = Before.Owner_Id
+       and then After.Epoch = Before.Epoch
+       and then After.Next_Message_Id = Before.Next_Message_Id
+       and then After.Next_Ticket = Before.Next_Ticket
+       and then After.Session_Id = Before.Session_Id
+       and then After.Tree_Id = Before.Tree_Id
+       and then After.Max_Read = Before.Max_Read
+       and then After.Max_Write = Before.Max_Write
+       and then After.Credits = Before.Credits
+       and then After.Large_MTU = Before.Large_MTU
+       and then After.Signing_Key = Before.Signing_Key
+       and then After.Has_Key = Before.Has_Key
+       and then After.SMB3_Key = Before.SMB3_Key
+       and then After.Has_SMB3_Key = Before.Has_SMB3_Key
+       and then After.Encryption_Key = Before.Encryption_Key
+       and then After.Decryption_Key = Before.Decryption_Key
+       and then After.Has_Cipher_Keys = Before.Has_Cipher_Keys
+       and then After.Encrypting = Before.Encrypting
+       and then After.Decrypted = Before.Decrypted
+       and then After.Nonce_Counter = Before.Nonce_Counter
+       and then After.Dialect = Before.Dialect
+       and then After.Cipher = Before.Cipher
+       and then After.Signing = Before.Signing
+       and then After.Preauth = Before.Preauth
        and then After.Receipt_Valid = Before.Receipt_Valid
        and then After.Receipt_Command = Before.Receipt_Command
        and then After.Receipt_Status = Before.Receipt_Status
@@ -1544,6 +1765,9 @@ private
      Expected : Request_Expectation) return Boolean is
      (State.Pending
       and then State.Pending_Expected = Expected);
+
+   function Pending_Request (State : Engine_State) return Request_Expectation
+   is (State.Pending_Expected);
 
    function Pending_Command
      (State : Engine_State) return SMB.Core_Wire.Command_Code is

@@ -1,3 +1,6 @@
+with SMB.Core_Wire;
+with SMB.KDF;
+
 package body Engine_Fixtures is
    use type SMB.DWord;
 
@@ -165,6 +168,112 @@ package body Engine_Fixtures is
       Assert (Status = SMB.Ok, "fixture negotiated");
    end Negotiate;
 
+   function Sealed
+     (State : SMB.Engine.Engine_State; Plain : SMB.Bytes) return SMB.Bytes
+   is
+      Cipher : constant SMB.Core_Transform.AEAD_Cipher :=
+        SMB.Engine.Current_Cipher (State);
+      Whole_Key : constant SMB.Bytes :=
+        SMB.Bytes (SMB.Engine.Current_Decryption_Key (State));
+      Frame : SMB.Bytes
+        (0 .. SMB.Core_Transform.Header_Size + Plain'Length - 1);
+      Used : Natural;
+      Status : SMB.Core_Status;
+   begin
+      SMB.Core_Transform.Seal
+        (Cipher,
+         Whole_Key
+           (Whole_Key'First .. Whole_Key'First
+              + SMB.Core_Transform.Key_Length (Cipher) - 1),
+         SMB.Core_Transform.Counter_Nonce (16#5E5E#), Session_Id, Plain,
+         Frame, Used, Status);
+      Assert (Status = SMB.Ok and then Used = Frame'Length,
+              "fixture sealed response");
+      return Frame;
+   end Sealed;
+
+   --  Accepts Packet, a signed response, in an encrypted session as the
+   --  server would send it there.
+   procedure Accept_Answer
+     (State : in out SMB.Engine.Engine_State; Packet : SMB.Bytes)
+   is
+      Nt_Status : SMB.DWord;
+      Status : SMB.Core_Status;
+   begin
+      if SMB.Engine.Is_Encrypting (State) then
+         declare
+            Plain : SMB.Bytes (0 .. Packet'Length - 1) := Packet;
+            Frame : SMB.Bytes
+              (0 .. SMB.Core_Transform.Header_Size + Packet'Length - 1);
+         begin
+            SMB.Wire.Put_U32 (Plain, 16, 1);
+            Plain (48 .. 63) := (others => 0);
+            Frame := Sealed (State, Plain);
+            SMB.Engine.Unwrap_Response (State, Frame, Status);
+            Assert (Status = SMB.Ok, "fixture opened response");
+            SMB.Engine.Accept_Response
+              (State, Frame (SMB.Core_Transform.Header_Size .. Frame'Last),
+               Nt_Status, Status);
+         end;
+      else
+         SMB.Engine.Accept_Response (State, Packet, Nt_Status, Status);
+      end if;
+      Assert (Status = SMB.Ok,
+              "fixture response: " & SMB.Core_Status'Image (Status));
+   end Accept_Answer;
+
+   procedure Setup_Encrypted_Share
+     (State : in out SMB.Engine.Engine_State;
+      Cipher : SMB.Core_Transform.AEAD_Cipher;
+      Stop_At : Fixture_Stage := Shared;
+      Credits : SMB.Word := 1)
+   is
+      Preauth : constant SMB.Core_Preauth.Hash_Value := (others => 16#77#);
+      Message_Id : SMB.QWord;
+      Expected : SMB.Engine.Request_Expectation;
+      Status : SMB.Core_Status;
+   begin
+      Negotiate (State, SMB.SMB2_Dialect_0311, Cipher,
+                 SMB.Core_Negotiate.AES_CMAC, Preauth);
+      SMB.Engine.Begin_Request
+        (State, 1, False, False, Message_Id, Expected, Status);
+      Assert (Status = SMB.Ok, "fixture logon request");
+      declare
+         Packet : SMB.Bytes (0 .. 74) := (others => 0);
+      begin
+         SMB.Wire.Initialize_Header
+           (Packet, 1, Message_Id, 0, Session_Id, Credit => Credits);
+         SMB.Wire.Put_U32 (Packet, 16, 9);
+         Packet (64) := 9;
+         Packet (68) := 72;
+         Packet (70) := 3;
+         Packet (72 .. 74) := (1, 2, 3);
+         SMB.Core_Wire.Sign_SMB3
+           (Packet, SMB.KDF.Derive (Key, SMB.KDF.Signing, Preauth),
+            SMB.Core_Negotiate.AES_CMAC, Status);
+         SMB.Engine.Accept_Logon (State, Packet, Key, Preauth, Status);
+      end;
+      Assert (Status = SMB.Ok and then SMB.Engine.Is_Encrypting (State),
+              "fixture encrypted session");
+      if Stop_At /= Shared then
+         return;
+      end if;
+      SMB.Engine.Begin_Request
+        (State, 3, True, True, Message_Id, Expected, Status);
+      Assert (Status = SMB.Ok, "fixture encrypted tree request");
+      declare
+         Packet : SMB.Bytes (0 .. 79) := (others => 0);
+      begin
+         SMB.Wire.Initialize_Header
+           (Packet, 3, Message_Id, Tree_Id, Session_Id, Credit => Credits);
+         Packet (64) := 16;
+         Packet (66) := 1;
+         Accept_Answer (State, Packet);
+      end;
+      SMB.Engine.Mark_Share_Connected (State, Tree_Id, Status);
+      Assert (Status = SMB.Ok, "fixture encrypted share");
+   end Setup_Encrypted_Share;
+
    function Signed_Response
      (Command : SMB.Wire.Command_Code;
       Message_Id : SMB.QWord;
@@ -195,17 +304,14 @@ package body Engine_Fixtures is
       Message_Id : SMB.QWord;
       Expected : SMB.Engine.Request_Expectation;
       Status : SMB.Core_Status;
-      Nt_Status : SMB.DWord;
       Body_Bytes : SMB.Bytes (66 .. 143) := (others => 0);
    begin
       SMB.Engine.Begin_Request
         (State, 5, True, True, Message_Id, Expected, Status);
       Assert (Status = SMB.Ok, "CREATE request for a handle");
       Body_Bytes (128 .. 143) := File_Id;
-      SMB.Engine.Accept_Response
-        (State, Signed_Response (5, Message_Id, 151, 89, Body_Bytes),
-         Nt_Status, Status);
-      Assert (Status = SMB.Ok, "CREATE response for a handle");
+      Accept_Answer
+        (State, Signed_Response (5, Message_Id, 151, 89, Body_Bytes));
       SMB.Engine.Register_Handle
         (State, File_Id, Access_Mode, Directory, Token, Status);
       Assert (Status = SMB.Ok, "register the handle");
@@ -218,15 +324,12 @@ package body Engine_Fixtures is
       Message_Id : SMB.QWord;
       Expected : SMB.Engine.Request_Expectation;
       Status : SMB.Core_Status;
-      Nt_Status : SMB.DWord;
    begin
       SMB.Engine.Begin_Request
         (State, 6, True, True, Message_Id, Expected, Status,
          Close_Token => Token);
       Assert (Status = SMB.Ok, "CLOSE request for the handle");
-      SMB.Engine.Accept_Response
-        (State, Signed_Response (6, Message_Id, 123, 60), Nt_Status, Status);
-      Assert (Status = SMB.Ok, "CLOSE response for the handle");
+      Accept_Answer (State, Signed_Response (6, Message_Id, 123, 60));
       SMB.Engine.Close_Handle (State, Token, Status, Close_Token => Token);
       Assert (Status = SMB.Ok, "close the handle");
    end Close_Open_Handle;

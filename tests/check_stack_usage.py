@@ -10,6 +10,8 @@ It then checks the frames of single subprograms, for which the build needs
 `-fno-inline`: inlining puts the frame of one subprogram into another's.
 `--budget` is for the library as it is built for its users. It asks only that
 the subprograms of STATIC_REQUIRED that still have a frame have a static one.
+
+`--caller` looks at the frames of a program that uses the library.
 """
 
 import re
@@ -22,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ARGUMENTS = [argument for argument in sys.argv[1:] if not argument.startswith("--")]
 ALL_CONTRACTS = "--all-contracts" in sys.argv[1:]
 BUDGET_ONLY = "--budget" in sys.argv[1:]
+CALLER = "--caller" in sys.argv[1:]
 OBJ = Path(ARGUMENTS[0]) if ARGUMENTS else ROOT / "build/obj/stack-usage"
 # Static stack budget per public call.
 STATIC_BUDGET = 256 * 1024
@@ -119,8 +122,9 @@ files = sorted(OBJ.glob("*.ci"))
 if not files:
     raise SystemExit(f"no call-graph files in {OBJ}; run make stack-check")
 # The frames of a unit without a file would be missing from every sum.
-if missing := {path.stem for path in (ROOT / "src").rglob("*.adb")} - {
-        path.stem for path in files}:
+if not CALLER and (missing := {
+        path.stem for path in (ROOT / "src").rglob("*.adb")} - {
+        path.stem for path in files}):
     raise SystemExit(f"no call-graph file in {OBJ} for " + ", ".join(sorted(missing)))
 
 frames = {}
@@ -133,6 +137,27 @@ for path in files:
             frames[title] = match
     for source, target in EDGE.findall(text):
         edges.setdefault(source, set()).add(target)
+
+
+def runtime_sized(kind):
+    # "dynamic,bounded" (e.g. stack realignment or probing on x86_64 Linux)
+    # reports an upper bound, so the budget below already covers it.
+    return "dynamic" in kind and "bounded" not in kind
+
+
+if CALLER:
+    # What a function of SMB.Client returns may have megabytes, so it must not
+    # be in the frame of its caller. GNAT put it there when Connection had a
+    # component whose type has an invariant.
+    kept = {frame["name"].upper(): frame["kind"] for frame in frames.values()
+            if frame["file"] == "result_caller.adb"}
+    if missing := {"KEPT_DATA", "CHANGED_DATA", "KEPT_LIST", "PASSED_ON"} - set(kept):
+        raise SystemExit("not in the call graph: " + ", ".join(sorted(missing)))
+    if sized := sorted(name for name, kind in kept.items() if runtime_sized(kind)):
+        raise SystemExit("the result of a function of SMB.Client is in the "
+                         "caller's own frame: " + ", ".join(sized))
+    print(f"fixed-size frames in all {len(kept)} subprograms of result_caller.adb")
+    raise SystemExit(0)
 
 worst = {}
 
@@ -166,11 +191,6 @@ for title in entries:
         failures.append(
             f"{title} needs {total:,} bytes (budget {STATIC_BUDGET:,}): "
             + " -> ".join(frames[t]["name"] for t in chain))
-
-def runtime_sized(kind):
-    # "dynamic,bounded" (e.g. stack realignment or probing on x86_64 Linux)
-    # reports an upper bound, so the budget above already covers it.
-    return "dynamic" in kind and "bounded" not in kind
 
 
 seen = set()

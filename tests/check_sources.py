@@ -148,16 +148,18 @@ for unit in PROOF_UNITS:
     if f'"{unit}"' not in PROOF_PROJECT:
         raise SystemExit(f"SPARK proof project omits required core unit: {unit}")
 
-# The library build ignores postconditions (contracts.adc) because GNATprove
-# proves them; a unit it does not prove must not rely on one.
+# The library build ignores postconditions and type invariants (contracts.adc)
+# because GNATprove proves them; a unit it does not prove must not rely on one.
 PROVED_SOURCES = set(re.findall(
     r'"([^"]+)"',
     re.search(r"for Source_Files use\s*\((.*?)\);", PROOF_PROJECT, re.S).group(1)))
 for path in SOURCES:
     if path.name not in PROVED_SOURCES and re.search(
-            r"\b(Post(?:'Class)?\s*=>|Refined_Post|Contract_Cases|pragma\s+Postcondition)",
+            r"\b(Post(?:'Class)?\s*=>|Refined_Post|Contract_Cases|Type_Invariant"
+            r"|pragma\s+Postcondition)",
             without_comments(path.read_text(encoding="utf-8")), re.IGNORECASE):
-        raise SystemExit(f"postcondition in a unit GNATprove does not prove: {path}")
+        raise SystemExit("postcondition or type invariant in a unit GNATprove "
+                         f"does not prove: {path}")
 
 PROOF_BODIES = {
     "smb-core_framing.adb",

@@ -130,6 +130,7 @@ is
       State.Pending := False;
       State.Pending_Async_Id := 0;
       State.Pending_Expected := (others => <>);
+      State.In_Flight := (others => <>);
       State.Receipt_Valid := False;
       State.Receipt_Command := 0;
       State.Receipt_Status := 0;
@@ -426,6 +427,17 @@ is
          Status := SMB.Unsupported_Feature;
          return;
       end if;
+      --  A decrypted response must be taken first.
+      if State.Decrypted
+        or else (Command /= 8 and then Command /= 9
+                 and then Has_Requests_In_Flight (State))
+      then
+         Status := SMB.Invalid_State_Status;
+         return;
+      elsif not Has_Room (State) then
+         Status := SMB.Resource_Limit;
+         return;
+      end if;
       --  Only a READ or WRITE takes more than one credit, and only with
       --  SMB2_GLOBAL_CAP_LARGE_MTU.
       if (Command = 8 or else Command = 9) and then State.Large_MTU then
@@ -473,6 +485,75 @@ is
       Status := SMB.Ok;
    end Begin_Request;
 
+   procedure Park_Request
+     (State : in out Engine_State;
+      Status : out SMB.Core_Status)
+   is
+      Slot : Request_Slot := Request_Slot'First;
+   begin
+      if not State.Pending
+        or else State.Decrypted
+        or else (State.Pending_Expected.Command /= 8
+                 and then State.Pending_Expected.Command /= 9)
+      then
+         Status := SMB.Invalid_State_Status;
+         return;
+      end if;
+      --  Begin_Request has made sure that there is a free slot.
+      while State.In_Flight (Slot).Active loop
+         pragma Loop_Invariant
+           (for all Taken in Request_Slot'First .. Slot =>
+              State.In_Flight (Taken).Active);
+         pragma Loop_Variant (Increases => Slot);
+         Slot := Slot + 1;
+      end loop;
+      State.In_Flight (Slot) :=
+        (Active => True,
+         Expected => State.Pending_Expected,
+         Async_Id => State.Pending_Async_Id);
+      State.Pending := False;
+      State.Pending_Async_Id := 0;
+      State.Pending_Expected := (others => <>);
+      Status := SMB.Ok;
+   end Park_Request;
+
+   procedure Recall_Request
+     (State : in out Engine_State;
+      Packet : SMB.Bytes;
+      Expected : out Request_Expectation;
+      Status : out SMB.Core_Status) is
+      Ignore_Status : SMB.Core_Status;
+   begin
+      Expected := (others => <>);
+      if State.Pending or else State.Receipt_Valid then
+         Status := SMB.Invalid_State_Status;
+      else
+         if Packet'Length >= SMB.Core_Wire.Header_Size then
+            for Slot in Request_Slot loop
+               if State.In_Flight (Slot).Active
+                 and then State.In_Flight (Slot).Expected.Message_Id =
+                   SMB.Core_Wire.Encoded_U64 (Packet, 24)
+               then
+                  Expected := State.In_Flight (Slot).Expected;
+                  State.Pending := True;
+                  State.Pending_Expected := Expected;
+                  State.Pending_Async_Id := State.In_Flight (Slot).Async_Id;
+                  State.In_Flight (Slot) := (others => <>);
+                  Status := SMB.Ok;
+                  return;
+               end if;
+               pragma Loop_Invariant
+                 (for all Seen in Request_Slot'First .. Slot =>
+                    not State.In_Flight (Seen).Active
+                    or else State.In_Flight (Seen).Expected.Message_Id /=
+                      SMB.Core_Wire.Encoded_U64 (Packet, 24));
+            end loop;
+         end if;
+         Status := SMB.Invalid_Protocol;
+      end if;
+      Invalidate (State, Ignore_Status);
+   end Recall_Request;
+
    procedure Invalidate
      (State : in out Engine_State;
       Status : out SMB.Core_Status) is
@@ -480,6 +561,7 @@ is
       State.Current := Disconnected;
       State.Pending := False;
       State.Pending_Async_Id := 0;
+      State.In_Flight := (others => <>);
       State.Session_Id := 0;
       State.Tree_Id := 0;
       State.Signing_Key := (others => 0);
@@ -557,7 +639,7 @@ is
       Ignore_Status : SMB.Core_Status;
    begin
       if not State.Encrypting
-        or else not State.Pending
+        or else not (State.Pending or else Has_Requests_In_Flight (State))
         or else State.Decrypted
         or else State.Cipher = SMB.Core_Negotiate.No_Cipher
       then
@@ -678,9 +760,11 @@ is
          Status := SMB.Invalid_Protocol;
          return;
       end if;
-      --  The final response grants none, so without credits here the
-      --  client could never send again.
-      if Credits_After (State.Credits, Packet) = 0 then
+      --  The final response grants none, so without credits here and
+      --  without another request in flight the client could never send again.
+      if Credits_After (State.Credits, Packet) = 0
+        and then not Has_Requests_In_Flight (State)
+      then
          Invalidate (State, Ignore_Status);
          Status := SMB.Invalid_Protocol;
          return;
@@ -787,8 +871,11 @@ is
             return;
          end if;
       end if;
-      --  Without credits the client could never send again.
-      if Credits_After (State.Credits, Packet) = 0 then
+      --  Without credits and without another request in flight, the client
+      --  could never send again.
+      if Credits_After (State.Credits, Packet) = 0
+        and then not Has_Requests_In_Flight (State)
+      then
          Invalidate (State, Ignore_Status);
          Nt_Status := 0;
          Status := SMB.Invalid_Protocol;
@@ -1384,6 +1471,8 @@ is
      (State.Signing_Key);
    function Has_Open_Handles (State : Engine_State) return Boolean is
      (for some Item of State.Handles => Item.Active);
+   function Has_Requests_In_Flight (State : Engine_State) return Boolean is
+     (for some Item of State.In_Flight => Item.Active);
 
    function Has_Signing_Key (State : Engine_State) return Boolean is
      (State.Has_Key);
@@ -1508,6 +1597,34 @@ is
      (Left, Right : Engine_State) return Boolean is
      (Left.Handles = Right.Handles);
 
+   function Is_In_Flight
+     (State : Engine_State; Message_Id : SMB.QWord) return Boolean is
+     (for some Item of State.In_Flight =>
+        Item.Active and then Item.Expected.Message_Id = Message_Id);
+
+   function Request_In_Flight_Matches
+     (State : Engine_State;
+      Expected : Request_Expectation;
+      Async_Id : SMB.QWord) return Boolean is
+     (for some Item of State.In_Flight =>
+        Item.Active and then Item.Expected = Expected
+        and then Item.Async_Id = Async_Id);
+
+   function Requests_In_Flight_Equivalent
+     (Left, Right : Engine_State) return Boolean is
+     (Left.In_Flight = Right.In_Flight);
+
+   function Other_Requests_Preserved
+     (Left, Right : Engine_State; Message_Id : SMB.QWord) return Boolean is
+     (for all Slot in Request_Slot =>
+        (if (Left.In_Flight (Slot).Active
+             and then Left.In_Flight (Slot).Expected.Message_Id /= Message_Id)
+           or else
+             (Right.In_Flight (Slot).Active
+              and then Right.In_Flight (Slot).Expected.Message_Id /=
+                Message_Id)
+         then Left.In_Flight (Slot) = Right.In_Flight (Slot)));
+
    function Other_Handles_Preserved
      (Left, Right : Engine_State;
       Except_Ticket : SMB.QWord := 0) return Boolean is
@@ -1536,7 +1653,8 @@ is
       and then Left.Max_Write = Right.Max_Write
       and then Left.Has_Key = Right.Has_Key
       and then Left.Signing_Key = Right.Signing_Key
-      and then Left.Handles = Right.Handles);
+      and then Left.Handles = Right.Handles
+      and then Left.In_Flight = Right.In_Flight);
 
    function Interim_Context_Equivalent
      (Left, Right : Engine_State) return Boolean is
@@ -1553,6 +1671,7 @@ is
       and then Left.Has_Key = Right.Has_Key
       and then Left.Pending = Right.Pending
       and then Left.Pending_Expected = Right.Pending_Expected
+      and then Left.In_Flight = Right.In_Flight
       and then Left.Receipt_Valid = Right.Receipt_Valid
       and then Left.Receipt_Command = Right.Receipt_Command
       and then Left.Receipt_Status = Right.Receipt_Status
