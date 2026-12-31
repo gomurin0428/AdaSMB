@@ -8,11 +8,11 @@ with Test_Dialects;
 with Test_Logon;
 
 --  Logs on with Kerberos and prints how that ended, for
---  kerberos_integration.py and samba_dc_integration.py: "logged on", or the
---  exception and what the connection says about it. It then goes on to
---  SMB_TEST_SHARE, if there is one. If SMB_TEST_PAUSE is set, it waits there
---  for a line of input and lists the share. At the end it connects again, and
---  logs on again if the session has expired.
+--  kerberos_integration.py and the tests against Samba and Windows: "logged
+--  on", or the exception and what the connection says about it. It then goes
+--  on to SMB_TEST_SHARE, if there is one. If SMB_TEST_PAUSE is set, it waits
+--  there for a line of input and lists the share. At the end it connects
+--  again, and logs on again if the session has expired.
 procedure Kerberos_Client is
    use type SMB.DWord;
 
@@ -27,8 +27,19 @@ procedure Kerberos_Client is
       end if;
    end Assert;
 
-   User : constant String := Env ("SMB_TEST_USER");
-   Password : constant String := Env ("SMB_TEST_PASSWORD");
+   --  Text with a byte in the place of each % and two hex digits. Windows
+   --  gives the environment in the system's code page, which lacks letters.
+   function Decoded (Text : String) return String is
+     (if Text = "" then ""
+      elsif Text (Text'First) /= '%'
+      then Text (Text'First) & Decoded (Text (Text'First + 1 .. Text'Last))
+      else Character'Val
+          (Natural'Value
+             ("16#" & Text (Text'First + 1 .. Text'First + 2) & "#"))
+        & Decoded (Text (Text'First + 3 .. Text'Last)));
+
+   User : constant String := Decoded (Env ("SMB_TEST_USER"));
+   Password : constant String := Decoded (Env ("SMB_TEST_PASSWORD"));
    Share : constant String := Env ("SMB_TEST_SHARE");
    --  Which call of the entropy source fails. Connect makes the first, and
    --  each request of the logon the next.

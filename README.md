@@ -33,7 +33,9 @@ sessions, file I/O and directory operations.
 * NTLMv2 (`Authenticate`) or Kerberos (`Authenticate_Kerberos`), both inside
   SPNEGO. The caller chooses, and neither falls back to the other. NTLMv2 takes
   only ASCII user names, because the library does not carry the complete
-  Windows upper-case table for Unicode; Kerberos takes any. All strings are
+  Windows upper-case table for Unicode; Kerberos takes any. The library's NTLMv2
+  logon does not say for which server it is meant, so a Windows server that
+  insists on that (`SmbServerNameHardeningLevel` 2) refuses it. All strings are
   UTF-8. File names, and with NTLMv2 the password and the domain, are converted
   strictly to UTF-16LE, including surrogate pairs for non-BMP characters.
 * Kerberos logs on accounts of an Active Directory domain, with a user name
@@ -58,11 +60,12 @@ sessions, file I/O and directory operations.
     with NTLMv2. The design's
     [security notes](docs/kerberos-design.md#security-notes) say what else
     somebody on the network can do.
-  * Keytabs, ticket caches, certificates, and servers in another domain than
-    the user's are not supported.
+  * User principal names with their suffix (`alice@example.com`), keytabs,
+    ticket caches, certificates, and servers in another domain than the user's
+    are not supported.
   * CI logs on to a Samba domain controller that refuses NTLM, and to a Windows
-    server with tickets that the test makes. The library has not been tried
-    with a Windows domain controller.
+    server with tickets that the test makes. Another test, outside CI, logs on
+    to a Windows Server 2025 domain controller in a virtual machine.
 * SMB signing is required for the final Session Setup response and for all
   traffic after authentication. SMB 3.1.1 signs with AES-128-CMAC under a
   key derived (SP 800-108) from the session key and the session's preauth
@@ -484,6 +487,27 @@ the end it removes the account and the share and restores the settings. What
 `ksetup` has changed stays: the realm, the mapping of its users to local
 accounts, the workgroup's name and that password. NTLM logons to the machine
 then have to name a domain. It needs Python's `cryptography`.
+
+[`tests/windows_dc_integration.py`](tests/windows_dc_integration.py) logs on to
+a domain controller with Windows Server 2025: file operations over SMB 3.1.1
+and 2.1, every cipher, all kinds of accounts and names, the errors of the KDC, a
+server that refuses NTLM and the end of a ticket. CI does not run it. It makes
+the domain controller itself, in a virtual machine (QEMU) that reaches no other
+computer, from Microsoft's
+[evaluation ISO](https://www.microsoft.com/en-us/evalcenter/download-windows-server-2025):
+
+```sh
+python tests/windows_dc_integration.py MACHINE --iso FILE --accept-license
+python tests/windows_dc_integration.py MACHINE
+```
+
+The first command installs Windows into the new directory `MACHINE` and then
+runs the tests, the second only runs them, on a copy that is thrown away.
+`--accept-license` means that you accept Microsoft's licence terms: nobody sees
+the question during the installation. Microsoft lets the machine run for ten
+days. The test needs QEMU, OpenSSH's client, Python's `cryptography`, 10 GB of
+disk space besides the ISO, 4 GB of memory, and the Windows Hypervisor Platform
+or KVM; only the former has been tried.
 
 ## CI
 

@@ -31,7 +31,7 @@ import tempfile
 import time
 
 from kerberos_integration import (
-    CLIENT, EXPIRED, compare, failed, refused, run_client)
+    CLIENT, EXPIRED, client_environment, compare, failed, refused, run_client)
 from windows_integration import populate
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -154,13 +154,9 @@ def has_no_children() -> bool:
 
 
 def run_file_operations(password: str, dialects: str, encryption: str) -> None:
-    environment = {name: value for name, value in os.environ.items()
-                   if not name.startswith("SMB_TEST_")}
-    environment |= {
-        "SMB_TEST_HOST": SERVER, "SMB_TEST_PORT": "445", "SMB_TEST_SHARE": SHARE,
-        "SMB_TEST_USER": "alice", "SMB_TEST_PASSWORD": password,
-        "SMB_TEST_REALM": REALM.lower(), "SMB_TEST_DIALECTS": dialects,
-        "SMB_TEST_ENCRYPTION": encryption}
+    environment = client_environment(
+        HOST=SERVER, PORT="445", SHARE=SHARE, USER="alice", PASSWORD=password,
+        REALM=REALM.lower(), DIALECTS=dialects, ENCRYPTION=encryption)
     subprocess.run([ROOT / "build/bin/integration_client"], check=True, env=environment,
                    timeout=300)
 

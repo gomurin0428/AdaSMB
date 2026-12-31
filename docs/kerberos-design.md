@@ -68,6 +68,36 @@ SMB 2.1. CI repeats that with other names, wrong clocks and the errors 6, 7, 14,
 does to Windows 11 Enterprise 24H2, both without a domain; see
 [Testing](#testing).
 
+On 2026-12-31 it was tried in **a domain of Windows Server 2025** (build
+26100.32230, evaluation copies in virtual machines): a domain controller, a
+member server, and the domain controller of a child domain.
+`tests/windows_dc_integration.py` repeats most of what one domain controller can
+show. These work:
+
+* All file operations, on the domain controller and on the member server, with
+  each of the four ciphers as the only one allowed and over SMB 2.1. Inside the
+  domain, nothing but the names of the realm and the server is needed.
+* A user in another letter case, with a Japanese or German name and a Japanese
+  password, in Protected Users, with AES-128 only, renamed (the KDC sends the
+  salt), marked as not to be delegated, limited to certain workstations (the
+  request does not say from which one it comes), or in 1,000 groups, which makes
+  a ticket of 9 KB. The realm in upper case or as the NetBIOS name, and the
+  server's name without its domain.
+* A server that refuses NTLM, requires signing, or checks the name for which the
+  client has come (`SmbServerNameHardeningLevel` 1 and 2). A domain that forbids
+  RC4, and one that supports FAST.
+* A client clock that is eleven hours slow or fast.
+
+These do not:
+
+* A user principal name with its suffix, such as `alice@ad.example.com`
+  (error 6). The part before the `@` works if the suffix is the realm's name.
+  With any other suffix only the account's name does.
+* A server in the child domain for a user of the parent, and the other way
+  round: the message names the server's realm, see [Later](#later).
+* A domain that requires FAST, an account that needs a smart card, and an
+  account whose AS-REP comes in RC4: see [Errors](#errors).
+
 Before it was written, on 2026-12-30, a Python prototype that takes only AES,
 HMAC, PBKDF2, CMAC and the AEAD modes from a library was tried with:
 
@@ -86,7 +116,7 @@ HMAC, PBKDF2, CMAC and the AEAD modes from a library was tried with:
 | Without mutual authentication the client's subkey is the session key | yes | yes |
 | Signing key and AES-128 cipher keys come from its first 16 bytes | yes | yes |
 | AES-256 cipher keys come from all 32 bytes, and 16 are refused | yes | yes |
-| A client clock that is wrong (90 minutes, a day, ten years) works when corrected as below | yes | not tried |
+| A client clock that is wrong (90 minutes, a day, ten years) works when corrected as below | yes | not tried here, but above |
 | A clock that differs by ten minutes gets error 37, in a response with STATUS_MORE_PROCESSING_REQUIRED | yes | yes |
 | A ticket that the server cannot open | STATUS_LOGON_FAILURE | error 41, in the same way |
 | The session ends when the ticket does, with STATUS_NETWORK_SESSION_EXPIRED | yes | yes |
@@ -97,13 +127,9 @@ HMAC, PBKDF2, CMAC and the AEAD modes from a library was tried with:
   without its domain all work. Samba returns the server's name as it was
   asked for, and the user and realm in its own form. An IP address gives
   error 7.
-* Samba confirms the AS-REQ that it has received (RFC 6806 11). That Active
-  Directory does so too is only a conclusion: OpenJDK 8u242 takes over a
-  corrected user name only with that confirmation
-  ([KrbKdcRep.java](https://github.com/openjdk/jdk8u/blob/jdk8u242-ga/jdk/src/share/classes/sun/security/krb5/KrbKdcRep.java)),
-  and it took over Active Directory's
-  ([report](https://bugzilla.redhat.com/show_bug.cgi?id=1816772)).
-* **Not checked**: a Windows domain controller, other vendors' servers.
+* Samba and Windows Server 2025 confirm the AS-REQ that they have received
+  (RFC 6806 11).
+* **Not checked**: older Windows domain controllers, other vendors' servers.
 
 ## The exchange with the KDC
 
@@ -380,6 +406,10 @@ Existing calls do not change.
 * Windows Sandbox runs the same test on a developer's PC, unattended, with
   the `wsb` command. The sandbox needs a network adapter, or its SMB server
   does not listen.
+* **Windows Server 2025 as a domain controller**, in a virtual machine that
+  `tests/windows_dc_integration.py` makes from Microsoft's evaluation ISO, all
+  by itself. It is not part of CI: the ISO has 8 GB, making the machine takes
+  ten minutes, and whoever runs it has to accept Microsoft's licence terms.
 
 ## Phases
 
@@ -398,6 +428,9 @@ Each phase is one or more pull requests, each with its proofs passing.
 
 * Logging on again on the same connection when the ticket ends.
 * The second try after error 37.
+* A user principal name with its suffix. It goes to the KDC as a name of
+  another type (NT-ENTERPRISE, RFC 6806 5), and Windows Server 2025 then answers
+  with the account's own name.
 * Accounts in another domain of the same forest (referrals).
 * A keytab, a ticket shared by several connections, the current Windows user
   through SSPI.
@@ -405,10 +438,3 @@ Each phase is one or more pull requests, each with its proofs passing.
   domain controller and for local accounts. Both are in preview
   (FAQ above). `SMB.Core_KDC` has no input or output so that it can also
   run through the SMB server, as IAKerb does.
-
-## Open question
-
-* **A Windows domain controller.** Samba and the test's own KDC are the only
-  ones covered. Trying a Windows one needs a virtual machine with an
-  evaluation copy of Windows Server, or somebody's domain. Proposed: say so
-  in the README until somebody has tried it.

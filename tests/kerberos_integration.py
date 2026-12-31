@@ -6,7 +6,8 @@ each behind a port of this machine. Around its half the server knows only what
 a client needs to log on, connect to a share and leave. In every case
 kerberos_client logs on once and prints how that ended: sound logons, and one
 for each way in which the KDC, the server or the network can fail.
-samba_dc_integration.py runs the client against real ones.
+samba_dc_integration.py and windows_dc_integration.py run the client against
+real ones.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ import struct
 import subprocess
 import threading
 import time
+import urllib.parse
 
 from kerberos_exchange_conformance import RC4_SECRET, add, entries, entry, refuse, set_parts
 from kerberos_kdc import HOUR, KDC, Account, Server, new_user
@@ -177,16 +179,24 @@ class SMBServer:
         return self.response(request, SUCCESS, struct.pack("<HH", 4, 0))
 
 
+def client_environment(**variables: str) -> dict[str, str]:
+    """The environment of a test client, with only these SMB_TEST_ variables"""
+    others = {name: value for name, value in os.environ.items()
+              if not name.startswith("SMB_TEST_")}
+    return others | {f"SMB_TEST_{name}": value for name, value in variables.items()}
+
+
 def run_client(command: tuple = (CLIENT,), later=None, **variables: str) -> dict[str, str]:
     """What kerberos_client prints with these SMB_TEST_ variables. later is called
     when the client has connected to the share, and then it lists the share."""
-    environment = {name: value for name, value in os.environ.items()
-                   if not name.startswith("SMB_TEST_")}
-    environment |= {f"SMB_TEST_{name}": value for name, value in variables.items()}
     if later:
-        environment["SMB_TEST_PAUSE"] = "1"
-    with subprocess.Popen(command, env=environment, stdin=subprocess.PIPE, encoding="utf-8",
-                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as client:
+        variables["PAUSE"] = "1"
+    # On Windows the client gets them in the system's code page.
+    for name in ("USER", "PASSWORD"):
+        variables[name] = urllib.parse.quote(variables[name], safe="")
+    with subprocess.Popen(command, env=client_environment(**variables), stdin=subprocess.PIPE,
+                          encoding="utf-8", stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT) as client:
         deadline = threading.Timer(60, client.kill)
         deadline.start()
         lines = []
