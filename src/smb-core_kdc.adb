@@ -203,7 +203,8 @@ package body SMB.Core_KDC is
    with Post => Problem_Of'Result in
      None | No_AES_Key | Iterations | Malformed;
 
-   --  The password's key, by a Description from Item.Answer
+   --  The password's key, by a Description from Item.Answer. If that has no
+   --  salt, the names in Item have to be the account's own.
    function Password_Key
      (Item : Exchange; Description : Kerberos.Key_Description)
       return Crypto.Protocol_Key

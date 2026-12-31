@@ -177,6 +177,7 @@ def unchanged(kind: str, parts: dict) -> None:
 @dataclasses.dataclass
 class Request:
     """The fields of an AS-REQ or a TGS-REQ that a KDC looks at"""
+    client_type: int
     client: bytes | None
     realm: bytes
     service: list[bytes]
@@ -197,6 +198,7 @@ class Request:
             raise ValueError("not a request")
         client = strings(field(inner, 1, SEQUENCE, 0xA1, SEQUENCE))
         return cls(
+            number(field(inner, 1, SEQUENCE, 0xA0, INTEGER)),
             client[0] if client else None, field(inner, 2, STRING),
             strings(field(inner, 3, SEQUENCE, 0xA1, SEQUENCE)), number(field(inner, 7, INTEGER)),
             [number(content) for _, content in elements(field(inner, 8, SEQUENCE))],
@@ -249,9 +251,10 @@ class Authenticated:
 
 
 class KDC:
-    """The accounts of one realm. aliases are other names for it, session_size is
-    the length of the keys that it draws for a ticket, service_life how long the
-    ticket for a service lasts, and confirms says whether it knows RFC 6806 11."""
+    """The accounts of one realm, the users' under each of their names. aliases are
+    other names for the realm, session_size is the length of the keys that the KDC
+    draws for a ticket, service_life how long the ticket for a service lasts, and
+    confirms says whether it knows RFC 6806 11."""
 
     def __init__(self, realm: bytes, clock, draw=os.urandom, change=unchanged):
         self.realm, self.clock, self.draw, self.change = realm, clock, draw, change
@@ -275,6 +278,9 @@ class KDC:
             return write_error(parts)
 
     def realm_reply(self, request: Request) -> bytes:
+        # A user principal name is an enterprise name (RFC 6806 5).
+        if request.client_type != (10 if b"@" in request.client else 1):
+            raise ValueError("a user's name of another type than expected")
         account = self.users.get(request.client.lower())
         if account is None:
             raise Refusal(NOT_FOUND)

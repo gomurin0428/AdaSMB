@@ -98,10 +98,15 @@ class Drawn:
         return self.data[23:23 + len(key)]
 
 
+def user_name(user: bytes) -> bytes:
+    """NT-PRINCIPAL, or for a user principal name NT-ENTERPRISE"""
+    return principal(10 if b"@" in user else 1, user)
+
+
 def request_body(user: bytes, realm: bytes, service: tuple[bytes, bytes], drawn: Drawn) -> bytes:
     return sequence(
         context(0, flags(CANONICALIZE)),
-        context(1, principal(1, user)) if user else b"",
+        context(1, user_name(user)) if user else b"",
         context(2, string(realm)),
         context(3, principal(2, *service)),
         context(5, element(TIME, b"19700101000000Z")),

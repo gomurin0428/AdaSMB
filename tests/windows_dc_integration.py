@@ -240,6 +240,11 @@ class Tests:
             ("a member of 1,000 groups", sound, {"USER": "groups"}),
             ("a renamed account", sound, {"USER": "newname"}),
             ("the name in the user principal name", sound, {"USER": "first.last"}),
+            ("the user principal name", sound, {"USER": f"first.last@{REALM}"}),
+            ("a user principal name outside the realm", sound, {"USER": "alice.miller@mail.test"}),
+            ("the user's name in the realm", sound, {"USER": f"alice@{REALM}"}),
+            # By MS-ADTS 3.1.1.13.7. Samba refuses it.
+            ("a user's name outside the realm", sound, {"USER": "guarded@mail.test"}),
             ("AES-128 only", sound, {"USER": "aes128"}),
             ("no preauthentication", sound, {"USER": "easyaes"}),
             ("no preauthentication, and Windows answers in RC4", no_aes, {"USER": "easy"}),

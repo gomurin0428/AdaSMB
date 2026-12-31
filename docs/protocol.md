@@ -268,6 +268,10 @@ KDC とのやり取り（`SMB.Core_KDC`、`SMB.Core_Kerberos`）は次のとお�
   ます（RFC 6806 11 節）。確認の checksum が合ったときだけ、KDC が訂正した
   ユーザー名と realm を受け入れます。確認しない KDC の応答では、どちらも
   頼んだものと同じ（A〜Z の大文字と小文字の違いは除く）でなければなりません。
+* ユーザー名は NT-PRINCIPAL（1）で送ります。`@` を含む名前はユーザー
+  プリンシパル名なので、分けずに NT-ENTERPRISE（10）で送ります（RFC 6806 5 節）。
+  KDC はアカウント自身の名前で答えます。`@` より後ろはドメイン名とは限らない
+  ため、realm の代わりには使いません。
 * 別の realm のチケット（referral）は、その realm の名前を示すエラーに
   します。
 * DER は長さと入れ子を検査します。壊れた応答は拒否します。
@@ -298,6 +302,7 @@ SMB サーバーとのやり取り（`SMB.Core_Logon`）は次のとおりです
 * [RFC 4178 SPNEGO](https://www.rfc-editor.org/rfc/rfc4178)
 * [RFC 6806 Kerberos Principal Name Canonicalization](https://www.rfc-editor.org/rfc/rfc6806)
 * [MS-KILE 2.2.2 KERB-ERROR-DATA](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-kile/25fabd02-560d-4c1f-8f42-b32e9d97996a)
+* [MS-KILE 3.3.5.6.1 Client Principal Lookup](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-kile/6435d3fb-8cf6-4df5-a156-1277690ed59c)
 * [MS-SMB2 3.2.5.3.1 Handling a New Authentication](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/7fd079ca-17e6-4f02-8449-46b606ea289c)
 
 ## 暗号と入力制限

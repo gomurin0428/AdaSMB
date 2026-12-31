@@ -69,12 +69,14 @@ package SMB.Client is
    --  Logs on with Kerberos, with a user name and a password of Realm, an
    --  Active Directory domain. Neither call falls back to the other.
    --
-   --  User is the account's name, without @ and a domain, and Realm the
-   --  domain's DNS name, both in any letter case. Other names that the KDC
-   --  knows for them, such as the domain's NetBIOS name, will do if it
-   --  confirms the request that it received (RFC 6806 11), as Samba and
-   --  Windows Server 2025 do. But another domain can have the same NetBIOS
-   --  name, not the same DNS name.
+   --  User is the account's name, without a domain, and Realm the domain's
+   --  DNS name, both in any letter case. Other names that the KDC knows for
+   --  them will do if it confirms the request that it received (RFC 6806
+   --  11), as Samba and Windows Server 2025 do: for the account its user
+   --  principal name, such as alice@example.com, and for the domain its
+   --  NetBIOS name. But another domain can have the same NetBIOS name, not
+   --  the same DNS name. What follows the @ need not be a domain's name, so
+   --  it never stands in for Realm.
    --
    --  KDC is the name or address of a domain controller. By default it is
    --  Realm, which must then be the domain's DNS name. The call makes up to

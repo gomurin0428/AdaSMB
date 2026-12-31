@@ -43,10 +43,13 @@ sessions, file I/O and directory operations.
   logon for another server. It then takes its own names and addresses, but
   refuses an alias. If the host is one, `Service_Host` gives the server's real
   name.
-* Kerberos logs on accounts of an Active Directory domain, with a user name
-  and a password. The library gets the tickets itself, over TCP port 88, from
-  the domain controller that the caller names or from the first address of the
-  domain's DNS name.
+* Kerberos logs on accounts of an Active Directory domain, with a password and
+  the account's name or its user principal name (`alice@example.com`). The
+  library gets the tickets itself, over TCP port 88, from the domain controller
+  that the caller names or from the first address of the domain's DNS name.
+  * For a user principal name the domain controller has to confirm the request
+    (RFC 6806 11), as Samba and Windows Server 2025 do. Such a logon has been
+    tried with Samba only.
   * Only AES is used (encryption types 17 and 18). Both the user's account and
     the server's need an AES key. In a Windows domain, an account that needs no
     preauthentication also has to be marked for AES
@@ -65,9 +68,8 @@ sessions, file I/O and directory operations.
     with NTLMv2. The design's
     [security notes](docs/kerberos-design.md#security-notes) say what else
     somebody on the network can do.
-  * User principal names with their suffix (`alice@example.com`), keytabs,
-    ticket caches, certificates, and servers in another domain than the user's
-    are not supported.
+  * Keytabs, ticket caches, certificates, and servers in another domain than
+    the user's are not supported.
   * CI logs on to a Samba domain controller that refuses NTLM, and to a Windows
     server with tickets that the test makes. Another test, outside CI, logs on
     to a Windows Server 2025 domain controller in a virtual machine.
