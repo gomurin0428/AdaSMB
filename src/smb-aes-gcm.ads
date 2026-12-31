@@ -15,19 +15,21 @@ with Interfaces;
 --  Data is encrypted and decrypted in place. Open releases nothing it has
 --  not authenticated: when the tag does not match, Data is all zeros.
 --
---  GHASH multiplies in GF(2^128) one bit at a time and takes or drops each
---  term with a mask made from the bit, not with a branch or a table. The tag
---  comparison is SMB.Crypto.Constant_Time_Equal, and the counter and length
---  blocks depend only on lengths, so no branch or table index depends on
---  the key, the data or the tag. That is a coding rule, not a proved
+--  GHASH multiplies in GF(2^128) by adding up multiples of the hash subkey.
+--  For every block it reads the whole table of them, and it takes or drops
+--  each with a mask made from a bit, not with a branch or a table index. The
+--  tag comparison is SMB.Crypto.Constant_Time_Equal, and the counter and
+--  length blocks depend only on lengths, so no branch or table index depends
+--  on the key, the data or the tag. That is a coding rule, not a proved
 --  property: the proof covers run-time safety and the contract of Open, and
 --  the known-answer and differential tests cover the results. Nothing is
 --  wiped except Data after a rejected tag. Seal and Open leave the key
---  schedule, the hash subkey, the GHASH state, the block that masks the tag
---  and the last four key stream blocks on the stack. Open decrypts as it
---  hashes, so a rejected Open also leaves there the last byte of the forged
---  message's plaintext and the tag that message would have needed, and the
---  key stream blocks with the ciphertext give its last plaintext blocks.
+--  schedule, the hash subkey and its multiples, the GHASH state, the block
+--  that masks the tag and the last four key stream blocks on the stack. Open
+--  decrypts as it hashes, so a rejected Open also leaves there the last byte
+--  of the forged message's plaintext and the tag that message would have
+--  needed, and the key stream blocks with the ciphertext give its last
+--  plaintext blocks.
 package SMB.AES.GCM is
    pragma SPARK_Mode (On);
    pragma Unevaluated_Use_Of_Old (Allow);
@@ -78,8 +80,9 @@ package SMB.AES.GCM is
    --  far to be a multiple of 16. A default context is empty, wiped and not
    --  Ready. Start keeps the hash subkey and the encrypted first counter
    --  block, not the key schedule; Finish wipes the context, and nothing
-   --  else is wiped: not MAC's local context, and not the copies that
-   --  Expand_Key and the compiler leave on the stack.
+   --  else is wiped: not MAC's local context, not the subkey's multiples in
+   --  Update and Finish, and not the copies that Expand_Key and the compiler
+   --  leave on the stack.
    type MAC_Context is private;
 
    function Ready (Context : MAC_Context) return Boolean;

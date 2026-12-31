@@ -3,92 +3,141 @@ with SMB.Crypto;
 package body SMB.AES.GCM is
    pragma SPARK_Mode (On);
 
-   use type Interfaces.Unsigned_64;
+   use type Interfaces.Unsigned_32;
 
    --  Every helper has a contract, if only Post => True, so that GNATprove
    --  proves it once and its callers see only the contract (see SMB.AES).
 
-   subtype Word is Interfaces.Unsigned_64;
+   subtype Word is Interfaces.Unsigned_32;
+   subtype Word_Index is Natural range 0 .. 3;
 
-   --  An element of GF(2^128): a block read as two big-endian 64-bit words.
-   --  In GCM's bit order the first bit of the block, the top bit of High,
-   --  is the coefficient of x**0, and the last, the low bit of Low, that of
-   --  x**127.
-   type Element is record
-      High : Word;
-      Low : Word;
-   end record;
+   --  A bit of a word, counted from the top bit as 0.
+   subtype Bit_Index is Natural range 0 .. 31;
+
+   --  An element of GF(2^128): a block read as four big-endian 32-bit words.
+   --  In GCM's bit order, bit I of word W is the coefficient of
+   --  x**(32 * W + I).
+   type Element is array (Word_Index) of Word;
 
    function "xor" (Left, Right : Element) return Element is
-     ((Left.High xor Right.High, Left.Low xor Right.Low))
+     (Left (0) xor Right (0), Left (1) xor Right (1),
+      Left (2) xor Right (2), Left (3) xor Right (3))
      with Post => True;
 
-   --  The eight bytes of Value from First on, read big-endian.
+   --  The four bytes of Value from First on, read big-endian.
    function Word_At (Value : Block; First : Natural) return Word is
-     (Interfaces.Shift_Left (Word (Value (First)), 56)
-      or Interfaces.Shift_Left (Word (Value (First + 1)), 48)
-      or Interfaces.Shift_Left (Word (Value (First + 2)), 40)
-      or Interfaces.Shift_Left (Word (Value (First + 3)), 32)
-      or Interfaces.Shift_Left (Word (Value (First + 4)), 24)
-      or Interfaces.Shift_Left (Word (Value (First + 5)), 16)
-      or Interfaces.Shift_Left (Word (Value (First + 6)), 8)
-      or Word (Value (First + 7)))
-     with Pre => First in 0 | 8,
+     (Interfaces.Shift_Left (Word (Value (First)), 24)
+      or Interfaces.Shift_Left (Word (Value (First + 1)), 16)
+      or Interfaces.Shift_Left (Word (Value (First + 2)), 8)
+      or Word (Value (First + 3)))
+     with Pre => First <= 12,
        Post => True;
 
    function To_Element (Value : Block) return Element is
-     ((Word_At (Value, 0), Word_At (Value, 8)))
+     (Word_At (Value, 0), Word_At (Value, 4),
+      Word_At (Value, 8), Word_At (Value, 12))
      with Post => True;
 
    --  Byte Index of Value, counting from the top byte as 0.
    function Byte_Of (Value : Word; Index : Natural) return SMB.Byte is
-     (SMB.Byte (Interfaces.Shift_Right (Value, 56 - 8 * Index) mod 2**8))
-     with Pre => Index <= 7,
+     (SMB.Byte (Interfaces.Shift_Right (Value, 24 - 8 * Index) mod 2**8))
+     with Pre => Index <= 3,
        Post => True;
 
    function To_Block (Value : Element) return Block is
-     (Byte_Of (Value.High, 0), Byte_Of (Value.High, 1),
-      Byte_Of (Value.High, 2), Byte_Of (Value.High, 3),
-      Byte_Of (Value.High, 4), Byte_Of (Value.High, 5),
-      Byte_Of (Value.High, 6), Byte_Of (Value.High, 7),
-      Byte_Of (Value.Low, 0), Byte_Of (Value.Low, 1),
-      Byte_Of (Value.Low, 2), Byte_Of (Value.Low, 3),
-      Byte_Of (Value.Low, 4), Byte_Of (Value.Low, 5),
-      Byte_Of (Value.Low, 6), Byte_Of (Value.Low, 7))
+     (Byte_Of (Value (0), 0), Byte_Of (Value (0), 1),
+      Byte_Of (Value (0), 2), Byte_Of (Value (0), 3),
+      Byte_Of (Value (1), 0), Byte_Of (Value (1), 1),
+      Byte_Of (Value (1), 2), Byte_Of (Value (1), 3),
+      Byte_Of (Value (2), 0), Byte_Of (Value (2), 1),
+      Byte_Of (Value (2), 2), Byte_Of (Value (2), 3),
+      Byte_Of (Value (3), 0), Byte_Of (Value (3), 1),
+      Byte_Of (Value (3), 2), Byte_Of (Value (3), 3))
      with Post => True;
 
-   --  The reduction constant R = 11100001 || 0**120, as the top word.
-   R_High : constant Word := 16#E100_0000_0000_0000#;
+   --  Value times x: every coefficient moves on by one place. What leaves
+   --  the last place is x**128, which is 1 + x + x**2 + x**7 in GCM's field.
+   function Times_X (Value : Element) return Element is
+     (Interfaces.Shift_Right (Value (0), 1)
+        xor (16#E100_0000# and (0 - (Value (3) and 1))),
+      Interfaces.Shift_Right (Value (1), 1)
+        or Interfaces.Shift_Left (Value (0), 31),
+      Interfaces.Shift_Right (Value (2), 1)
+        or Interfaces.Shift_Left (Value (1), 31),
+      Interfaces.Shift_Right (Value (3), 1)
+        or Interfaces.Shift_Left (Value (2), 31))
+     with Post => True;
 
-   --  X times Y, SP 800-38D algorithm 1. For each bit of X from the first,
-   --  the product takes V when the bit is set, and V is then multiplied by
-   --  x, reduced by R when its last bit falls out. Both choices are a mask,
-   --  zero or all ones, made from the bit.
-   function Multiply (X, Y : Element) return Element
+   --  An element times x**0 to x**127. (C, W, I) is word C of the product
+   --  with x**(32 * W + I), so that the words which Multiply adds up lie next
+   --  to each other, as vector instructions want them.
+   type Multiples is array (Word_Index, Word_Index, Bit_Index) of Word;
+
+   function Multiples_Of (Value : Element) return Multiples
      with Post => True
    is
-      Product : Element := (0, 0);
-      V : Element := Y;
-      Source : Word;
-      Take : Word;
-      Reduce : Word;
+      Product : Element := Value;
    begin
-      for I in 0 .. 127 loop
-         Source := (if I < 64 then X.High else X.Low);
-         Take := 0 - (Interfaces.Shift_Right (Source, 63 - I mod 64) and 1);
-         Product.High := Product.High xor (V.High and Take);
-         Product.Low := Product.Low xor (V.Low and Take);
-         Reduce := 0 - (V.Low and 1);
-         V.Low :=
-           Interfaces.Shift_Right (V.Low, 1)
-           or Interfaces.Shift_Left (V.High, 63);
-         V.High := Interfaces.Shift_Right (V.High, 1) xor (R_High and Reduce);
+      return Table : Multiples do
+         for W in Word_Index loop
+            for I in Bit_Index loop
+               for C in Word_Index loop
+                  Table (C, W, I) := Product (C);
+               end loop;
+               Product := Times_X (Product);
+            end loop;
+         end loop;
+      end return;
+   end Multiples_Of;
+
+   --  Bit (I) has only bit I set.
+   type Word_List is array (Bit_Index) of Word;
+   Bit : constant Word_List :=
+     (16#8000_0000#, 16#4000_0000#, 16#2000_0000#, 16#1000_0000#,
+      16#0800_0000#, 16#0400_0000#, 16#0200_0000#, 16#0100_0000#,
+      16#0080_0000#, 16#0040_0000#, 16#0020_0000#, 16#0010_0000#,
+      16#0008_0000#, 16#0004_0000#, 16#0002_0000#, 16#0001_0000#,
+      16#0000_8000#, 16#0000_4000#, 16#0000_2000#, 16#0000_1000#,
+      16#0000_0800#, 16#0000_0400#, 16#0000_0200#, 16#0000_0100#,
+      16#0000_0080#, 16#0000_0040#, 16#0000_0020#, 16#0000_0010#,
+      16#0000_0008#, 16#0000_0004#, 16#0000_0002#, 16#0000_0001#);
+
+   --  All ones if bit I of Value is set, else zero: only from zero does
+   --  "- 1" set the top bit, which the shift then copies to all the others.
+   --  There is no comparison, of which a compiler may make a branch, and no
+   --  shift by I, which not every processor has as a vector instruction.
+   function Bit_Mask (Value : Word; I : Bit_Index) return Word is
+     (Interfaces.Shift_Right_Arithmetic (((not Value) and Bit (I)) - 1, 31))
+     with Post => True;
+
+   --  X times the element whose multiples H has: the sum of those for the
+   --  bits set in X (SP 800-38D section 6.3). It reads all of them, and
+   --  takes or drops each with a mask made from the bit.
+   function Multiply (X : Element; H : Multiples) return Element
+     with Post => True
+   is
+      P0, P1, P2, P3 : Word := 0;
+      M0, M1, M2, M3 : Word;
+   begin
+      for I in Bit_Index loop
+         M0 := Bit_Mask (X (0), I);
+         M1 := Bit_Mask (X (1), I);
+         M2 := Bit_Mask (X (2), I);
+         M3 := Bit_Mask (X (3), I);
+         P0 := P0 xor (H (0, 0, I) and M0) xor (H (0, 1, I) and M1)
+           xor (H (0, 2, I) and M2) xor (H (0, 3, I) and M3);
+         P1 := P1 xor (H (1, 0, I) and M0) xor (H (1, 1, I) and M1)
+           xor (H (1, 2, I) and M2) xor (H (1, 3, I) and M3);
+         P2 := P2 xor (H (2, 0, I) and M0) xor (H (2, 1, I) and M1)
+           xor (H (2, 2, I) and M2) xor (H (2, 3, I) and M3);
+         P3 := P3 xor (H (3, 0, I) and M0) xor (H (3, 1, I) and M1)
+           xor (H (3, 2, I) and M2) xor (H (3, 3, I) and M3);
       end loop;
-      return Product;
+      return (P0, P1, P2, P3);
    end Multiply;
 
    --  One GHASH step: State := (State xor Chunk) * H.
-   procedure Absorb (State : in out Element; H : Element; Chunk : Block)
+   procedure Absorb (State : in out Element; H : Multiples; Chunk : Block)
      with Post => True
    is
    begin
@@ -97,7 +146,7 @@ package body SMB.AES.GCM is
 
    --  GHASH over Data, the last block padded with zeros.
    procedure Absorb_Bytes
-     (State : in out Element; H : Element; Data : SMB.Bytes)
+     (State : in out Element; H : Multiples; Data : SMB.Bytes)
      with Pre => Data'Length <= SMB.Maximum_Frame_Size,
        Post => True
    is
@@ -146,7 +195,8 @@ package body SMB.AES.GCM is
    --  Encrypts or decrypts Data in place with the counter blocks from 2 on,
    --  and returns the tag: GHASH of the associated data, the ciphertext
    --  (Data after encryption, or before decryption) and their lengths in
-   --  bits, masked with the encrypted counter block 1 (J0).
+   --  bits, masked with the encrypted counter block 1 (J0). A length takes
+   --  64 bits, of which the upper 32 are zero up to Maximum_Frame_Size.
    procedure Transform
      (Schedule : Key_Schedule;
       Nonce : Nonce_96;
@@ -159,8 +209,9 @@ package body SMB.AES.GCM is
        and then Data'Length <= SMB.Maximum_Frame_Size,
        Post => True
    is
-      H : constant Element := To_Element (Encrypt (Schedule, (others => 0)));
-      State : Element := (0, 0);
+      H : constant Multiples :=
+        Multiples_Of (To_Element (Encrypt (Schedule, (others => 0))));
+      State : Element := (others => 0);
       --  Counter block Counter is Stream ((Counter - 1) mod 4).
       Stream : Four_Blocks := Key_Stream (Schedule, Nonce, 1);
       Mask : constant Block := Stream (0);
@@ -194,7 +245,7 @@ package body SMB.AES.GCM is
       end loop;
       Absorb
         (State, H,
-         To_Block ((8 * Word (AAD'Length), 8 * Word (Data'Length))));
+         To_Block ((0, 8 * Word (AAD'Length), 0, 8 * Word (Data'Length))));
       Tag := To_Block (State xor To_Element (Mask));
    end Transform;
 
@@ -249,7 +300,8 @@ package body SMB.AES.GCM is
    procedure Update (Context : in out MAC_Context; Message : SMB.Bytes) is
       State : Element := To_Element (Context.Hash);
    begin
-      Absorb_Bytes (State, To_Element (Context.Subkey), Message);
+      Absorb_Bytes
+        (State, Multiples_Of (To_Element (Context.Subkey)), Message);
       Context.Hash := To_Block (State);
       Context.Total := Context.Total + Message'Length;
    end Update;
@@ -263,8 +315,8 @@ package body SMB.AES.GCM is
       State : Element := To_Element (Context.Hash);
    begin
       Absorb
-        (State, To_Element (Context.Subkey),
-         To_Block ((8 * Word (Context.Total), 0)));
+        (State, Multiples_Of (To_Element (Context.Subkey)),
+         To_Block ((0, 8 * Word (Context.Total), 0, 0)));
       return To_Block (State xor To_Element (Context.Mask));
    end Final_Tag;
 
