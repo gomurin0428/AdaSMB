@@ -576,8 +576,9 @@ looked at:
   can turn into one, now has a `pragma Inspection_Point` (Ada RM H.3.2) after
   it, which GNAT turns into an empty `asm` that reads the object. The machine
   code of GNAT 16.1.0 (Windows on x86-64, macOS on ARM64) and of GNAT Commons
-  27.0 (Linux on x86-64) has the clearing at each of them. New code that
-  clears a local secret needs one too.
+  27.0 (Linux on x86-64) has the clearing at each of them, and so has that of
+  GNAT 14.2 and 15.3 on Windows (checked for 0.6.0). New code that clears a
+  local secret needs one too.
 * **Branches and addresses that depend on secrets.** The code avoids them, but
   the optimizer may put them back. A program outside the repository ran the
   library's code on Linux one instruction at a time (`ptrace`) and compared,
@@ -1044,6 +1045,14 @@ opens a received one. It is a stateless SPARK unit, like
   GNAT 14.2, 15.3 and 16.1 on Windows (and with `-O3 -gnatn` on 14.2 and
   16.1). It passed against Samba 4.19.5 each time: SMB 2.1 signed, and
   3.1.1 signed, encrypted, and limited to AES-256-GCM.
+* For 0.6.0 that was done again, without `-O3`, and on Linux with Ubuntu
+  24.04's GNAT 14.2, too. `test_suite`, `spec_test`, the comparison scripts and
+  the transport, NTLM and Kerberos client tests also passed with the library as
+  callers get it, on Windows with the same three compilers, on that Linux and
+  on macOS (ARM64) with GNAT 16.1. For that, a copy of the tree got a
+  `smb_tests.gpr` that `with`s `smb.gpr`, has only `tests` as a source
+  directory, has no `Builder` package and, on Windows, links with
+  `-Wl,--stack=0x4000000`.
 * `smb_tests.gpr` needs GNAT 15 or later since #149: 14.2 crashes on
   `smb-core_protocol.adb` under `tests/initialize_scalars.adc`. Without
   that file 14.2 builds it, and `test_suite` then runs out of the 2 MiB
