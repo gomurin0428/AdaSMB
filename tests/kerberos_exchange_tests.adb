@@ -266,14 +266,15 @@ package body Kerberos_Exchange_Tests is
         (KDC.First_Request,
          Replaced (Error, Hex ("a603020119"), Hex ("a603020106")),
          KDC.Refused, 6);
-      Check_Failure
-        (KDC.First_Request, Locked, KDC.Refused, 18,
-         Nt_Status => 16#C000_0234#);
       --  The number of KERB_ERR_TYPE_EXTENDED
       Check_Failure
         (KDC.First_Request,
          Replaced (Locked, Hex ("a103020103a2"), Hex ("a103020102a2")),
          KDC.Refused, 18);
+      Check_Failure
+        (KDC.First_Request, Locked, KDC.Refused, 18,
+         Nt_Status => 16#C000_0234#);
+      --  Another failure, for which the NTSTATUS above no longer counts
       Check_Failure
         (KDC.First_Request,
          Replaced (Error, Hex ("a003020112a1"), Hex ("a003020117a1")),
