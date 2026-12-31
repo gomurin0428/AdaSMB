@@ -120,6 +120,7 @@ of date.
 | after 0.5.0 | The reason that a KDC gives for its error (KERB-ERROR-DATA), and what else a Windows domain controller answers differently | merged (#186) |
 | after 0.5.0 | Kerberos: checks for the gaps that the mutation runs showed | merged (#187) |
 | after 0.5.0 | A test with a Windows Server 2025 domain controller in a virtual machine | merged (#188) |
+| after 0.5.0 | User principal names (`alice@example.com`) with Kerberos | merged (#189) |
 
 * Mutation testing: [AdaMutant](https://github.com/gomurin0428/AdaMutant)
   came in with #103. The first full run over `src/*.adb` was triaged in
@@ -434,11 +435,14 @@ child domain, which were set up by hand in the same way.
   room for every name. The scripts therefore give `kerberos_client` the user and
   the password percent-encoded.
 
-What the trial showed that the library could learn. None of it is decided:
+What the trial showed that the library could learn. The maintainer chose the
+first two the same day:
 
 * A user principal name with its suffix, `alice@ad.example.com`, is what many
-  users type. It gets error 6. The KDC takes it as a name of another type; see
-  "Later" in the design. This is a small change.
+  users type. It got error 6. Since #189 AdaSMB sends it as a name of another
+  type, and Samba accepts that. The test with Windows has three cases for it
+  that have not been run, because the ISO and the machine were deleted after the
+  trial.
 * A server with `SmbServerNameHardeningLevel` 2 refuses the NTLMv2 logon with
   STATUS_ACCESS_DENIED, because AdaSMB does not say which server it wants
   (MsvAvTargetName, MS-NLMP 2.2.2.1). The Kerberos logon passes.

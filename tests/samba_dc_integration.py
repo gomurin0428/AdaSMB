@@ -37,6 +37,7 @@ from windows_integration import populate
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 REALM, DOMAIN, SERVER = "ADASMB.TEST", "ADASMB", "dc1.adasmb.test"
 SHARE = "adasmb_test"
+PRINCIPAL = "alice.miller@mail.test"
 CONFIG = pathlib.Path("/etc/samba/smb.conf")
 LOGS = pathlib.Path("/var/log/samba")
 # What Samba and faketime write to is empty and in memory here.
@@ -85,18 +86,24 @@ def make_domain(share: pathlib.Path, password: str) -> None:
     user("newcomer", "--must-change-at-next-login")
     user("oldservice")
     run("samba-tool", "spn", "add", "cifs/old.adasmb.test", "oldservice")
-    # No samba-tool command limits an account to RC4.
+    set_attribute("alice", "userPrincipalName", PRINCIPAL)
+    set_attribute("oldservice", "msDS-SupportedEncryptionTypes", "4")  # RC4 only
+
+
+def set_attribute(user: str, name: str, value: str) -> None:
+    """What no samba-tool command does"""
     run(sys.executable, "-c", """
+import sys
 from samba.auth import system_session
 from samba.param import LoadParm
 from samba.samdb import SamDB
+user, name, value = sys.argv[1:]
 settings = LoadParm()
 settings.load_default()
 accounts = SamDB(session_info=system_session(), lp=settings)
-name = accounts.search(expression="(sAMAccountName=oldservice)")[0].dn
-accounts.modify_ldif(f"dn: {name}\\nchangetype: modify\\nreplace: msDS-SupportedEncryptionTypes\\n"
-                     "msDS-SupportedEncryptionTypes: 4\\n")
-""")
+account = accounts.search(expression=f"(sAMAccountName={user})")[0].dn
+accounts.modify_ldif(f"dn: {account}\\nchangetype: modify\\nreplace: {name}\\n{name}: {value}\\n")
+""", user, name, value)
 
 
 class DomainController:
@@ -174,10 +181,14 @@ def check_names_and_errors(password: str) -> None:
     cases = (
         ("another letter case", sound, {"USER": "ALICE"}),
         ("a Japanese name", sound, {"USER": "加藤"}),
+        ("the user principal name", sound, {"USER": PRINCIPAL}),
+        ("the user's name in the realm", sound, {"USER": f"Alice@{REALM}"}),
         ("a member of Protected Users", sound, {"USER": "guarded"}),
         ("the domain's NetBIOS name", sound, {"REALM": DOMAIN, "KDC": SERVER}),
         ("the server by its address", sound, {"HOST": "127.0.0.1", "SERVICE_HOST": "DC1"}),
         ("unknown user", refused(6, "unknown user or realm"), {"USER": "nobody"}),
+        ("unknown user principal name", refused(6, "unknown user or realm"),
+         {"USER": "nobody@mail.test"}),
         ("unknown server", refused(7, "no account has the name cifs/127.0.0.1"),
          {"HOST": "127.0.0.1"}),
         ("a server without AES", refused(14, "the server's account has no AES key"),

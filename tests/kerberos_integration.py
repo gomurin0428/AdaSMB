@@ -35,6 +35,7 @@ CLIENT = ROOT / "build" / "bin" / ("kerberos_client" + (".exe" if os.name == "nt
 NEGOTIATE, SESSION_SETUP, LOGOFF, TREE_CONNECT, TREE_DISCONNECT, CREATE = range(6)
 SESSION_EXPIRED, ACCESS_DENIED = 0xC000035C, 0xC0000022
 USER, PASSWORD, REALM, HOST = "alice", "test-only", "LOCALHOST", "127.0.0.1"
+PRINCIPAL = "Alice.Miller@mail.test"
 
 
 def now() -> int:
@@ -249,7 +250,7 @@ def play(name: str, wanted: dict[str, str], *, connections: int | None = None, a
     kdc = KDC(REALM.encode(), clock, change=alter)
     kdc.aliases.add(b"nt4name")
     kdc.confirms = confirms
-    kdc.users[USER.encode()] = account or user()
+    kdc.users[USER.encode()] = kdc.users[PRINCIPAL.lower().encode()] = account or user()
     for host in (HOST, "server.test"):
         service = Account(b"cifs/" + host.encode(), bytes(range(32)))
         kdc.services[service.name] = service
@@ -343,6 +344,7 @@ CASES = (
     ("clocks ten years apart", SOUND, {"clock": in_ten_years}),
     ("the realm's name as the KDC", SOUND, {"KDC": ""}),
     ("the realm by another name", SOUND, {"REALM": "NT4NAME", "account": user(salt=b"salt")}),
+    ("the user principal name", SOUND, {"USER": PRINCIPAL, "account": user(salt=b"salt")}),
     ("a KDC that does not confirm requests", SOUND, {"confirms": False}),
     ("the server's real name", SOUND, {"SERVICE_HOST": "SERVER.test"}),
     ("no subkey from the server", SOUND,
@@ -400,6 +402,9 @@ CASES = (
      {"confirms": False, "REALM": "NT4NAME", "account": user(salt=b"salt")}),
     ("another user whom nobody has confirmed", failed("the KDC answers for another user"),
      {"confirms": False, "at": "realm reply", "change": set_parts(client=[b"admin"])}),
+    ("a user principal name that nobody has confirmed",
+     failed("the KDC answers for another user"),
+     {"confirms": False, "USER": PRINCIPAL, "account": user(salt=b"salt")}),
     ("request changed on its way", failed("the KDC's answer is not for this request"),
      {"at": "realm reply", "change": set_parts(confirmed=b"another request")}),
     ("server of another realm", failed("the server belongs to another realm, SALES.TEST"),

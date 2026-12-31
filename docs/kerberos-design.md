@@ -90,13 +90,19 @@ show. These work:
 
 These do not:
 
-* A user principal name with its suffix, such as `alice@ad.example.com`
-  (error 6). The part before the `@` works if the suffix is the realm's name.
-  With any other suffix only the account's name does.
 * A server in the child domain for a user of the parent, and the other way
   round: the message names the server's realm, see [Later](#later).
 * A domain that requires FAST, an account that needs a smart card, and an
   account whose AS-REP comes in RC4: see [Errors](#errors).
+
+A user principal name such as `alice@ad.example.com` got error 6 there, because
+AdaSMB sent it like the name of an account. It now sends it as a name of another
+type (see [the rules](#the-exchange-with-the-kdc)). In the trial, a script that
+did so got the right answers from Windows: the salt of a user of the domain, and
+for a user of the child domain error 68 with that domain's name. AdaSMB itself
+has logged on that way only to Samba since, also with a suffix that is not the
+realm's name. The cases for Windows are in `tests/windows_dc_integration.py`,
+but have not been run.
 
 Before it was written, on 2026-12-30, a Python prototype that takes only AES,
 HMAC, PBKDF2, CMAC and the AEAD modes from a library was tried with:
@@ -162,6 +168,13 @@ Rules:
   ticket that is `krbtgt/<realm>`, with the realm that the answer names:
   asked for the NetBIOS name, Samba answers with the DNS name. The server's
   ticket must come from that realm.
+* **The type of the user's name** is NT-PRINCIPAL. One with an `@` is a user
+  principal name and goes to the KDC whole, as an NT-ENTERPRISE name (RFC 6806
+  5). A domain controller then looks for the account that has this user
+  principal name. If there is none and the name after the `@` is that of its own
+  domain, it looks for the account with the name before the `@` (MS-KILE
+  3.3.5.6.1). The realm stays the one that the caller gives, because the suffix
+  of a user principal name need not be a domain's name.
 * **The user and the realm.** The KDC may correct their names, and the AS-REP
   alone does not tell that from a request that somebody changed on its way.
   With the password's key it opens for every account that has the same
@@ -171,7 +184,7 @@ Rules:
   ticket's flags that it can do so must have done it. From any other KDC the
   client accepts the names that it asked for, in any letter case of A to Z,
   but neither the DNS name of the realm for its NetBIOS name nor the account's
-  name for an alias.
+  name for a user principal name or an alias.
 * The encryption type of that part and of the session key must be ones that
   were offered. The KDC chooses the ticket's own type by the server's key,
   and the client never looks at it.
@@ -337,6 +350,7 @@ procedure Authenticate_Kerberos
 function Last_Kerberos_Error (Client : Connection) return Natural;
 ```
 
+* `User` is the account's name or its user principal name.
 * `Realm` is the domain's DNS name, in any letter case. The NetBIOS name
   will do with a `KDC` that confirms requests, but is weaker: see the security
   notes.
@@ -428,9 +442,6 @@ Each phase is one or more pull requests, each with its proofs passing.
 
 * Logging on again on the same connection when the ticket ends.
 * The second try after error 37.
-* A user principal name with its suffix. It goes to the KDC as a name of
-  another type (NT-ENTERPRISE, RFC 6806 5), and Windows Server 2025 then answers
-  with the account's own name.
 * Accounts in another domain of the same forest (referrals).
 * A keytab, a ticket shared by several connections, the current Windows user
   through SSPI.

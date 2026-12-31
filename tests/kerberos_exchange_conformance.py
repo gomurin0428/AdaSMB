@@ -314,7 +314,7 @@ def new_logon(size: int = 32, session_size: int = 32, service_size: int = 32,
     kdc.aliases.add(b"nt4name")
     default_salt = account.get("salt") is None
     known = new_user(name, password, realm, size, **account)
-    kdc.users[name.lower()] = known
+    kdc.users[name.lower()] = kdc.users[b"first.last@mail.test"] = known
     host = generator.choice((b"server", b"dc1.adasmb.test", b"files.example.com"))
     service = Account(b"cifs/" + host, draw(service_size))
     kdc.services[service.name] = service
@@ -323,7 +323,7 @@ def new_logon(size: int = 32, session_size: int = 32, service_size: int = 32,
     logon.host = generator.choice((host, host.upper()))
     if not default_salt:
         logon.realm = generator.choice((realm, realm.lower(), *[b"NT4NAME"][:confirms]))
-        logon.user = generator.choice((name, name.upper()))
+        logon.user = generator.choice((name, name.upper(), *[b"First.Last@mail.test"][:confirms]))
     return logon
 
 
@@ -533,7 +533,8 @@ NAMES = (
     (dict(user=b"ALICE", realm=b"adasmb.test"), None, {}, FINISHED, FINISHED),
     (dict(realm=b"NT4NAME"), None, {}, FINISHED,
      ("Timed_Request", "Other_Realm", 0, b"ADASMB.TEST")),
-    (dict(user=b"alice.miller"), None, {}, FINISHED, ("Timed_Request", "Other_User", 0, b"")),
+    *((dict(user=name), None, {}, FINISHED, ("Timed_Request", "Other_User", 0, b""))
+      for name in (b"alice.miller", b"alice@mail.test")),
     ({}, changed(b"alice", b"admin"), {}, ("Timed_Request", "Mismatched", 0, b""),
      ("Timed_Request", "Other_User", 0, b"")),
     ({}, changed(b"alice", b"admin"), dict(client=[b"alice"]),
@@ -562,7 +563,7 @@ def name_change_records():
             kdc.aliases.add(b"nt4name")
             for name in (b"alice", b"admin"):
                 kdc.users[name] = new_user(name, b"the same", realm, 16, realm + name)
-            kdc.users[b"alice.miller"] = kdc.users[b"alice"]
+            kdc.users[b"alice.miller"] = kdc.users[b"alice@mail.test"] = kdc.users[b"alice"]
             service = Account(b"cifs/server", draw(32))
             kdc.services[service.name] = service
             logon = Logon(asked["user"], b"the same", asked["realm"], b"server", kdc,

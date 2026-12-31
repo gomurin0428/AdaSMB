@@ -667,13 +667,13 @@ package body Kerberos_Message_Tests is
       type Request_Kind is (First, Timed, Service, Logon);
 
       procedure Put
-        (Kind : Request_Kind; Secret_Key : String;
+        (Kind : Request_Kind; Secret_Key, User : String;
          Buffer : in out SMB.Bytes; Room : in out DER.Space) is
       begin
          case Kind is
             when First | Timed =>
                Kerberos.Put_Realm_Request
-                 (Buffer, Room, ASCII (Kerberos_Recorded.User),
+                 (Buffer, Room, ASCII (User),
                   ASCII (Kerberos_Recorded.Realm), Random,
                   Kind = Timed, Key (Secret_Key), Time);
             when Service =>
@@ -690,19 +690,19 @@ package body Kerberos_Message_Tests is
 
       procedure Check_Request
         (Kind : Request_Kind; Secret_Key : String; Length : Positive;
-         Digest : String)
+         Digest : String; User : String := Kerberos_Recorded.User)
       is
          Buffer : SMB.Bytes (0 .. Length - 1) := (others => 0);
          Room : DER.Space := (Free => Length, Enough => True);
       begin
-         Put (Kind, Secret_Key, Buffer, Room);
+         Put (Kind, Secret_Key, User, Buffer, Room);
          Check
            (Room = (Free => 0, Enough => True)
             and then SMB.SHA1.Hash (Buffer) = Hex (Digest),
             "request " & Kind'Image & Room.Free'Image & Room.Enough'Image);
          for Size in 0 .. Length - 1 loop
             Room := (Free => Size, Enough => True);
-            Put (Kind, Secret_Key, Buffer, Room);
+            Put (Kind, Secret_Key, User, Buffer, Room);
             Check (not Room.Enough, "request in" & Size'Image & " bytes");
          end loop;
       end Check_Request;
@@ -722,6 +722,9 @@ package body Kerberos_Message_Tests is
       Check_Request
         (First, Short_Key, 154,
          "dad7d50ebccefec0259d47a0f8c7ca59fb3c2e6c");
+      Check_Request
+        (First, Short_Key, 164,
+         "98142b561807e3ba9e20fbeafac11a80ab6fae61", "alice@example.com");
       Check_Request
         (Timed, Kerberos_Recorded.Password_Key, 232,
          "ae5e1341e26cbcc7c3444c3e12cf9c7406f4a888");
