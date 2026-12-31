@@ -14,6 +14,7 @@ with SMB.Core_Framing;
 with SMB.Core_Negotiate;
 with SMB.Core_Preauth;
 with SMB.Core_Query;
+with SMB.Core_Resize;
 with SMB.Core_Transform;
 with SMB.Core_NTLM;
 with SMB.Core_Protocol;
@@ -4103,6 +4104,24 @@ procedure Test_Suite is
                    and then Result = Data,
                    "READ response signed");
          end;
+         --  TREE_DISCONNECT and LOGOFF, each from the same state.
+         declare
+            Before : constant SMB.Engine.Engine_State := State;
+            Leave, Quit : SMB.Core_Connection.Connection_Operation;
+         begin
+            SMB.Core_Connection.Prepare_Tree_Disconnect
+              (Leave, State, Request, Used, Status);
+            Check (Status = SMB.Ok
+                   and then MAC_Signed (Request (0 .. Used - 1)),
+                   "TREE_DISCONNECT signed");
+            State := Before;
+            SMB.Core_Connection.Prepare_Logoff
+              (Quit, State, Request, Used, Status);
+            Check (Status = SMB.Ok
+                   and then MAC_Signed (Request (0 .. Used - 1)),
+                   "LOGOFF signed");
+            State := Before;
+         end;
          declare
             Close : SMB.Core_Client.Operation;
             Close_Response : SMB.Bytes (0 .. 123);
@@ -4170,7 +4189,8 @@ procedure Test_Suite is
             end Server_Sealed;
 
             --  Seals Request (Request'First .. Request'First + Used - 1)
-            --  with the engine and checks it as the server would.
+            --  with the engine and checks it as the server would. The tag
+            --  covers it, so it has neither the signed flag nor a signature.
             procedure Seal_And_Check
               (Request : SMB.Bytes; Used : Natural; Nonce : SMB.QWord;
                Message : String)
@@ -4179,6 +4199,12 @@ procedure Test_Suite is
                Sealed_Used : Natural;
                Opened : SMB.Core_Status;
             begin
+               Check (SMB.Wire.U32 (Request, 16) = 0
+                      and then
+                        (for all Index in Request'First + 48
+                                       .. Request'First + 63 =>
+                           Request (Index) = 0),
+                      Name & " " & Message & " without a signature");
                SMB.Engine.Seal_Request
                  (State, Request (Request'First .. Request'First + Used - 1),
                   Output, Sealed_Used, Status);
@@ -4260,6 +4286,222 @@ procedure Test_Suite is
                          Name & " encrypted TREE_CONNECT response");
                end;
             end;
+            --  The requests after TREE_CONNECT, each prepared, sealed, sent and
+            --  answered; at the end the state is the one from before.
+            declare
+               Before : constant SMB.Engine.Engine_State := State;
+               File, Folder : SMB.Engine.Handle_Token;
+               Request : SMB.Bytes (0 .. 255) := (others => 0);
+               Used : Natural;
+               Reply : SMB.Bytes (0 .. 179);
+               Frame : SMB.Bytes (0 .. 231);
+               Last : Natural;
+
+               --  Request, which has just been prepared with Status.
+               procedure Seal_Prepared (Message : String) is
+               begin
+                  Check (Status = SMB.Ok, Name & " " & Message & " prepared");
+                  Seal_And_Check
+                    (Request, Used, SMB.Engine.Next_Nonce (State), Message);
+               end Seal_Prepared;
+
+               --  Starts the reply to Request, whose send was marked with
+               --  Status. The caller sets the rest of the body.
+               procedure Answer
+                 (Command : SMB.Wire.Command_Code; Body_Size : SMB.Byte;
+                  Reply_Tree : SMB.DWord := Tree_Id) is
+               begin
+                  Check (Status = SMB.Ok, Name & " request marked as sent");
+                  Prepare_Reply
+                    (Reply, Command, SMB.Wire.U64 (Request, 24), Reply_Tree,
+                     Signed => False);
+                  Reply (64) := Body_Size;
+               end Answer;
+
+               --  The first Length bytes of Reply arrive sealed; the engine
+               --  leaves them in Frame (52 .. Last).
+               procedure Arrive (Length : Positive) is
+               begin
+                  Last := 51 + Length;
+                  Frame (0 .. Last) := Server_Sealed (Reply (0 .. Length - 1));
+                  SMB.Engine.Unwrap_Response
+                    (State, Frame (0 .. Last), Status);
+                  Check (Status = SMB.Ok, Name & " reply unwrapped");
+               end Arrive;
+
+               procedure Open
+                 (Token : out SMB.Engine.Handle_Token; Directory : Boolean)
+               is
+                  Operation : SMB.Core_Client.Operation;
+               begin
+                  SMB.Core_Client.Prepare_Create
+                    (Operation, State, SMB.Bytes'(65, 0),
+                     SMB.Engine.Read_Write, True, 1, Directory, Request, Used,
+                     Status);
+                  Seal_Prepared ("CREATE");
+                  SMB.Core_Client.Send_Succeeded (Operation, State, Status);
+                  Answer (5, 89);
+                  Reply (128 .. 143) := Engine_Fixtures.File_Id;
+                  if Directory then
+                     Reply (120) := 16#10#;
+                     Reply (128) := 16#D0#;
+                  end if;
+                  Arrive (152);
+                  SMB.Core_Client.Complete
+                    (Operation, State, Frame (52 .. Last), Nt_Status, Token,
+                     Status);
+                  Check (Status = SMB.Ok, Name & " CREATE answered");
+               end Open;
+            begin
+               Open (File, False);
+               Open (Folder, True);
+               declare
+                  Query : SMB.Core_Query.Query_Operation;
+                  Resize : SMB.Core_Resize.Resize_Operation;
+               begin
+                  SMB.Core_Query.Prepare
+                    (Query, State, File, Request, Used, Status);
+                  Seal_Prepared ("QUERY_INFO");
+                  SMB.Core_Query.Send_Succeeded (Query, State, Status);
+                  Answer (16, 9);
+                  Reply (66) := 72;
+                  Reply (68) := 56;
+                  Reply (112) := 16#2A#;
+                  Arrive (128);
+                  SMB.Core_Query.Complete
+                    (Query, State, Frame (52 .. Last), Nt_Status, Status);
+                  Check (Status = SMB.Ok
+                         and then SMB.Core_Query.Result_Of (Query).End_Of_File
+                           = 16#2A#,
+                         Name & " QUERY_INFO answered");
+                  SMB.Core_Resize.Prepare
+                    (Resize, State, File, 10, Request, Used, Status);
+                  Seal_Prepared ("SET_INFO of the size");
+                  SMB.Core_Resize.Send_Succeeded (Resize, State, Status);
+                  Answer (17, 2);
+                  Arrive (66);
+                  SMB.Core_Resize.Complete
+                    (Resize, State, Frame (52 .. Last), Nt_Status, Status);
+                  Check (Status = SMB.Ok,
+                         Name & " SET_INFO of the size answered");
+               end;
+               declare
+                  Rename, Remove : SMB.Core_Client.Metadata_Operation;
+               begin
+                  SMB.Core_Client.Prepare_Rename
+                    (Rename, State, File, SMB.Bytes'(66, 0), Request, Used,
+                     Status);
+                  Seal_Prepared ("SET_INFO of the name");
+                  SMB.Core_Client.Metadata_Send_Succeeded
+                    (Rename, State, Status);
+                  Answer (17, 2);
+                  Arrive (66);
+                  SMB.Core_Client.Complete_Metadata
+                    (Rename, State, Frame (52 .. Last), Nt_Status, Status);
+                  Check (Status = SMB.Ok,
+                         Name & " SET_INFO of the name answered");
+                  SMB.Core_Client.Prepare_Disposition
+                    (Remove, State, File, True, Request, Used, Status);
+                  Seal_Prepared ("SET_INFO of the disposition");
+                  SMB.Core_Client.Metadata_Send_Succeeded
+                    (Remove, State, Status);
+                  Answer (17, 2);
+                  Arrive (66);
+                  SMB.Core_Client.Complete_Metadata
+                    (Remove, State, Frame (52 .. Last), Nt_Status, Status);
+                  Check (Status = SMB.Ok,
+                         Name & " SET_INFO of the disposition answered");
+               end;
+               declare
+                  Data : constant SMB.Bytes (0 .. 99) := (others => 16#5A#);
+                  Write, Read : SMB.Core_Client.Transfer (100);
+                  Result : SMB.Bytes (0 .. 99);
+                  Result_Used : Natural;
+               begin
+                  SMB.Core_Client.Start_Write
+                    (Write, State, File, 0, Data, Status);
+                  SMB.Core_Client.Prepare_Next
+                    (Write, State, Request, Used, Status);
+                  Seal_Prepared ("WRITE");
+                  SMB.Core_Client.Transfer_Send_Succeeded
+                    (Write, State, Status);
+                  Answer (9, 17);
+                  Reply (68) := 100;
+                  Arrive (80);
+                  SMB.Core_Client.Complete_Write
+                    (Write, State, Frame (52 .. Last), Nt_Status, Status);
+                  Check (Status = SMB.Ok, Name & " WRITE answered");
+                  SMB.Core_Client.Start_Read
+                    (Read, State, File, 0, 100, Status);
+                  SMB.Core_Client.Prepare_Next
+                    (Read, State, Request, Used, Status);
+                  Seal_Prepared ("READ");
+                  SMB.Core_Client.Transfer_Send_Succeeded
+                    (Read, State, Status);
+                  Answer (8, 17);
+                  Reply (66) := 80;
+                  Reply (68) := 100;
+                  Reply (80 .. 179) := Data;
+                  Arrive (180);
+                  SMB.Core_Client.Complete_Read
+                    (Read, State, Frame (52 .. Last), Nt_Status, Status);
+                  SMB.Core_Client.Copy_Read_Result
+                    (Read, Result, Result_Used, Status);
+                  Check (Status = SMB.Ok and then Result_Used = 100
+                         and then Result = Data,
+                         Name & " READ answered");
+               end;
+               declare
+                  Listing : SMB.Core_Client.Directory_Enumeration;
+               begin
+                  SMB.Core_Client.Start_Directory
+                    (Listing, State, Folder, Status);
+                  SMB.Core_Client.Prepare_Directory_Query
+                    (Listing, State, Request, Used, Status);
+                  Seal_Prepared ("QUERY_DIRECTORY");
+                  SMB.Core_Client.Directory_Send_Succeeded
+                    (Listing, State, Status);
+                  Answer (14, 9);
+                  SMB.Wire.Put_U32 (Reply, 8, SMB.Status_No_More_Files);
+                  Arrive (73);
+                  SMB.Core_Client.Complete_Directory_Page
+                    (Listing, State, Frame (52 .. Last), Nt_Status, Status);
+                  Check (Status = SMB.Ok
+                         and then Nt_Status = SMB.Status_No_More_Files,
+                         Name & " QUERY_DIRECTORY answered");
+               end;
+               declare
+                  Leave, Quit : SMB.Core_Connection.Connection_Operation;
+               begin
+                  SMB.Core_Connection.Prepare_Tree_Disconnect
+                    (Leave, State, Request, Used, Status);
+                  Seal_Prepared ("TREE_DISCONNECT");
+                  SMB.Core_Connection.Send_Succeeded (Leave, State, Status);
+                  Answer (4, 4);
+                  Arrive (68);
+                  SMB.Core_Connection.Complete
+                    (Leave, State, Frame (52 .. Last), Nt_Status, Status);
+                  Check (Status = SMB.Ok
+                         and then SMB.Engine.Current_Phase (State) =
+                           SMB.Engine.Authenticated
+                         and then SMB.Engine.Is_Encrypting (State),
+                         Name & " TREE_DISCONNECT answered");
+                  SMB.Core_Connection.Prepare_Logoff
+                    (Quit, State, Request, Used, Status);
+                  Seal_Prepared ("LOGOFF");
+                  SMB.Core_Connection.Send_Succeeded (Quit, State, Status);
+                  Answer (2, 4, Reply_Tree => 0);
+                  Arrive (68);
+                  SMB.Core_Connection.Complete
+                    (Quit, State, Frame (52 .. Last), Nt_Status, Status);
+                  Check (Status = SMB.Ok
+                         and then SMB.Engine.Current_Phase (State) =
+                           SMB.Engine.Disconnected
+                         and then not SMB.Engine.Is_Encrypting (State),
+                         Name & " LOGOFF answered");
+               end;
+               State := Before;
+            end;
             --  An encrypted CREATE whose response goes pending first; then
             --  a CLOSE answered in plaintext, which tears the session down.
             declare
@@ -4306,9 +4548,9 @@ procedure Test_Suite is
                          Name & " encrypted interim response");
                end;
                --  The final response of an async request: the AsyncId,
-               --  no credit. Like Samba, which copies the request's flags,
-               --  it claims a signature, here a meaningless one; the
-               --  TREE_CONNECT response above did not, like Windows.
+               --  no credit. It claims a signature, here a meaningless one,
+               --  as Samba's did when requests had the flag, which it copies;
+               --  the TREE_CONNECT response above did not.
                Response := (others => 0);
                SMB.Wire.Initialize_Header
                  (Response, 5, SMB.Wire.U64 (Request, 24), 0, Session_Id,

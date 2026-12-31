@@ -15,8 +15,8 @@ connection. With servers that support multi-credit requests
 SMB 3.1.1 sessions are protected by the SHA-512 preauth integrity hash and
 signed with AES-128-CMAC under SP 800-108 derived keys; AES-128-GMAC is
 offered too only when the caller allows it. When the server
-negotiates a cipher, every request after authentication is encrypted with
-AES-128-GCM, AES-128-CCM, AES-256-GCM or AES-256-CCM, and only encrypted
+negotiates a cipher, every request after authentication is encrypted instead,
+with AES-128-GCM, AES-128-CCM, AES-256-GCM or AES-256-CCM, and only encrypted
 responses are accepted; a Require_Encryption option refuses servers without
 a cipher. SMB 2.1 sessions are signed with HMAC-SHA256. CI tests the library
 against Samba, also as a domain controller that refuses NTLM, and against

@@ -651,10 +651,14 @@ class AdversarialProxy:
                         raw = recv_exact(client, int.from_bytes(header[1:4], "big"))
                         # An encrypted request is opened to be looked at and
                         # forwarded as it came.
-                        payload = (
-                            signing.open(session_key, raw, to_server=True)
-                            if raw[:4] == TRANSFORM_PROTOCOL else raw
-                        )
+                        payload = raw
+                        if raw[:4] == TRANSFORM_PROTOCOL:
+                            payload = signing.open(session_key, raw, to_server=True)
+                            # The tag of the transform header covers the whole
+                            # request, so it is not signed as well.
+                            if struct.unpack_from("<I", payload, 16)[0] & 8 \
+                                    or any(payload[48:64]):
+                                raise RuntimeError("an encrypted request is signed as well")
                         if (
                             self.mode.startswith("header-")
                             and len(payload) >= 64

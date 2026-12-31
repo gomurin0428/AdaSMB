@@ -48,6 +48,42 @@ is
       Status := SMB.Ok;
    end Prepare_Header;
 
+   --  Signs the first Used bytes of Packet with HMAC-SHA256 and Key for
+   --  SMB 2.1, and with AES-128-CMAC or AES-128-GMAC, as Signing says, and
+   --  SMB3_Key for 3.1.1. Only the signature field changes.
+   procedure Sign_Packet
+     (Packet : in out SMB.Bytes;
+      Used : Natural;
+      Key : SMB.Bytes;
+      Signing : SMB.Core_Negotiate.Signing_Id;
+      SMB3_Key : SMB.AES.Key_128;
+      Status : out SMB.Core_Status)
+   with Pre =>
+     Packet'Length <= SMB.Maximum_Frame_Size
+     and then Key'Length > 0
+     and then Key'Length <= SMB.Maximum_Frame_Size
+     and then Used <= Packet'Length
+     and then Used >= Header_Length,
+     Post =>
+       Status = SMB.Ok
+       and then
+         (for all Index in Packet'Range =>
+            (if Index < Packet'First + 48
+               or else Index > Packet'First + 63
+             then Packet (Index) = Packet'Old (Index)))
+       and then SMB.Core_Wire.Encoded_U16 (Packet, 4) =
+         SMB.Core_Wire.Encoded_U16 (Packet'Old, 4)
+       and then SMB.Core_Wire.Encoded_U16 (Packet, 12) =
+         SMB.Core_Wire.Encoded_U16 (Packet'Old, 12)
+       and then SMB.Core_Wire.Encoded_U32 (Packet, 16) =
+         SMB.Core_Wire.Encoded_U32 (Packet'Old, 16)
+       and then SMB.Core_Wire.Encoded_U64 (Packet, 24) =
+         SMB.Core_Wire.Encoded_U64 (Packet'Old, 24)
+       and then SMB.Core_Wire.Encoded_U32 (Packet, 36) =
+         SMB.Core_Wire.Encoded_U32 (Packet'Old, 36)
+       and then SMB.Core_Wire.Encoded_U64 (Packet, 40) =
+         SMB.Core_Wire.Encoded_U64 (Packet'Old, 40);
+
    procedure Sign_Packet
      (Packet : in out SMB.Bytes;
       Used : Natural;
@@ -68,4 +104,22 @@ is
                Signing, Status);
       end case;
    end Sign_Packet;
+
+   procedure Finish
+     (Packet : in out SMB.Bytes;
+      Used : Natural;
+      Expected : SMB.Engine.Request_Expectation;
+      Key : SMB.Bytes;
+      Signing : SMB.Core_Negotiate.Signing_Id;
+      SMB3_Key : SMB.AES.Key_128)
+   is
+      Status : SMB.Core_Status;
+   begin
+      Prepare_Header (Packet, Expected, Status);
+      pragma Assert (Status = SMB.Ok);
+      if Expected.Request_Signed then
+         Sign_Packet (Packet, Used, Key, Signing, SMB3_Key, Status);
+         pragma Assert (Status = SMB.Ok);
+      end if;
+   end Finish;
 end SMB.Core_Request;

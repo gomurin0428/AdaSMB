@@ -1,5 +1,4 @@
 with SMB.Core_Protocol;
-with SMB.Core_Request;
 
 package body SMB.Core_Resize
   with SPARK_Mode
@@ -18,7 +17,8 @@ is
         and then Value.Epoch = SMB.Engine.Current_Epoch (State)
         and then Value.Expected.Command = Set_Info_Command
         and then Value.Expected.Signed
-        and then Value.Expected.Request_Signed
+        and then Value.Expected.Request_Signed =
+          not SMB.Engine.Is_Encrypting (State)
         and then SMB.Engine.Current_Phase (State) =
           SMB.Engine.Share_Connected
         and then SMB.Engine.Handle_Matches
@@ -35,7 +35,8 @@ is
       --  pairing of these can be told apart.
       if Value.Expected.Command /= Set_Info_Command
         or else not Value.Expected.Signed
-        or else not Value.Expected.Request_Signed
+        or else Value.Expected.Request_Signed =
+          SMB.Engine.Is_Encrypting (State)
         or else Value.Owner /= SMB.Engine.Current_Owner_Id (State)
         or else Value.Epoch /= SMB.Engine.Current_Epoch (State)
         or else SMB.Engine.Current_Phase (State) /=
@@ -141,12 +142,11 @@ is
       pragma Assert
         (SMB.Engine.Handle_Matches_In_States
            (Before_Begin, State, Token, Id, Mode, Dir));
-      SMB.Core_Request.Prepare_Header (Output, Expected, S);
-      pragma Assert (S = SMB.Ok);
-      SMB.Core_Request.Sign_Packet
-        (Output, Request_Size, SMB.Engine.Current_Signing_Key (State),
+      SMB.Core_Request.Finish
+        (Output, Request_Size, Expected,
+         SMB.Engine.Current_Signing_Key (State),
          SMB.Engine.Current_Signing (State),
-         SMB.Engine.Current_SMB3_Signing_Key (State), S);
+         SMB.Engine.Current_SMB3_Signing_Key (State));
       Value.Stage := Resize_Prepared;
       Value.Owner := SMB.Engine.Current_Owner_Id (State);
       Value.Epoch := SMB.Engine.Current_Epoch (State);

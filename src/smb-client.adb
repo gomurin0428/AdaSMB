@@ -134,6 +134,15 @@ package body SMB.Client is
       end loop;
    end Receive_Response;
 
+   --  Whether Packet may go out unencrypted: NEGOTIATE and SESSION_SETUP may,
+   --  any other request only with the signed flag. The engine prepares none
+   --  that may not; this is the last look before the network.
+   function May_Go_Unencrypted (Packet : SMB.Bytes) return Boolean is
+     (Packet'Length >= SMB.Core_Wire.Header_Size
+      and then
+        (SMB.Core_Wire.Encoded_U16 (Packet, 12) in 0 | 1
+         or else (SMB.Core_Wire.Encoded_U32 (Packet, 16) and 8) /= 0));
+
    --  Sends Packet, a whole request, sealed in a transform header once the
    --  engine encrypts.
    procedure Send_Request (Client : in out Connection; Packet : SMB.Bytes) is
@@ -141,6 +150,10 @@ package body SMB.Client is
       Status : SMB.Core_Status;
    begin
       if not SMB.Engine.Is_Encrypting (Client.Engine_Core) then
+         if not May_Go_Unencrypted (Packet) then
+            raise SMB.Protocol_Error with
+              "SMB request neither signed nor encrypted";
+         end if;
          SMB.Transport.Send_Frame (Client.Channel, Packet);
          return;
       end if;

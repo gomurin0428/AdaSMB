@@ -1868,14 +1868,16 @@ private
       and then Value.Epoch = SMB.Engine.Current_Epoch (State)
       and then SMB.Engine.Pending_Request_Matches (State, Value.Expected)
       and then Value.Expected.Command = 14
-      and then Value.Expected.Request_Signed
+      and then Value.Expected.Request_Signed =
+        not SMB.Engine.Is_Encrypting (State)
       and then Value.Expected.Signed
       and then Value.Expected.Request_Amount =
         SMB.Core_Protocol.Maximum_IO_Chunk
       and then Used = Directory_Request_Size
       and then Used <= Packet'Length
       and then SMB.Core_Wire.Encoded_U16 (Packet, 12) = 14
-      and then SMB.Core_Wire.Encoded_U32 (Packet, 16) = 8
+      and then SMB.Core_Wire.Encoded_U32 (Packet, 16) =
+        (if Value.Expected.Request_Signed then 8 else 0)
       and then SMB.Core_Wire.Encoded_U64 (Packet, 24) =
         Value.Expected.Message_Id
       and then SMB.Core_Wire.Encoded_U32 (Packet, 36) =
@@ -1987,7 +1989,8 @@ private
      (Snapshot.Stage = Metadata_Sent
       and then Snapshot.Expected.Command = 17
       and then Snapshot.Expected.Signed
-      and then Snapshot.Expected.Request_Signed
+      and then Snapshot.Expected.Request_Signed =
+        not SMB.Engine.Is_Encrypting (State)
       and then Snapshot.Owner = SMB.Engine.Current_Owner_Id (State)
       and then Snapshot.Epoch = SMB.Engine.Current_Epoch (State)
       and then SMB.Engine.Current_Phase (State) =
@@ -2012,7 +2015,8 @@ private
       and then Value.Token.Ticket /= 0
       and then SMB.Engine.Pending_Request_Matches (State, Value.Expected)
       and then Value.Expected.Command = 17
-      and then Value.Expected.Request_Signed
+      and then Value.Expected.Request_Signed =
+        not SMB.Engine.Is_Encrypting (State)
       and then Value.Expected.Signed
       and then Value.Expected.Request_Amount = 0
       and then Value.Name_Length <= SMB.Core_Protocol.Maximum_Name_Bytes
@@ -2025,7 +2029,8 @@ private
       and then SMB.Core_Wire.Encoded_U16 (Packet, 4) =
         SMB.Word (SMB.Core_Wire.Header_Size)
       and then SMB.Core_Wire.Encoded_U16 (Packet, 12) = 17
-      and then SMB.Core_Wire.Encoded_U32 (Packet, 16) = 8
+      and then SMB.Core_Wire.Encoded_U32 (Packet, 16) =
+        (if Value.Expected.Request_Signed then 8 else 0)
       and then SMB.Core_Wire.Encoded_U64 (Packet, 24) =
         Value.Expected.Message_Id
       and then SMB.Core_Wire.Encoded_U32 (Packet, 36) =
@@ -2169,7 +2174,10 @@ private
       and then Used >= SMB.Core_Wire.Header_Size + 48
       and then SMB.Core_Wire.Encoded_U16 (Packet, 12) =
         SMB.Word (Value.Expected.Command)
-      and then SMB.Core_Wire.Encoded_U32 (Packet, 16) = 8
+      and then Value.Expected.Request_Signed =
+        not SMB.Engine.Is_Encrypting (State)
+      and then SMB.Core_Wire.Encoded_U32 (Packet, 16) =
+        (if Value.Expected.Request_Signed then 8 else 0)
       and then SMB.Core_Wire.Encoded_U64 (Packet, 24) =
         Value.Expected.Message_Id
       and then SMB.Core_Wire.Encoded_U32 (Packet, 36) =
@@ -2245,7 +2253,10 @@ private
       and then Used >= SMB.Core_Wire.Header_Size + 24
       and then SMB.Core_Wire.Encoded_U16 (Packet, 12) =
         SMB.Word (Value.Expected.Command)
-      and then SMB.Core_Wire.Encoded_U32 (Packet, 16) = 8
+      and then Value.Expected.Request_Signed =
+        not SMB.Engine.Is_Encrypting (State)
+      and then SMB.Core_Wire.Encoded_U32 (Packet, 16) =
+        (if Value.Expected.Request_Signed then 8 else 0)
       and then SMB.Core_Wire.Encoded_U64 (Packet, 24) =
         Value.Expected.Message_Id
       and then SMB.Core_Wire.Encoded_U32 (Packet, 36) =

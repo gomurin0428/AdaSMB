@@ -815,7 +815,8 @@ is
             Expected.Tree_Id
           and then SMB.Core_Wire.Encoded_U64 (Packet, 40) =
             Expected.Session_Id
-          and then SMB.Core_Wire.Encoded_U32 (Packet, 16) = 8
+          and then SMB.Core_Wire.Encoded_U32 (Packet, 16) =
+            (if Expected.Request_Signed then 8 else 0)
           and then
             (for all Index in Packet'Range =>
                (if Index - Packet'First >= Header_Length
@@ -835,7 +836,8 @@ is
          Status := Field_Status;
          return;
       end if;
-      SMB.Core_Wire.Write_U32 (Packet, 16, 8, Status);
+      SMB.Core_Wire.Write_U32
+        (Packet, 16, (if Expected.Request_Signed then 8 else 0), Status);
    end Prepare_Header;
 
    function Directory_Context_Valid
@@ -913,7 +915,8 @@ is
         and then Value.Epoch = SMB.Engine.Current_Epoch (State)
         and then Value.Expected.Command = 17
         and then Value.Expected.Signed
-        and then Value.Expected.Request_Signed
+        and then Value.Expected.Request_Signed =
+          not SMB.Engine.Is_Encrypting (State)
         and then SMB.Engine.Current_Phase (State) = SMB.Engine.Share_Connected
         and then SMB.Engine.Handle_Matches
           (State, Value.Token, Value.File_Id, Value.Access_Mode,
@@ -927,7 +930,8 @@ is
       --  The expectation comes from Begin_Request, and Validate_Handle rejects the other states the same way, so no pairing of these can be told apart.
       if Value.Expected.Command /= 17
         or else not Value.Expected.Signed
-        or else not Value.Expected.Request_Signed
+        or else Value.Expected.Request_Signed =
+          SMB.Engine.Is_Encrypting (State)
         or else Value.Owner /= SMB.Engine.Current_Owner_Id (State)
         or else Value.Epoch /= SMB.Engine.Current_Epoch (State)
         or else SMB.Engine.Current_Phase (State) /=
@@ -1085,9 +1089,10 @@ is
       pragma Assertion_Policy (Post => Ignore);
 
       --  Writes the header of a request whose body is in place, then signs
-      --  it. A procedure of its own, with the name in the body in its
-      --  contract, so that GNATprove carries the name through both steps in
-      --  a small context; inline, GNATprove 16 times out on it.
+      --  it if Expected says so. A procedure of its own, with the name in
+      --  the body in its contract, so that GNATprove carries the name
+      --  through both steps in a small context; inline, GNATprove 16 times
+      --  out on it.
       procedure Seal_Request
         (Output : in out SMB.Bytes;
          Need : Natural;
@@ -1120,7 +1125,8 @@ is
                Expected.Tree_Id
              and then SMB.Core_Wire.Encoded_U64 (Output, 40) =
                Expected.Session_Id
-             and then SMB.Core_Wire.Encoded_U32 (Output, 16) = 8
+             and then SMB.Core_Wire.Encoded_U32 (Output, 16) =
+               (if Expected.Request_Signed then 8 else 0)
              and then
                (for all Index in Output'Range =>
                   (if Index - Output'First >= Header_Length
@@ -1135,7 +1141,7 @@ is
          E : SMB.Core_Status;
       begin
          Prepare_Header (Output, Expected, Status);
-         if Status = SMB.Ok then
+         if Status = SMB.Ok and then Expected.Request_Signed then
             Sign_Packet
               (Output, Need, Key, SMB.Engine.Current_Signing (State),
                SMB.Engine.Current_SMB3_Signing_Key (State), E);
@@ -1310,7 +1316,8 @@ is
          and then SMB.Engine."=" (Value.Expected, Expected)
          and then SMB.Engine.Pending_Request_Matches (State, Expected)
          and then Expected.Command = 17
-         and then Expected.Request_Signed
+         and then Expected.Request_Signed =
+           not SMB.Engine.Is_Encrypting (State)
          and then Expected.Signed
          and then Expected.Request_Amount = 0
          and then SMB.Engine.Handle_Matches
@@ -1387,7 +1394,8 @@ is
       pragma Assert
         (SMB.Engine.Pending_Request_Matches (State, Value.Expected)
          and then Value.Expected.Command = 17
-         and then Value.Expected.Request_Signed
+         and then Value.Expected.Request_Signed =
+           not SMB.Engine.Is_Encrypting (State)
          and then Value.Expected.Signed
          and then Value.Expected.Request_Amount = 0
          and then Value.Name_Length <= SMB.Core_Protocol.Maximum_Name_Bytes);
@@ -1402,7 +1410,8 @@ is
         (SMB.Core_Wire.Encoded_U16 (Output, 4) =
            SMB.Word (SMB.Core_Wire.Header_Size)
          and then SMB.Core_Wire.Encoded_U16 (Output, 12) = 17
-         and then SMB.Core_Wire.Encoded_U32 (Output, 16) = 8);
+         and then SMB.Core_Wire.Encoded_U32 (Output, 16) =
+           (if Value.Expected.Request_Signed then 8 else 0));
       pragma Assert
         (SMB.Core_Wire.Encoded_U64 (Output, 24) = Value.Expected.Message_Id
          and then SMB.Core_Wire.Encoded_U32 (Output, 36) =
@@ -1738,7 +1747,9 @@ is
         (SMB.Core_Wire.Encoded_U64 (Output, 40) = Expected.Session_Id);
       pragma Assert (Message_Id = Expected.Message_Id);
       pragma Assert (Expected.Command = 14);
-      pragma Assert (Expected.Request_Signed and Expected.Signed);
+      pragma Assert
+        (Expected.Request_Signed = not SMB.Engine.Is_Encrypting (State)
+         and then Expected.Signed);
       pragma Assert
         (Expected.Request_Amount = SMB.Core_Protocol.Maximum_IO_Chunk);
       pragma Assert (Body_Used = 34);
@@ -1749,18 +1760,20 @@ is
            Output
              (Output'First + Header_Length + 8 + Index) =
                Value.File_Id (Value.File_Id'First + Index));
-      declare
-         Key : constant SMB.Bytes :=
-           SMB.Engine.Current_Signing_Key (State);
-      begin
-         Sign_Packet
-           (Output, Used, Key, SMB.Engine.Current_Signing (State),
-            SMB.Engine.Current_SMB3_Signing_Key (State), Sign_Status);
-      end;
-      if Sign_Status /= SMB.Ok then
-         Fail_Directory (Value, State, Sign_Status, Status);
-         Used := 0;
-         return;
+      if Expected.Request_Signed then
+         declare
+            Key : constant SMB.Bytes :=
+              SMB.Engine.Current_Signing_Key (State);
+         begin
+            Sign_Packet
+              (Output, Used, Key, SMB.Engine.Current_Signing (State),
+               SMB.Engine.Current_SMB3_Signing_Key (State), Sign_Status);
+         end;
+         if Sign_Status /= SMB.Ok then
+            Fail_Directory (Value, State, Sign_Status, Status);
+            Used := 0;
+            return;
+         end if;
       end if;
       pragma Assert
         (SMB.Core_Wire.Encoded_U32 (Output, 36) = Expected.Tree_Id);
@@ -2132,15 +2145,18 @@ is
            Output (Output'First + Header_Length + 40 + Index) =
              SMB.Core_Wire.U32_Byte
                ((if Value.Directory then 1 else 16#40#), Index));
-      Sign_Packet
-        (Output, Required, Key, SMB.Engine.Current_Signing (State),
-         SMB.Engine.Current_SMB3_Signing_Key (State), Field_Status);
-      if Field_Status /= SMB.Ok then
-         Fail_After_Reservation (Value, State, Field_Status, Status);
-         return;
+      if Expected.Request_Signed then
+         Sign_Packet
+           (Output, Required, Key, SMB.Engine.Current_Signing (State),
+            SMB.Engine.Current_SMB3_Signing_Key (State), Field_Status);
+         if Field_Status /= SMB.Ok then
+            Fail_After_Reservation (Value, State, Field_Status, Status);
+            return;
+         end if;
       end if;
       pragma Assert
-        (SMB.Core_Wire.Encoded_U32 (Output, 16) = 8);
+        (SMB.Core_Wire.Encoded_U32 (Output, 16) =
+           (if Expected.Request_Signed then 8 else 0));
       pragma Assert
         (SMB.Core_Wire.Encoded_U32 (Output, 36) = Expected.Tree_Id);
       pragma Assert
@@ -2242,19 +2258,14 @@ is
          Fail_After_Reservation (Value, State, Field_Status, Status);
          return;
       end if;
-      if SMB.Engine.Current_Dialect (State) = SMB.SMB2_Dialect_0311 then
-         SMB.Core_Wire.Sign_SMB3
-           (Output (Output'First .. Output'First + (Required - 1)),
-            SMB.Engine.Current_SMB3_Signing_Key (State),
-            SMB.Engine.Current_Signing (State), Field_Status);
-      else
-         SMB.Core_Wire.Sign
-           (Output (Output'First .. Output'First + (Required - 1)),
-            Key, Field_Status);
-      end if;
-      if Field_Status /= SMB.Ok then
-         Fail_After_Reservation (Value, State, Field_Status, Status);
-         return;
+      if Expected.Request_Signed then
+         Sign_Packet
+           (Output, Required, Key, SMB.Engine.Current_Signing (State),
+            SMB.Engine.Current_SMB3_Signing_Key (State), Field_Status);
+         if Field_Status /= SMB.Ok then
+            Fail_After_Reservation (Value, State, Field_Status, Status);
+            return;
+         end if;
       end if;
       pragma Assert
         (SMB.Core_Wire.Encoded_U64 (Output, 24) = Expected.Message_Id);
@@ -2669,21 +2680,25 @@ is
         (SMB.Core_Wire.Encoded_U32 (Output, 36) =
            Expected.Tree_Id);
       Output (Output'First + 48 .. Output'First + 63) := (others => 0);
-      declare
-         Signature : SMB.Core_Wire.Signature_Bytes;
-      begin
-         Request_Signature
-           (Output, Used, Key, SMB.Engine.Current_Signing (State),
-            SMB.Engine.Current_SMB3_Signing_Key (State), Signature,
-            Field_Status);
-         if Field_Status /= SMB.Ok then
-            Fail_Transfer (Value, State, Field_Status, Status);
-            Used := 0;
-            return;
-         end if;
-         Output (Output'First + 48 .. Output'First + 63) := Signature;
-      end;
-      pragma Assert (SMB.Core_Wire.Encoded_U32 (Output, 16) = 8);
+      if Expected.Request_Signed then
+         declare
+            Signature : SMB.Core_Wire.Signature_Bytes;
+         begin
+            Request_Signature
+              (Output, Used, Key, SMB.Engine.Current_Signing (State),
+               SMB.Engine.Current_SMB3_Signing_Key (State), Signature,
+               Field_Status);
+            if Field_Status /= SMB.Ok then
+               Fail_Transfer (Value, State, Field_Status, Status);
+               Used := 0;
+               return;
+            end if;
+            Output (Output'First + 48 .. Output'First + 63) := Signature;
+         end;
+      end if;
+      pragma Assert
+        (SMB.Core_Wire.Encoded_U32 (Output, 16) =
+           (if Expected.Request_Signed then 8 else 0));
       pragma Assert
         (SMB.Core_Wire.Encoded_U64 (Output, 40) = Expected.Session_Id);
       pragma Assert
