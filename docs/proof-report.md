@@ -4742,6 +4742,32 @@ At `-O2` on Linux (GNAT Commons 27.0), GMAC and GCM ran the same instructions
 on the same addresses for twelve keys, nonces and messages of one length, as
 in the entry above.
 
+## Encrypted requests without a signature (`SMB.Engine` and the coordinators)
+
+`Begin_Request`'s postcondition says which requests are signed:
+`Expected.Request_Signed = (Request_Signed and not Is_Encrypting (State))`, and
+`Is_Encrypting` is as before the call. The predicates about a prepared packet
+in `SMB.Core_Client`, `SMB.Core_Connection`, `SMB.Core_Query` and
+`SMB.Core_Resize` ask for the signed flag exactly then. So it is proved that a
+request after the logon has the flag whenever the engine does not encrypt. For
+QUERY_INFO and the SET_INFO of the size, zeros in the Signature field are
+proved too where the flag is missing. That a request with the flag has the
+right signature is tested, as before, and so are the zeros in the other
+requests.
+
+GNATprove 16.1.0 proved all of it with nothing justified and no `pragma
+Assume`: the 1,517 checks of `SMB.Core_Client` in 25 minutes (Mac mini, M4),
+and on Windows the 263 of `SMB.Core_Request`, `SMB.Core_Query` and
+`SMB.Core_Resize` in three minutes and @ENGINE@.
+
+`test_suite` seals every command of a session and looks for the missing flag
+and the zeros, and the proxy of `samba_integration.py` looks at each encrypted
+request that it relays. Of 45 single mistakes in the new conditions (`True`,
+`False`, turned round, or left out) `test_suite` finds 41. The other four leave
+out a check that no state which can be reached fails, as the comments there
+say: the one in `Inspect_Interim_Response` and those of the context in
+`SMB.Core_Client`, `SMB.Core_Query` and `SMB.Core_Resize`.
+
 ## GNATprove 16.1.0
 
 The proof moves from gnatprove 14.1.1 (with GNAT 14.2.1 and gprbuild 25.0.1)
