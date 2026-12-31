@@ -125,6 +125,7 @@ of date.
 | after 0.5.0 | AES on four blocks at once: signing and encrypting take a tenth of the time | merged (#191) |
 | after 0.5.0 | The library is built with `-O2`: requests take a third of the time | merged (#192) |
 | after 0.5.0 | GHASH from precomputed multiples: AES-GCM takes three fifths of the time | merged (#193) |
+| after 0.5.0 | An encrypted request is not signed as well | merged (#194) |
 
 * Mutation testing: [AdaMutant](https://github.com/gomurin0428/AdaMutant)
   came in with #103. The first full run over `src/*.adb` was triaged in
@@ -545,9 +546,9 @@ maintainer decided to make AES faster first.
   | encrypted WRITE | 127 | 1,548 | 40 | 870 |
   | encrypted READ | 61 | 770 | 18 | 429 |
 
-* What takes the time after that: `smb.gpr` set no `-O` (#192, below); GHASH
-  went bit by bit (#193, below); a request that gets encrypted is also
-  signed, so it is computed over twice; CMAC goes block by block.
+* What took the time after that: `smb.gpr` set no `-O` (#192, below); GHASH
+  went bit by bit (#193, below); a request that got encrypted was also signed,
+  so it was computed over twice (#194, below); CMAC goes block by block.
 * Taking whole pieces of a block instead of single bytes in CMAC's `Update`
   saves only 3 %, so it stayed as it was.
 
@@ -632,6 +633,51 @@ them up.
   no more of a processor than AES's bit planes do.
 * The comparison step by step, as for `-O2` above, found no branch and no
   address in the new GMAC and GCM that depends on a secret.
+
+## An encrypted request is not signed as well (#194)
+
+Until now a request had the signed flag and a signature inside its transform
+header too, so AES-CMAC or AES-GMAC went over all of it before the cipher did.
+Now it has neither: the cipher's tag covers the whole request.
+
+* `SMB.Engine.Begin_Request` decides it. `Expected.Request_Signed` is False
+  for every request once the engine encrypts, and the coordinators take the
+  header's flag from it and sign only when it is True. Their contracts say
+  that a request after the logon has the flag exactly when the engine does not
+  encrypt. A session without a cipher signs as before.
+* The facade's `Send_Request` looks once more: without encryption it sends a
+  request other than NEGOTIATE and SESSION_SETUP only with the signed flag.
+* `SMB.Core_Query` and `SMB.Core_Resize` get the header and the signature from
+  one procedure now, `SMB.Core_Request.Finish`. Its contract is the predicate
+  `Has_Header`, which gives the whole header with its Signature: zeros when
+  the request is not signed. A clause of its own for the zeros, over the 16
+  bytes, was more than GNATprove 16 could prove in time.
+* **The specification** (MS-SMB2) asks for more. A client signs as long as the
+  server has not marked the session as encrypted
+  ([3.2.4.1.1](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/973630a8-8aa1-4398-89a8-13cf830f194d)
+  with
+  [3.2.5.3.1](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/7fd079ca-17e6-4f02-8449-46b606ea289c)).
+  Until then the server refuses every request without the flag, encrypted or
+  not
+  ([3.3.5.2.4](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/85df1680-2ee7-4d25-a916-a982371ddc75)),
+  if signing is required, and that it is, because this client asks for it in
+  its SecurityMode. By the letter of
+  [3.3.5.7](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/652e0c14-5014-4470-999d-b174d7b2da87)
+  a 3.1.1 server even disconnects on a TREE_CONNECT that is "not signed or not
+  encrypted".
+* Nobody follows that for encrypted requests. The Linux client
+  (`smb2_hdr_assemble`) and Samba's (`smb2cli_req_create`) leave the flag out
+  whenever they encrypt, and Samba and Windows Server 2025 accept such
+  requests, also in a session that they have not marked as encrypted.
+  `windows_integration.py` has such a session, and from its second run on it
+  sets `RequireSecuritySignature`, whatever the server's default is.
+* Microsoft's examples of encrypted requests have the flag and a Signature of
+  zeros. Do not send that: ksmbd, the server in the Linux kernel, checks the
+  signature of every request that has the flag, encrypted or not.
+* The notes of the next release must say this, also for those who call the
+  core packages directly: `Begin_Request` can return `Expected.Request_Signed`
+  as False where the parameter was True, and such a request must go out through
+  `Seal_Request`.
 
 ## SMB 3.1.1 negotiate contexts (#120)
 
@@ -784,14 +830,13 @@ opens a received one. It is a stateless SPARK unit, like
   consume the flag. A decrypted response may claim a signature or not:
   Windows clears SMB2_FLAGS_SIGNED in encrypted responses, while Samba copies
   the request's flags (`smbd_smb2_request_setup_out`) and so claims one it
-  never computes. The first Samba run failed on exactly that. So
+  never computes, when the request had the flag (until #194). The first Samba
+  run failed on exactly that. So
   `Validate_Header` gets the packet's own flag, no signature is read, and
   `Response_Header_Matches_Request` does not constrain the flag of a
   decrypted response. `Receipt_Signed` still records the request's
   expectation, so the phase transitions are unchanged.
-* Requests stay CMAC-signed inside the transform: MS-SMB2 3.2.4.1.1 requires
-  signing unless both the session and the share are encrypted, and does not
-  forbid it then; servers check signatures only on unencrypted requests.
+* Requests were also signed inside the transform until #194 (above).
 * `Response_Info.Encrypt_Data` reports SESSION_SETUP's ENCRYPT_DATA session
   flag (the only nonzero SessionFlags accepted; guest and null still fail)
   and TREE_CONNECT's ENCRYPT_DATA share flag. The engine refuses either with
@@ -833,8 +878,8 @@ opens a received one. It is a stateless SPARK unit, like
   covers an encrypted challenge without a cipher.
 * Windows encrypts the LOGOFF response, as Samba does, so `Disconnect`
   passes; the watch item from #125 is closed. Windows accepts encrypted
-  requests that keep SMB2_FLAGS_SIGNED and a CMAC signature, and a
-  NEGOTIATE without NETNAME.
+  requests with SMB2_FLAGS_SIGNED and a signature, which this client sent
+  until #194, and without them, and a NEGOTIATE without NETNAME.
 * With its default settings, a Windows server negotiates a cipher whenever
   a 3.1.1 client offers one, so the signing-only 3.1.1 path is tested
   against Samba only. SMB 2.1 is tested against Windows too since #184.
@@ -845,9 +890,10 @@ opens a received one. It is a stateless SPARK unit, like
   "Later" there lists what could follow.
 * Faster transfers come before the next feature, by the maintainer's decision
   of 2026-12-31. [AES](#aes-on-four-blocks-at-once-191),
-  [`-O2`](#the-library-is-built-with--o2-192) and
-  [GHASH](#ghash-from-precomputed-multiples-193) are done; what the first
-  of these sections says of double signing and CMAC still takes the time.
+  [`-O2`](#the-library-is-built-with--o2-192),
+  [GHASH](#ghash-from-precomputed-multiples-193) and
+  [the double signature](#an-encrypted-request-is-not-signed-as-well-194) are
+  done. Of a signed transfer's time CMAC takes the most now.
 * The features after it, in the maintainer's order of 2026-11-18: several
   requests in flight, several shares per connection, DFS, share listing
   (DCE/RPC), then the remaining file operations (times and attributes,
@@ -921,7 +967,8 @@ opens a received one. It is a stateless SPARK unit, like
 * CI missed it because #149 had moved the example to `-gnat2022` with the
   library.
 * So a unit that uses Ada 2022 starts with `pragma Ada_2022`: seven specs
-  and two bodies do.
+  and two bodies did. (Since #194 it is six specs: `Core_Request`'s, and no
+  longer those of `Core_Query` and `Core_Resize`.)
 * Tests: `make check` and Windows CI build the library a second time with
   `-gnat2012` (and without `contracts.adc`, which could set the mode as
   well), which fails without any one of the nine pragmas.
@@ -2228,8 +2275,8 @@ opens a received one. It is a stateless SPARK unit, like
 * `SMB.Core_Query` is a new SPARK unit for QUERY_INFO, rather than another
   operation in `SMB.Core_Client`, so that a change to it re-proves a small
   unit. Since #135 it shares `Prepare_Header` and `Sign_Packet` with
-  `SMB.Core_Resize` through `SMB.Core_Request`; `SMB.Core_Client` and
-  `SMB.Core_Connection` keep copies of their own.
+  `SMB.Core_Resize` through `SMB.Core_Request`, whose `Finish` calls both since
+  #194; `SMB.Core_Client` and `SMB.Core_Connection` keep copies of their own.
 * One request shape: FileNetworkOpenInformation (class 34), 56 bytes, on
   an open handle. Every access mode the client opens with includes
   FILE_READ_ATTRIBUTES (`Core_Client.Access_Mask`), so any handle can be

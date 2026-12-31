@@ -47,6 +47,8 @@ is
       Session_Id : SMB.QWord := 0;
       Match_Tree : Boolean := False;
       Match_Session : Boolean := False;
+      --  Request_Signed: the request has the signed flag and a signature.
+      --  Signed: so must its response, unless it comes encrypted.
       Request_Signed : Boolean := False;
       Signed : Boolean := False;
       Request_Amount : Natural := 0;
@@ -628,6 +630,12 @@ is
           and not Has_Pending_Request (State)
         else State = State'Old);
 
+   --  Request_Signed is True for the commands of a session. The request is
+   --  signed then, but not once the engine encrypts: the cipher's tag covers
+   --  the whole message, so it gets neither the signed flag nor a signature,
+   --  as in the Linux and Samba clients. Expected.Request_Signed says which.
+   --  A request that is not signed for that reason must go out through
+   --  Seal_Request.
    procedure Begin_Request
      (State : in out Engine_State;
       Command : SMB.Core_Wire.Command_Code;
@@ -692,7 +700,9 @@ is
           and (if Command = 5 then Last_Allocated_Handle_Ticket (State) < SMB.QWord'Last)
           and Expected.Command = Command
           and Message_Id = Expected.Message_Id
-          and Expected.Request_Signed = Request_Signed
+          and Is_Encrypting (State) = Is_Encrypting (State)'Old
+          and Expected.Request_Signed =
+            (Request_Signed and not Is_Encrypting (State))
           and Expected.Signed = Response_Signed
           and Expected.Request_Amount = Request_Amount
           and Expected.Close_Token = Close_Token

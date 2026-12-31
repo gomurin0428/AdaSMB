@@ -26,10 +26,11 @@ cipher をネゴシエーションした 3.1.1 セッションは、同じ preau
 SMB2 TRANSFORM_HEADER に封入します（`SMB.Core_Transform`、
 `SMB.Engine.Seal_Request`）。nonce は先頭 8 byte がセッションごとに 1 から
 始まるカウンター、残りが 0 で、カウンターが尽きると封入を拒否します。
-封入した要求の中身も署名したままです（MS-SMB2 3.2.4.1.1 は
-session と share の両方が暗号化されている場合を除いて署名を必須とし、その
-場合も署名を禁じていません。サーバーは暗号化された要求の署名を検証
-しません）。暗号化中の応答は `SMB.Engine.Unwrap_Response` を通ったものだけ
+封入した要求には SIGNED flag も署名も付けません。transform header の tag が
+要求の全体を認証するからです（MS-SMB2 の 3.2.4.1.1 と 3.2.5.3.1 は、サーバーが
+session を暗号化の対象と示していない間は署名を求めます。しかし Linux と Samba の
+クライアントも、暗号化する要求には署名しません）。
+暗号化中の応答は `SMB.Engine.Unwrap_Response` を通ったものだけ
 を受け入れます。transform header の長さ、ProtocolId、Flags、
 OriginalMessageSize、SessionId、tag、復号後の SMB2 ProtocolId と SessionId
 のどれかが合わない場合や、平文の応答が来た場合は状態を破棄します。復号した
@@ -95,8 +96,8 @@ session base key の 16 byte を signing key とし、SMB2 header の
 signature field をゼロ化して HMAC-SHA256(message) を計算し、先頭 16
 byte を格納・比較します（SMB 2.1）。SMB 3.1.1 は上記のとおり導出した鍵の
 AES-128-CMAC か、許可したうえでサーバーが選んだときの AES-128-GMAC の
-16 byte です。認証後の request は全て署名し、期待する
-response も全て署名されている必要があります。比較は
+16 byte です。暗号化しないセッションでは、認証後の request は全て署名し、
+期待する response も全て署名されている必要があります。比較は
 `SMB.Crypto.Constant_Time_Equal` を使います。署名の不一致、相関不一致、
 パケット bounds 不正は socket を閉じます。
 

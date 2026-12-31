@@ -44,7 +44,7 @@ run-time errors like the rest.
 | `SMB.Core_Client` | Typed SESSION_SETUP authentication lifecycle, with the SMB 3.1.1 preauth integrity hash over its messages and the signing key derived from it; CREATE/CLOSE lifecycle; bounded READ/WRITE transfer state; bounded directory-query lifecycle, owned page snapshot, pagination and entry progress; bounded SET_INFO disposition/rename lifecycle; packet construction/signing, send acknowledgement, validated completion and handle identity/receipt updates |
 | `SMB.Core_Query` | QUERY_INFO lifecycle for FileNetworkOpenInformation on an open handle: request construction/signing for a live handle only, send acknowledgement, response acceptance, a 56-byte information structure read from inside the packet on success, an error NTSTATUS returned with the connection kept; otherwise `Complete` either changes nothing (`Invalid_State_Status`) or fails the operation and invalidates the connection, as an abort does |
 | `SMB.Core_Resize` | SET_INFO FileEndOfFileInformation lifecycle on an open handle that may write: a size no larger than 2**63 - 1, request construction/signing for a live writable handle only, send acknowledgement and response acceptance; as for `SMB.Core_Query`, `Complete` either succeeds, changes nothing (`Invalid_State_Status`), or fails the operation and invalidates the connection |
-| `SMB.Core_Request` | The header and signature of a request whose body is in place, shared by `SMB.Core_Query` and `SMB.Core_Resize`: the header fields written from the engine's expectation, and only the signature field changed by signing |
+| `SMB.Core_Request` | The header and signature of a request whose body is in place, shared by `SMB.Core_Query` and `SMB.Core_Resize`: the header fields written from the engine's expectation, only the signature field changed by signing, and zeros there when the request is not signed |
 | `SMB.Core_Connection` | Bounded NEGOTIATE, TREE_CONNECT, TREE_DISCONNECT, and LOGOFF lifecycle; request construction/signing, send acknowledgement, response correlation, receipt consumption, and phase-specific transitions; an SMB 3.1.1 NEGOTIATE with negotiate contexts, a negotiated dialect of 3.1.1, or 2.1 only when it was offered, and AES-GMAC signing only when it was offered |
 | `SMB.Engine` | Phases, pending requests, signed final-response acceptance (HMAC-SHA256 for SMB 2.1, AES-128-CMAC or AES-128-GMAC, as negotiated, with the derived key for 3.1.1), the response to a logon in one round (Kerberos), read first and accepted when its signature is right under the key its own token brought, the negotiated dialect, cipher, signing algorithm and preauth hash, 3.1.1 encryption (cipher keys, a nonce counter that advances once per sealed request and never wraps, and acceptance of decrypted responses only), SMB 2.x async-interim correlation, single-use response receipts and handle identity/lifetime; the credit count (one on connection, each request's charge spent, each response's grant added up to 8,192), a READ's charge of one credit per 64 KiB, only with SMB2_GLOBAL_CAP_LARGE_MTU and, above one credit, only with the credits on hand, and message ids that advance by the charge |
 
@@ -145,7 +145,8 @@ and `Core_Client` extends it with the SESSION_SETUP messages up to the final
 request. After writing that request's header, `Core_Client` derives the
 3.1.1 signing key with `SMB.KDF` through `Engine.Derive_SMB3_Keys`,
 whose postcondition states the key and that nothing else in the Engine
-changes. From then on requests are signed with the negotiated algorithm,
+changes. From then on requests that are not encrypted are signed with the
+negotiated algorithm,
 AES-128-CMAC or AES-128-GMAC (`Engine.Current_Signing`, HMAC-SHA256 unless
 3.1.1 was negotiated), and the Engine accepts a signed response only if its
 MAC under that key and algorithm verifies, including the final SESSION_SETUP
@@ -200,15 +201,22 @@ and restored, which would replay a counter. `Engine_State` is a private,
 non-limited type (the contracts compare states and use `'Old`), but the
 public `SMB.Client.Connection` that holds it is limited.
 
-The request inside a transform stays CMAC-signed. MS-SMB2 3.2.4.1.1 requires
-the client to sign unless both the session and the share are encrypted, and
-does not forbid signing then; servers verify signatures only on unencrypted
-requests. A session or share the server marks encrypted is accepted only
-when a cipher was negotiated.
+The request inside a transform is not signed as well: the tag of the
+transform header covers all of it. `Begin_Request` decides that, and the
+contracts of the coordinators say that a request after the logon has the
+signed flag exactly when the engine does not encrypt. The unit tests check it
+for every command, and the proxy of the Samba tests for every encrypted
+request it relays. MS-SMB2 (3.2.4.1.1 with 3.2.5.3.1) asks for a signature as
+long as the server has not marked the session as encrypted; the Linux and
+Samba clients leave it out whenever they encrypt, and so does this one. A
+session or share the server marks encrypted is accepted only when a cipher was
+negotiated.
 
-The facade passes every frame to `Unwrap_Response` before anything else
-reads it, and seals every request through `Seal_Request`. Both are trusted
-adapter steps, as the forwarding of the exact packet slice already is.
+Once the engine encrypts, the facade passes every frame to `Unwrap_Response`
+before anything else reads it, and seals every request through `Seal_Request`.
+Otherwise it sends a request after the logon only if it has the signed flag.
+These are trusted adapter steps, as the forwarding of the exact packet slice
+already is.
 
 For authenticated LOGOFF, TREE_DISCONNECT, CREATE, CLOSE, READ, WRITE,
 QUERY_DIRECTORY, QUERY_INFO, and SET_INFO commands, the Engine records a nonzero AsyncId
@@ -398,7 +406,7 @@ Where each unit stands, from the survey at 0.4.0 and the phases since:
   `Kerberos_Crypto`), what `Core_DER` and `Core_Kerberos` read and write, the
   signatures (`Core_Wire`'s `Sign`,
   `Compute_Signature` and `Verify_Signature` and their SMB 3.1.1 forms,
-  `Core_Request.Sign_Packet`) and `Core_Wire.GMAC_Nonce`,
+  `Core_Request.Finish`) and `Core_Wire.GMAC_Nonce`,
   and `Core_Auth`'s NTLMv2 response, Type 3 message
   and session key.
 * **Partial frames over large state:** `Engine`, `Core_Connection`,

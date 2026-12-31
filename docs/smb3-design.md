@@ -135,11 +135,12 @@ ApplicationKey is not needed.
   are zero. Client and server use different keys, so their nonces cannot
   collide.
 * With a cipher negotiated, every request after the final SESSION_SETUP
-  response is encrypted, TREE_CONNECT included. Inside an encrypted request
-  we keep SMB2_FLAGS_SIGNED and the signature. MS-SMB2 3.2.4.1.1
-  requires signing unless both the session and the share are encrypted, and
-  does not forbid it then; the Windows client sets the flag with a zero
-  signature. Samba and Windows Server 2025 accept such requests.
+  response is encrypted, TREE_CONNECT included. An encrypted request has
+  neither SMB2_FLAGS_SIGNED nor a signature, since #194: the tag of the
+  transform header covers the whole message. §3.2.4.1.1 with §3.2.5.3.1 asks
+  for a signature as long as the server has not marked the session as
+  encrypted, but the Linux and Samba clients send none whenever they encrypt,
+  and Samba and Windows Server 2025 accept such requests.
 * Every response to an encrypted request must arrive encrypted. The
   connection is torn down when any of these holds:
   * a plaintext response arrives once encryption is active (ours; the spec

@@ -10,8 +10,10 @@ AES-GMAC signing allowed, then with the server requiring encryption and
 allowing only one cipher, AES-128-GCM, AES-128-CCM, AES-256-GCM and
 AES-256-CCM in turn, where the client must report that cipher. Every run
 that does not allow AES-GMAC must report AES-CMAC signing. One more run is
-over SMB 2.1. All but the first have the server require NTLM signing, as
-Windows servers will by default from May 2027 (KB5135557).
+over SMB 2.1. For all but the first the server is set to require NTLM signing,
+as Windows servers will by default from May 2027 (KB5135557), and SMB signing,
+whatever its default is. It has to take encrypted requests, which are not signed
+as well, all the same.
 
 After that the server checks for which server a logon is meant
 (SmbServerNameHardeningLevel). kerberos_client logs on with NTLM for two of the
@@ -265,12 +267,13 @@ def main() -> int:
     encrypt_data = powershell_output("(Get-SmbServerConfiguration).EncryptData")
     ciphers = powershell_output("(Get-SmbServerConfiguration).EncryptionCiphers")
     name_check = powershell_output("(Get-SmbServerConfiguration).SmbServerNameHardeningLevel")
-    if (encrypt_data not in ("True", "False") or not ciphers
+    signing = powershell_output("(Get-SmbServerConfiguration).RequireSecuritySignature")
+    if (encrypt_data not in ("True", "False") or not ciphers or signing not in ("True", "False")
             or powershell_output("(Get-SmbServerConfiguration).Smb2DialectMax") != "65535"):
         print("windows_integration: needs an SMB server with the Smb2DialectMax setting "
               "(Windows Server 2025, Windows 11 24H2 or later) at its default", file=sys.stderr)
         return 2
-    print(f"server ciphers: {ciphers}", flush=True)
+    print(f"server ciphers: {ciphers}; SMB signing required: {signing}", flush=True)
     ntlm_signing = powershell_output(
         f"(Get-ItemProperty '{NTLM_SETTINGS}').ServerRequireNtlmSign")
     password = new_password()
@@ -301,6 +304,10 @@ def main() -> int:
                 powershell(f"Set-ItemProperty '{NTLM_SETTINGS}' ServerRequireNtlmSign 0")
                 run_client(password, "on", "SMB 3.1.1, cipher negotiated, not required")
                 powershell(f"Set-ItemProperty '{NTLM_SETTINGS}' ServerRequireNtlmSign 1")
+                configure("-RequireSecuritySignature $true")
+                if powershell_output(
+                        "(Get-SmbServerConfiguration).RequireSecuritySignature") != "True":
+                    raise RuntimeError("the server does not require SMB signing")
                 run_client(password, "on", "SMB 3.1.1, cipher negotiated, AES-GMAC allowed",
                            allow_gmac=True)
                 configure("-Smb2DialectMax SMB210")
@@ -335,7 +342,7 @@ def main() -> int:
                     if ntlm_signing else
                     f"Remove-ItemProperty '{NTLM_SETTINGS}' ServerRequireNtlmSign",
                     f"Set-SmbServerConfiguration -EncryptData ${encrypt_data}"
-                    f" -EncryptionCiphers '{ciphers}'"
+                    f" -EncryptionCiphers '{ciphers}' -RequireSecuritySignature ${signing}"
                     f" -SmbServerNameHardeningLevel {name_check} -Force",
                     "Reset-SmbServerConfiguration -Smb2DialectMax -Force | Out-Null",
                     f"Remove-SmbShare -Name {SHARE} -Force",

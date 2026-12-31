@@ -75,7 +75,7 @@ sessions, file I/O and directory operations.
     server with tickets that the test makes. Another test, outside CI, logs on
     to a Windows Server 2025 domain controller in a virtual machine.
 * SMB signing is required for the final Session Setup response and for all
-  traffic after authentication. SMB 3.1.1 signs with AES-128-CMAC under a
+  unencrypted traffic after it. SMB 3.1.1 signs with AES-128-CMAC under a
   key derived (SP 800-108) from the session key and the session's preauth
   integrity hash; SMB 2.1 verifies the first 16 bytes of HMAC-SHA256 under
   the session key. A frame that fails signature verification or carries a
@@ -189,9 +189,10 @@ proved is the absence of run-time errors and the stated boundary and state
 contracts.
 
 The real `SMB.Client` paths for CREATE/CLOSE and READ/WRITE go through the
-typed coordinator in `SMB.Core_Client`. The core builds and signs complete
-packets from the Engine's request expectations and accepts a response only
-after the send has been confirmed. The transfer state holds up to 1 MiB, and
+typed coordinator in `SMB.Core_Client`. The core builds complete packets from
+the Engine's request expectations, signs those that will not be encrypted, and
+accepts a response only after the send has been confirmed. The transfer state
+holds up to 1 MiB, and
 each READ or WRITE request is at most 960 KiB. The engine counts the credits
 each response grants and each request spends, and a READ or WRITE asks for
 no more than the credits on hand pay for. WRITE copies its input once into a
@@ -497,18 +498,18 @@ packages `samba-ad-dc`, `samba-ad-provision`, `samba-dsdb-modules`,
 `samba-vfs-modules`, `winbind` and `faketime` as well.
 
 [`tests/windows_integration.py`](tests/windows_integration.py) runs the same
-integration client against the Windows SMB server of the machine it runs on.
-It is meant for a disposable Windows machine where it runs as an
-administrator, such as the CI runner, and refuses to start unless
-`ADASMB_WINDOWS_SERVER=1` is set. It adds an `adasmb_test_only` local account
-with a random password it generates and never prints, and a share. For the
-runs it changes which dialects and ciphers the server allows and lets it
-require NTLM signing and check for which server a logon is meant. Then it gives
-the machine a Kerberos realm and a new computer password (`ksetup`) and logs on
-with tickets that it makes itself. At the end it removes the account and the
-share and restores the settings. What `ksetup` has changed stays: the realm, the
-mapping of its users to local accounts, the workgroup's name and that password.
-NTLM logons to the machine then have to name a domain. It needs Python's
+integration client against the Windows SMB server of the machine it runs on. It
+is meant for a disposable Windows machine where it runs as an administrator,
+such as the CI runner, and refuses to start unless `ADASMB_WINDOWS_SERVER=1` is
+set. It adds an `adasmb_test_only` local account with a random password it
+generates and never prints, and a share. For the runs it changes which dialects
+and ciphers the server allows and lets it require NTLM signing and SMB signing
+and check for which server a logon is meant. Then it gives the machine a
+Kerberos realm and a new computer password (`ksetup`) and logs on with tickets
+that it makes itself. At the end it removes the account and the share and
+restores the settings. What `ksetup` has changed stays: the realm, the mapping
+of its users to local accounts, the workgroup's name and that password. NTLM
+logons to the machine then have to name a domain. It needs Python's
 `cryptography`.
 
 [`tests/windows_dc_integration.py`](tests/windows_dc_integration.py) logs on to
@@ -550,10 +551,10 @@ cached).
     (SMB 3.1.1 with a cipher negotiated, the same with AES-GMAC signing
     allowed, SMB 2.1, then SMB 3.1.1 with encryption required under each of
     AES-128-GCM, AES-128-CCM, AES-256-GCM and AES-256-CCM as the only cipher
-    allowed; NTLM signing is required in all but the first), the same server
-    checking for which server a logon is meant, and with Kerberos tickets that
-    the test makes, the comparison tests, the TCP transport test and the NTLM
-    and Kerberos client tests
+    allowed; the server is set to require NTLM signing and SMB signing in all
+    but the first), the same server checking for which server a logon is
+    meant, and with Kerberos tickets that the test makes, the comparison
+    tests, the TCP transport test and the NTLM and Kerberos client tests
   * macOS (ARM64): build with warnings as errors
   * Pull requests only: the full proof into the proof cache, which must pass,
     then mutation testing of the `src/*.adb` lines the pull request changes,

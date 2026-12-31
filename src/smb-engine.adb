@@ -454,7 +454,7 @@ is
          Session_Id => State.Session_Id,
          Match_Tree => Tree_Match,
          Match_Session => Session_Match,
-         Request_Signed => Request_Signed,
+         Request_Signed => Request_Signed and then not State.Encrypting,
          Signed => Response_Signed,
          Request_Amount => Request_Amount,
          Close_Token => Close_Token,
@@ -627,10 +627,11 @@ is
          Status := SMB.Unsupported_Feature;
          return;
       end if;
-      --  A pending request of these commands is signed both ways and needs an
-      --  authenticated state, so neither branch is reachable.
+      --  A pending request of these commands is signed or encrypted, its
+      --  response is signed, and it needs an authenticated state, so neither
+      --  branch is reachable.
       if not State.Has_Key
-        or else not State.Pending_Expected.Request_Signed
+        or else State.Pending_Expected.Request_Signed = State.Encrypting
         or else not State.Pending_Expected.Signed
         or else State.Receipt_Valid
       then

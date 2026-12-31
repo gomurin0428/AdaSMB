@@ -1,6 +1,5 @@
-pragma Ada_2022;  --  A caller's project may be Ada 2012.
-
 with SMB.Core_Protocol;
+with SMB.Core_Request;
 with SMB.Core_Wire;
 with SMB.Engine;
 with SMB.Spec.FSCC;
@@ -79,7 +78,8 @@ is
       State : SMB.Engine.Engine_State) return Boolean
    with Ghost;
 
-   --  The first Used bytes of Packet are the operation's signed request.
+   --  The first Used bytes of Packet are the operation's request, signed
+   --  unless the engine encrypts.
    function Packet_Matches
      (Snapshot : Query_Snapshot;
       State : SMB.Engine.Engine_State;
@@ -271,7 +271,8 @@ private
       State : SMB.Engine.Engine_State) return Boolean is
      (Snapshot.Stage = Query_Sent
       and then Snapshot.Expected.Command = Query_Info_Command
-      and then Snapshot.Expected.Request_Signed
+      and then Snapshot.Expected.Request_Signed =
+        not SMB.Engine.Is_Encrypting (State)
       and then Snapshot.Expected.Signed
       and then Snapshot.Owner = SMB.Engine.Current_Owner_Id (State)
       and then Snapshot.Epoch = SMB.Engine.Current_Epoch (State)
@@ -296,7 +297,8 @@ private
       and then Snapshot.Token.Ticket /= 0
       and then SMB.Engine.Pending_Request_Matches (State, Snapshot.Expected)
       and then Snapshot.Expected.Command = Query_Info_Command
-      and then Snapshot.Expected.Request_Signed
+      and then Snapshot.Expected.Request_Signed =
+        not SMB.Engine.Is_Encrypting (State)
       and then Snapshot.Expected.Signed
       and then Used = Request_Size
       and then Used <= Packet'Length
@@ -304,7 +306,8 @@ private
         SMB.Word (SMB.Core_Wire.Header_Size)
       and then SMB.Core_Wire.Encoded_U16 (Packet, 12) =
         SMB.Word (Query_Info_Command)
-      and then SMB.Core_Wire.Encoded_U32 (Packet, 16) = 8
+      and then SMB.Core_Wire.Encoded_U32 (Packet, 16) =
+        (if Snapshot.Expected.Request_Signed then 8 else 0)
       and then SMB.Core_Wire.Encoded_U64 (Packet, 24) =
         Snapshot.Expected.Message_Id
       and then SMB.Core_Wire.Encoded_U32 (Packet, 36) =
@@ -331,18 +334,6 @@ private
            (SMB.Spec.FSCC.File_Network_Open_Information,
             SMB.Spec.FSCC.Network_Open_Information_Size,
             Snapshot.File_Id))
-      --  The header, as the specification gives this client's request:
-      --  every byte but the Signature, which signing fills in.
-      and then SMB.Spec.SMB2.Is_Sync_Header
-        (Packet,
-         (SMB.Spec.SMB2.Request_Header
-            (Command => SMB.Spec.SMB2.Query_Info,
-             Credit_Charge => Snapshot.Expected.Credit_Charge,
-             Credit_Request => Snapshot.Expected.Credit_Request,
-             Flags => SMB.Spec.SMB2.Flags_Signed,
-             Message_Id => Snapshot.Expected.Message_Id,
-             Tree_Id => Snapshot.Expected.Tree_Id,
-             Session_Id => Snapshot.Expected.Session_Id)
-          with delta Signature =>
-            Packet (Packet'First + 48 .. Packet'First + 63))));
+      --  The header, as the specification gives this client's request.
+      and then SMB.Core_Request.Has_Header (Packet, Snapshot.Expected));
 end SMB.Core_Query;

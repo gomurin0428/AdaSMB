@@ -38,6 +38,7 @@ is
            when No_Connection => 0);
    end Body_Length;
 
+   --  A request of the session, which is signed until the engine encrypts.
    function Signed_Kind (Kind : Connection_Kind) return Boolean is
      (Kind /= Negotiate and then Kind /= No_Connection);
 
@@ -143,7 +144,8 @@ is
         SMB.Engine.Current_Tree_Id (State)
       and then Snapshot.Expected.Command = Command_Of (Snapshot.Kind)
       and then Snapshot.Expected.Request_Signed =
-        Signed_Kind (Snapshot.Kind)
+        (Signed_Kind (Snapshot.Kind)
+         and not SMB.Engine.Is_Encrypting (State))
       and then Snapshot.Expected.Signed = Signed_Kind (Snapshot.Kind)
       and then
         (if Snapshot.Kind = Logoff then
@@ -177,7 +179,9 @@ is
       and then SMB.Engine.Pending_Request_Matches
         (State, Value.Expected)
       and then Value.Expected.Command = Command_Of (Value.Kind)
-      and then Value.Expected.Request_Signed = Signed_Kind (Value.Kind)
+      and then Value.Expected.Request_Signed =
+        (Signed_Kind (Value.Kind)
+         and not SMB.Engine.Is_Encrypting (State))
       and then Value.Expected.Signed = Signed_Kind (Value.Kind)
       and then SMB.Core_Wire.Encoded_U16 (Packet, 4) =
         SMB.Word (Header_Length)
@@ -535,7 +539,8 @@ is
          (if Status = SMB.Ok then Value.Expected.Command = Command_Of (Kind))
        and then
          (if Status = SMB.Ok then
-            Value.Expected.Request_Signed = Signed_Kind (Kind))
+            Value.Expected.Request_Signed =
+              (Signed_Kind (Kind) and not SMB.Engine.Is_Encrypting (State)))
        and then
          (if Status = SMB.Ok then Value.Expected.Signed = Signed_Kind (Kind))
        and then (if Status = SMB.Ok then Value.Guid = Guid)
@@ -699,7 +704,8 @@ is
          and then Value.Kind = Kind
          and then Value.Path_Length = Path_Length
          and then Value.Expected.Command = Command_Of (Kind)
-         and then Value.Expected.Request_Signed = Signed_Kind (Kind)
+         and then Value.Expected.Request_Signed =
+           (Signed_Kind (Kind) and not SMB.Engine.Is_Encrypting (State))
          and then Value.Expected.Signed = Signed_Kind (Kind)
          and then Value.Guid = Guid
          and then SMB.Engine.Connection_Context_Equivalent
