@@ -1,6 +1,6 @@
 # Handover
 
-State of the SMB 3.1.1 work at release 0.5.0, for whoever picks it up. Fold what
+State of the SMB 3.1.1 work at release 0.6.0, for whoever picks it up. Fold what
 stays useful into the other documents, and delete this file, once it is out
 of date.
 
@@ -32,6 +32,12 @@ of date.
   asked for more features instead, before the rest of SPARK Platinum. The
   first is Kerberos, after [kerberos-design.md](kerberos-design.md), which
   the maintainer approved that day.
+* On 2026-12-31 the maintainer asked for 0.6.0, on the Alire index too, so
+  that the crate's users get Kerberos (#175 to #189), NTLMv2 logons that name
+  their server (#190) and the faster transfers (#191 to #195). It is tagged
+  `v0.6.0` with a GitHub release (#197), and submitted to the index as the
+  pull request "smb 0.6.0" in alire-project/alire-index. A project that has
+  `smb = "~0.5.0"` has to change that line to get it.
 * The work toward 0.2.0 followed [smb3-design.md](smb3-design.md); read it
   first. The maintainer approved its decisions:
   * SMB 3.1.1 only (no 3.0 or 3.0.2).
@@ -127,6 +133,8 @@ of date.
 | after 0.5.0 | GHASH from precomputed multiples: AES-GCM takes three fifths of the time | merged (#193) |
 | after 0.5.0 | An encrypted request is not signed as well | merged (#194) |
 | after 0.5.0 | A transfer's data: no proved assertion reads it at run time, and it is copied in blocks | merged (#195) |
+| after 0.5.0 | The Windows server test: the server's restart is tried again if PowerShell missed it | merged (#196) |
+| after 0.5.0 | Release 0.6.0 (`alire.toml`, tag, GitHub release) | merged (#197) |
 
 * Mutation testing: [AdaMutant](https://github.com/gomurin0428/AdaMutant)
   came in with #103. The first full run over `src/*.adb` was triaged in
@@ -568,8 +576,9 @@ looked at:
   can turn into one, now has a `pragma Inspection_Point` (Ada RM H.3.2) after
   it, which GNAT turns into an empty `asm` that reads the object. The machine
   code of GNAT 16.1.0 (Windows on x86-64, macOS on ARM64) and of GNAT Commons
-  27.0 (Linux on x86-64) has the clearing at each of them. New code that
-  clears a local secret needs one too.
+  27.0 (Linux on x86-64) has the clearing at each of them, and so has that of
+  GNAT 14.2 and 15.3 on Windows (checked for 0.6.0). New code that clears a
+  local secret needs one too.
 * **Branches and addresses that depend on secrets.** The code avoids them, but
   the optimizer may put them back. A program outside the repository ran the
   library's code on Linux one instruction at a time (`ptrace`) and compared,
@@ -677,11 +686,11 @@ Now it has neither: the cipher's tag covers the whole request.
 * Microsoft's examples of encrypted requests have the flag and a Signature of
   zeros. Do not send that: ksmbd, the server in the Linux kernel, checks the
   signature of every request that has the flag, encrypted or not.
-* The notes of the next release must say this, also for those who call the
-  core packages directly: `Begin_Request` can return `Expected.Request_Signed`
-  as False where the parameter was True, and such a request must go out through
-  `Seal_Request`. `SMB.Core_Request.Sign_Packet` is gone, too; `Finish` writes
-  the header and signs if the request is to be signed.
+* The notes of 0.6.0 say this, also for those who call the core packages
+  directly: `Begin_Request` can return `Expected.Request_Signed` as False where
+  the parameter was True, and such a request must go out through `Seal_Request`.
+  `SMB.Core_Request.Sign_Packet` is gone, too; `Finish` writes the header and
+  signs if the request is to be signed.
 
 ## A transfer's data at run time (#195)
 
@@ -927,6 +936,9 @@ opens a received one. It is a stateless SPARK unit, like
 
 ## Next steps
 
+* Follow the pull request "smb 0.6.0" in alire-project/alire-index until
+  it is merged, answer its review if there is one, and record the merge
+  here.
 * Kerberos is done as [kerberos-design.md](kerberos-design.md) planned it.
   "Later" there lists what could follow.
 * Faster transfers came before the next feature, by the maintainer's decision
@@ -1033,6 +1045,14 @@ opens a received one. It is a stateless SPARK unit, like
   GNAT 14.2, 15.3 and 16.1 on Windows (and with `-O3 -gnatn` on 14.2 and
   16.1). It passed against Samba 4.19.5 each time: SMB 2.1 signed, and
   3.1.1 signed, encrypted, and limited to AES-256-GCM.
+* For 0.6.0 that was done again, without `-O3`, and on Linux with Ubuntu
+  24.04's GNAT 14.2, too. `test_suite`, `spec_test`, the comparison scripts and
+  the transport, NTLM and Kerberos client tests also passed with the library as
+  callers get it, on Windows with the same three compilers, on that Linux and
+  on macOS (ARM64) with GNAT 16.1. For that, a copy of the tree got a
+  `smb_tests.gpr` that `with`s `smb.gpr`, has only `tests` as a source
+  directory, has no `Builder` package and, on Windows, links with
+  `-Wl,--stack=0x4000000`.
 * `smb_tests.gpr` needs GNAT 15 or later since #149: 14.2 crashes on
   `smb-core_protocol.adb` under `tests/initialize_scalars.adc`. Without
   that file 14.2 builds it, and `test_suite` then runs out of the 2 MiB
@@ -1194,7 +1214,7 @@ opens a received one. It is a stateless SPARK unit, like
   `Authenticate_Kerberos` has. The answer to the challenge names the server
   that the client wants, `cifs/Service_Host` (MsvAvTargetName, AvId 9), by
   default the Host given to `Connect`. The library used to send no name.
-* The notes of the next release must say this:
+* The notes of 0.6.0 say this:
   * A server whose `SmbServerNameHardeningLevel` is 1 took a logon through an
     alias up to 0.5.0, because it named no server, and now refuses it with
     STATUS_ACCESS_DENIED. Without a domain the same goes for the server's DNS
