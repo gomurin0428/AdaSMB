@@ -381,7 +381,7 @@ is
    procedure Prepare_Authenticate
      (Value : in out Authentication;
       State : in out SMB.Engine.Engine_State;
-      User, Password, Domain : String;
+      User, Password, Domain, Host : String;
       Nonce : SMB.Bytes;
       Current_Filetime : SMB.QWord;
       Output : out SMB.Bytes;

@@ -13,6 +13,11 @@ that does not allow AES-GMAC must report AES-CMAC signing. One more run is
 over SMB 2.1. All but the first have the server require NTLM signing, as
 Windows servers will by default from May 2027 (KB5135557).
 
+After that the server checks for which server a logon is meant
+(SmbServerNameHardeningLevel). kerberos_client logs on with NTLM for two of the
+server's names and for another server, which this one refuses. The Kerberos
+logons that follow have to pass the check, too.
+
 For Kerberos the machine then gets a realm of its own, without a domain
 (ksetup). The KDC of kerberos_kdc.py makes the tickets, under the key of the
 computer's new password. With them the integration client runs once more, and
@@ -53,6 +58,7 @@ SHARE = "adasmb_test"
 CLIENT = ROOT / "build" / "bin" / "integration_client.exe"
 NTLM_SETTINGS = r"HKLM:\SYSTEM\CurrentControlSet\Control\Lsa\MSV1_0"
 CIPHERS = ("AES_128_GCM", "AES_128_CCM", "AES_256_GCM", "AES_256_CCM")
+ACCESS_DENIED = 0xC0000022
 
 
 def powershell(script: str, env: dict[str, str] | None = None) -> None:
@@ -134,6 +140,37 @@ def run_client(password: str, encryption: str, label: str,
     print(f"Windows SMB server, {label}: passed", flush=True)
 
 
+def log_on(label: str, password: str, wanted: dict[str, str], **variables: str) -> None:
+    """One logon with kerberos_client. Without a realm it is with NTLM."""
+    found = kerberos.run_client(**{
+        "HOST": HOST, "PORT": "445", "SHARE": SHARE, "USER": USER, "PASSWORD": password,
+        "DIALECTS": "311", **variables})
+    kerberos.compare(label, found, wanted)
+    print(f"Windows SMB server, {label}: passed", flush=True)
+
+
+def another_server(name: str) -> dict[str, str]:
+    """What the client says when a server refuses a logon that is meant for this one"""
+    return kerberos.failed(
+        f"unsigned authentication failure: unverified peer NTSTATUS {ACCESS_DENIED}: access"
+        f" denied, perhaps because the server does not have the name {name}",
+        refusal=ACCESS_DENIED)
+
+
+def check_server_names(password: str) -> None:
+    """Logons for this server and for another one. The server does not look for which one
+    a logon is (0), refuses the other's (1) and refuses also one that names none (2)."""
+    sound = {"logged on": "encrypted", "share": SHARE}
+    other = "other.example"
+    for level in range(3):
+        configure(f"-SmbServerNameHardeningLevel {level}")
+        for name in ("", os.environ["COMPUTERNAME"].lower()):
+            log_on(f"name check {level}, a logon for {name or HOST}", password, sound,
+                   SERVICE_HOST=name)
+        log_on(f"name check {level}, a logon for another server", password,
+               another_server(other) if level else sound, SERVICE_HOST=other)
+
+
 def ksetup(command: str, *arguments: str) -> None:
     """A failure shows only the command, because an argument may be a password."""
     try:
@@ -183,10 +220,7 @@ class Tickets:
 
     def log_on(self, label: str, wanted: dict[str, str], dialects: str = "311", **options) -> None:
         with self.kdc(**options) as variables:
-            found = kerberos.run_client(HOST=HOST, PORT="445", SHARE=SHARE, USER=USER,
-                                        PASSWORD=self.password, DIALECTS=dialects, **variables)
-        kerberos.compare(label, found, wanted)
-        print(f"Windows SMB server, Kerberos, {label}: passed", flush=True)
+            log_on(f"Kerberos, {label}", self.password, wanted, DIALECTS=dialects, **variables)
 
     def check_refusals(self) -> None:
         self.log_on("a ticket for another account", kerberos.refused(
@@ -238,6 +272,7 @@ def main() -> int:
         return 2
     encrypt_data = powershell_output("(Get-SmbServerConfiguration).EncryptData")
     ciphers = powershell_output("(Get-SmbServerConfiguration).EncryptionCiphers")
+    name_check = powershell_output("(Get-SmbServerConfiguration).SmbServerNameHardeningLevel")
     if (encrypt_data not in ("True", "False") or not ciphers
             or powershell_output("(Get-SmbServerConfiguration).Smb2DialectMax") != "65535"):
         print("windows_integration: needs an SMB server with the Smb2DialectMax setting "
@@ -285,6 +320,7 @@ def main() -> int:
                     configure(f"-EncryptionCiphers '{cipher}'")
                     run_client(password, "required",
                                f"SMB 3.1.1, encryption required, {cipher} only", cipher)
+                check_server_names(password)
                 # Kerberos comes last: with a realm of its own, the server
                 # looks for a domain controller when an NTLM logon names no
                 # domain.
@@ -307,7 +343,8 @@ def main() -> int:
                     if ntlm_signing else
                     f"Remove-ItemProperty '{NTLM_SETTINGS}' ServerRequireNtlmSign",
                     f"Set-SmbServerConfiguration -EncryptData ${encrypt_data}"
-                    f" -EncryptionCiphers '{ciphers}' -Force",
+                    f" -EncryptionCiphers '{ciphers}'"
+                    f" -SmbServerNameHardeningLevel {name_check} -Force",
                     "Reset-SmbServerConfiguration -Smb2DialectMax -Force | Out-Null",
                     f"Remove-SmbShare -Name {SHARE} -Force",
                 ])

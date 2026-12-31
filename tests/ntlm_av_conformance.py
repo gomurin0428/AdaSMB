@@ -2,7 +2,9 @@
 """Deterministic NTLM AV-pair fixtures; all credentials are public test vectors.
 
 MS-NLMP 2.2.2.1 and 3.1.5.1.2 define AV layout, timestamp selection,
-zero LM response with a server timestamp, and MIC flag insertion/preservation.
+zero LM response with a server timestamp, MIC flag insertion/preservation and
+the name of the server that the client wants. What the challenge says about
+that name must not reach the answer.
 Python HMAC/MD5 produces the complete expected Type 3 and SPNEGO token.
 """
 
@@ -24,6 +26,7 @@ NONCE = bytes.fromhex("ffffff0011223344")
 CHALLENGE = bytes.fromhex("0123456789abcdef")
 DOMAIN = "Domain".encode("utf-16le")
 COMPUTER = "Server".encode("utf-16le")
+HOST = "files.example"
 FLAGS = 0x20888215
 EOL = b"\0" * 4
 TYPE1 = b"NTLMSSP\0" + struct.pack("<II", 1, FLAGS) + b"\0" * 16
@@ -59,16 +62,18 @@ def wrap_challenge(raw: bytes) -> bytes:
 
 
 def expected_auth(raw: bytes, pairs: list[tuple[int, bytes]], clock: int,
-                  server_flags: int = FLAGS) -> tuple[bytes, bytes]:
+                  server_flags: int = FLAGS, host: str | None = HOST) -> tuple[bytes, bytes]:
     response_key = mac(md4("Password".encode("utf-16le")), "USERDomain".encode("utf-16le"))
     if response_key.hex() != "0c868a403bfd7a93a3001ef22ef02e3f":
         raise AssertionError("NTLMv2 reference key known-answer mismatch")
     values = dict(pairs)
     timestamp = values.get(7, struct.pack("<Q", clock))
-    normalized = [(kind, struct.pack("<I", struct.unpack("<I", value)[0] | 2)
-                   if kind == 6 else value) for kind, value in pairs]
+    normalized = [(kind, struct.pack("<I", struct.unpack("<I", value)[0] & ~4 | 2)
+                   if kind == 6 else value) for kind, value in pairs if kind != 9]
     if 6 not in values:
         normalized.append((6, struct.pack("<I", 2)))
+    if host is not None:
+        normalized.append((9, f"cifs/{host}".encode("utf-16le")))
     target_info = b"".join(av(kind, value) for kind, value in normalized) + EOL
     blob = b"\x01\x01" + b"\0" * 6 + timestamp + NONCE + b"\0" * 4 + target_info + EOL
     proof = mac(response_key, CHALLENGE + blob)
@@ -87,33 +92,52 @@ def expected_auth(raw: bytes, pairs: list[tuple[int, bytes]], clock: int,
     return key, tlv(0xA1, tlv(0x30, tlv(0xA2, tlv(4, type3)) + tlv(0xA3, tlv(4, mic))))
 
 
+def fixture(token: bytes, clock: int, key: str, answer: str, host: str | bytes = HOST) -> str:
+    """One line for the probe. A rejection has the status in place of the key and "-" as
+    the answer."""
+    name = host.encode() if isinstance(host, str) else host
+    return f"{token.hex()} {clock} {name.hex() or '-'} {key} {answer}"
+
+
 def fixtures() -> list[tuple[str, str]]:
     cases: list[tuple[str, str]] = []
     names = [(1, COMPUTER), (2, DOMAIN)]
 
-    def good(label: str, pairs: list[tuple[int, bytes]], clock: int = 0x1122334455667788) -> None:
+    def good(label: str, pairs: list[tuple[int, bytes]], clock: int = 0x1122334455667788,
+             host: str = HOST) -> None:
         token, raw = challenge_token(b"".join(av(k, v) for k, v in pairs) + EOL)
-        key, expected = expected_auth(raw, pairs, clock)
-        cases.append((label, f"{token.hex()} {clock} {key.hex()} {expected.hex()}"))
+        key, expected = expected_auth(raw, pairs, clock, host=host)
+        cases.append((label, fixture(token, clock, key.hex(), expected.hex(), host)))
 
-    def bad(label: str, info: bytes, status: str = "-") -> None:
+    def bad(label: str, info: bytes, status: str = "-", host: str | bytes = HOST) -> None:
         token, _ = challenge_token(info)
-        cases.append((label, f"{token.hex()} 0 {status} -"))
+        cases.append((label, fixture(token, 0, status, "-", host)))
 
     baseline = names + [(7, bytes.fromhex("0807060504030201")), (6, struct.pack("<I", 2))]
-    good("known-answer", baseline)
-    if cases[0][1].split()[2] != "e711de05352dfa50de477e818cffec55":
-        raise AssertionError("session base key differs from existing known-answer vector")
+    good("known names", baseline)
+    _, raw = challenge_token(b"".join(av(k, v) for k, v in baseline) + EOL)
+    if expected_auth(raw, baseline, 0, host=None)[0].hex() != "e711de05352dfa50de477e818cffec55":
+        raise AssertionError("session base key differs from the known answer, which names no server")
     for order in itertools.permutations(baseline):
         good("permuted AV order", list(order))
     for value in (0, 1, 0x0102030405060708, 0xFFFFFFFFFFFFFFFF):
         good("server timestamp overrides clock", names + [(7, struct.pack("<Q", value))])
         good("absent timestamp uses clock and LMv2", names, value)
     for value in (0, 3, 0xFFFFFFFF, *(1 << bit for bit in range(32))):
-        good("preserve flags and set MIC bit", names + [(6, struct.pack("<I", value))])
+        good("preserve flags, set MIC bit, clear the bit of an untrusted target name",
+             names + [(6, struct.pack("<I", value))])
     for kind in (3, 4, 5, 9):
         good("optional Unicode name", names + [(kind, "名前😀".encode("utf-16le"))])
         good("empty optional name", names + [(kind, b"")])
+    # Only the client says for which server the logon is.
+    for name in (f"cifs/{HOST}", "cifs/other.example", "x" * 300):
+        for order in itertools.permutations(baseline[2:] + [(9, name.encode("utf-16le"))]):
+            good("the challenge's target name does not come back", names + list(order))
+            good("the challenge's target name does not come back", list(order) + names)
+    for host in ("x", "FILES", "127.0.0.1", "::1", "fe80::1%7", "名前😀", "a" * 255,
+                 "é" * 127, "名" * 85, "😀" * 63):
+        good("the client's target name", baseline, host=host)
+        good("the client's target name, flags added", names, host=host)
     # Samba 4.11 and 4.13 send an empty DNS name as one NUL. It goes back as
     # it came.
     for kind in (3, 4, 5):
@@ -126,9 +150,8 @@ def fixtures() -> list[tuple[str, str]]:
     for kind, value in ((8, b"\x11" * 48), (11, b"ab"), (0xFFFF, b"")):
         good("other AV passed through", names + [(kind, value)])
     # AUTHENTICATE tokens whose DER lengths run through 255 and 256.
-    for computer in (COMPUTER, "Serv".encode("utf-16le")):
-        for size in range(32):
-            good("DER length boundaries", [(1, computer), (2, DOMAIN), (8, b"\x11" * size)])
+    for size in range(64):
+        good("DER length boundaries", [(1, b"S\0"), (2, b"D\0"), (8, b"\x11" * size)], host="x")
     encoded_names = b"".join(av(k, v) for k, v in names)
     for kind in (1, 2, 3, 4, 5, 9):
         others = b"".join(av(k, v) for k, v in names if k != kind)
@@ -155,12 +178,19 @@ def fixtures() -> list[tuple[str, str]]:
     bad("nonempty terminator", encoded_names + av(0, b"x"), "Invalid_Encoding")
     bad("bytes after terminator", encoded_names + EOL + EOL, "Invalid_Encoding")
     bad("entry exceeds remaining bytes", encoded_names + struct.pack("<HH", 7, 65535) + EOL, "Invalid_Length")
-    # A TargetInfo that fits the challenge but not the AUTHENTICATE message.
-    bad("AUTHENTICATE message over 65,535 bytes", encoded_names + av(8, b"\x11" * 65350) + EOL,
-        "Resource_Limit")
+    # A TargetInfo that fits the challenge but not the AUTHENTICATE message, where it comes
+    # with the name of the wanted server. With the longest name it is over the limit alone.
+    for host in ("x", HOST, "a" * 255):
+        size = 65257 - 2 * len(host)
+        good("AUTHENTICATE message of 65,535 bytes", names + [(8, b"\x11" * size)], host=host)
+        for size in (size + 1, 65400):
+            bad("AUTHENTICATE message over 65,535 bytes",
+                encoded_names + av(8, b"\x11" * size) + EOL, "Resource_Limit", host)
     valid_info = b"".join(av(k, v) for k, v in baseline) + EOL
     for cut in range(len(valid_info)):
         bad("truncated AV list", valid_info[:cut])
+    for host in (b"", b"\0", b"a\0", b"\xff", b"a\x80", b"\xe5\x90", b"\xed\xa0\x80"):
+        bad("unusable host", valid_info, "Unsupported_Feature", host)
     return cases
 
 
@@ -172,16 +202,17 @@ def run_cases(cases: list[tuple[str, str]], label: str) -> None:
         print(result.stdout + result.stderr, file=sys.stderr)
         raise RuntimeError(f"NTLM {label} conformance failed; fixture ordering is deterministic")
     first = cases[0][1].split()
-    changed = bytearray.fromhex(first[3])
+    changed = bytearray.fromhex(first[4])
     changed[-1] ^= 1
-    wrong = " ".join(first[:3] + [changed.hex()])
-    false_reject = " ".join(first[:2] + ["-", "-"])
-    for corrupt_fixture in (wrong, false_reject):
+    wrong = " ".join(first[:4] + [changed.hex()])
+    other_host = " ".join(first[:2] + [HOST.upper().encode().hex()] + first[3:])
+    false_reject = " ".join(first[:3] + ["-", "-"])
+    for corrupt_fixture in (wrong, other_host, false_reject):
         check = subprocess.run([str(probe)], input=corrupt_fixture + "\n", text=True,
                                capture_output=True, timeout=30)
         if check.returncode == 0 or "raised PROGRAM_ERROR" not in check.stderr:
             raise RuntimeError("probe sensitivity check failed or could not execute")
-    print(f"PASS: {len(cases)} {label} fixtures, {2 * len(cases)} rebased cases; core/public agreement; two sensitivity checks")
+    print(f"PASS: {len(cases)} {label} fixtures, {2 * len(cases)} rebased cases; core/public agreement; three sensitivity checks")
 
 
 if __name__ == "__main__":

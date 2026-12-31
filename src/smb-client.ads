@@ -52,10 +52,19 @@ package SMB.Client is
       Signing : Signing_Policy := AES_CMAC_Only);
 
    --  Logs on with NTLMv2.
+   --
+   --  The logon says for which server it is meant: cifs/Service_Host, by
+   --  default the Host given to Connect. A Windows server can check that
+   --  (SmbServerNameHardeningLevel), so that nobody can pass on to it a logon
+   --  that was meant for another server. It then takes its own names and
+   --  addresses, but refuses an alias with STATUS_ACCESS_DENIED. When Host is
+   --  one, Service_Host is the server's real name, which must come from
+   --  somebody whom the caller trusts.
    procedure Authenticate
      (Client : in out Connection;
       User, Password : String;
-      Domain : String := "");
+      Domain : String := "";
+      Service_Host : String := "");
 
    --  Logs on with Kerberos, with a user name and a password of Realm, an
    --  Active Directory domain. Neither call falls back to the other.

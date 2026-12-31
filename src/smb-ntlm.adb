@@ -19,7 +19,7 @@ package body SMB.NTLM is
    end Negotiate_Token;
 
    function Authenticate
-     (User, Password, Domain : String;
+     (User, Password, Domain, Host : String;
       Nonce : SMB.Bytes;
       Server_Token : SMB.Bytes;
       Current_Filetime : SMB.QWord := 0) return Authentication_Result
@@ -32,17 +32,18 @@ package body SMB.NTLM is
       if User'Length > SMB.Core_Auth.Maximum_Credential_Bytes
         or else Password'Length > SMB.Core_Auth.Maximum_Credential_Bytes
         or else Domain'Length > SMB.Core_Auth.Maximum_Credential_Bytes
+        or else Host'Length > SMB.Core_Auth.Maximum_Host_Bytes
         or else Nonce'Length /= 8
       then
          raise SMB.Authentication_Error with
-           "NTLM credentials or nonce exceed supported bounds";
+           "NTLM credentials, host or nonce exceed supported bounds";
       end if;
       if Server_Token'Length > SMB.Core_Auth.Maximum_Security_Token then
          raise SMB.Authentication_Error with
            "SPNEGO token exceeds supported authentication resources";
       end if;
       SMB.Core_Auth.Authenticate
-        (User, Password, Domain, Nonce, Server_Token,
+        (User, Password, Domain, Host, Nonce, Server_Token,
          Current_Filetime, Buffer, Used, Key, Status);
       if Status /= SMB.Ok or else Used = 0 then
          if Status = SMB.Resource_Limit

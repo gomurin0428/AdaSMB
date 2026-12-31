@@ -201,7 +201,7 @@ Type 2 の有効な security buffer と AV pairs を bounds-check し、Unicode�
 NTLM、ESS、signing、target-info を要求します。server timestamp を
 優先して NTLMv2 blob に使い、その AV がある場合は LM response を全
 zero にします。timestamp がない場合だけ現在の FILETIME と callback
-nonce を使います。MsvAvFlags の MIC-present bit を保持/追加し、Type 1、
+nonce を使います。MsvAvFlags に MIC-present bit を立て、Type 1、
 Type 2、zero-MIC Type 3 全体で MIC を計算します。channel binding が
 非 zero の場合、値を捏造せず拒否します。KEY_EXCH/RC4、NTLMv1、LM 認証
 は提供しません。
@@ -214,6 +214,21 @@ MS-NLMP 2.2.2.1 は名前を NUL 終端しないと定めていますが、DNS �
 4.13.13 で確認しました。ソースによると、長さ 0 で送るようになったのは
 4.14.13 と 4.15.6 からです。
 
+Type 3 の target info には、接続先の名前（MsvAvTargetName、AvId 9）を必ず
+入れます。値は `cifs/` と `Service_Host`（既定は `Connect` に渡したホスト名）を
+つないだものです。サーバーがこれを確かめれば、別のサーバー宛てのログオンを
+中継されても受け入れずに済みます。どのサーバーに接続したいかを知っているのは
+クライアントだけなので、challenge に AvId 9 があっても、名前としての形を
+検査するだけで写しません。MsvAvFlags の 0x4（接続先の名前の出どころが信用
+できない）も消します。
+
+これを確かめる Windows サーバー（`SmbServerNameHardeningLevel` が 1 か 2）は、
+コンピューター名、`localhost`、自分の IP アドレスを、大文字と小文字を区別せずに
+受け入れます。それ以外の名前は STATUS_ACCESS_DENIED で拒否し、0x4 が立って
+いれば正しい名前でも拒否します。名前のないログオンを受け入れるのは 1 だけです。
+別名は、サーバーの `SrvAllowedServerNames` に登録すると受け入れます。以上は、
+ドメインに参加していない Windows 11 24H2 で確かめました。
+
 `NTLMSSP_REQUEST_TARGET` が解除されている場合、TargetName の長さ・最大長・
 オフセットは仕様に従って無視し、名前を読み取りません。設定されている場合は
 既存の境界・UTF-16 検査を行います。TargetInfo とその必須 AV 名の検査は
@@ -222,7 +237,8 @@ MS-NLMP 2.2.2.1 は名前を NUL 終端しないと定めていますが、DNS �
 公式仕様:
 
 * [MS-NLMP NTOWFv2 and session base key](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-nlmp/5e550938-91d4-459f-b67d-75d70009e3f3)
-* [MS-NLMP timestamp, LM response and MIC AV flag](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-nlmp/c0250a97-2940-40c7-82fb-20d208c71e96)
+* [MS-NLMP timestamp, LM response, MIC AV flag and target name](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-nlmp/c0250a97-2940-40c7-82fb-20d208c71e96)
+* [Windows: server SPN target name validation level](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/security-policy-settings/microsoft-network-server-server-spn-target-name-validation-level)
 * [MS-NLMP CHALLENGE_MESSAGE fields](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-nlmp/801a4681-8809-4be9-ab0d-61dcfe762786)
 
 ## Kerberos/SPNEGO

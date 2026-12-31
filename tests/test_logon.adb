@@ -11,7 +11,9 @@ package body Test_Logon is
      (Client : in out SMB.Client.Connection; User, Password : String) is
    begin
       if not Uses_Kerberos then
-         SMB.Client.Authenticate (Client, User, Password);
+         SMB.Client.Authenticate
+           (Client, User, Password,
+            Service_Host => Env ("SMB_TEST_SERVICE_HOST"));
       elsif Env ("SMB_TEST_KDC_PORT") = "" then
          SMB.Client.Authenticate_Kerberos
            (Client, User, Password, Env ("SMB_TEST_REALM"),

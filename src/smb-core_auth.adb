@@ -40,8 +40,13 @@ package body SMB.Core_Auth is
       16#A2#, 16#22#, 16#04#, 16#20#)  --  [2] mechToken, OCTET STRING
      & Type1;
 
+   --  "cifs/" in UTF-16LE
+   Service : constant SMB.Bytes (0 .. 9) :=
+     (Character'Pos ('c'), 0, Character'Pos ('i'), 0, Character'Pos ('f'), 0,
+      Character'Pos ('s'), 0, Character'Pos ('/'), 0);
+
    procedure Validate_Credentials
-     (User, Password, Domain : String;
+     (User, Password, Domain, Host : String;
       Status : out SMB.Core_Status)
    is
       Upper_User : String (1 .. Maximum_Credential_Bytes) :=
@@ -52,11 +57,12 @@ package body SMB.Core_Auth is
       if not Storage_Bounded (User, Maximum_Credential_Bytes)
         or else not Storage_Bounded (Password, Maximum_Credential_Bytes)
         or else not Storage_Bounded (Domain, Maximum_Credential_Bytes)
+        or else not Storage_Bounded (Host, Maximum_Host_Bytes)
       then
          Status := SMB.Resource_Limit;
          return;
       end if;
-      if User'Length = 0 then
+      if User'Length = 0 or else Host'Length = 0 then
          Status := SMB.Unsupported_Feature;
          return;
       end if;
@@ -78,6 +84,11 @@ package body SMB.Core_Auth is
          return;
       end if;
       SMB.Core_Text.UTF8_To_UTF16 (Domain, Encoded, Used, Status);
+      if Status /= SMB.Ok then
+         Status := SMB.Unsupported_Feature;
+         return;
+      end if;
+      SMB.Core_Text.UTF8_To_UTF16 (Host, Encoded, Used, Status);
       if Status /= SMB.Ok then
          Status := SMB.Unsupported_Feature;
       end if;
@@ -171,8 +182,13 @@ package body SMB.Core_Auth is
    function DER_Header_Size (Length : Natural) return Natural is
      (if Length < 128 then 2 elsif Length <= 16#FF# then 3 else 4);
 
+   --  The target information of the answer: Input, which is the challenge's,
+   --  with the flag for a MIC and with the name of the server that the
+   --  client wants. Only the client knows it, so what the challenge says
+   --  about that name is left out.
    procedure Process_Target_Info
      (Input : SMB.Bytes;
+      Host : String;
       Output : in out SMB.Bytes;
       Used : out Natural;
       Server_Time : out SMB.QWord;
@@ -180,6 +196,8 @@ package body SMB.Core_Auth is
       Status : out SMB.Core_Status)
    with Pre =>
      Storage_Bounded (Input, Maximum_Security_Token)
+     and then Host'Length > 0
+     and then Storage_Bounded (Host, Maximum_Host_Bytes)
      and then Storage_Bounded (Output, Maximum_Security_Token),
      Post => Used <= Output'Length
        and then (if Status /= SMB.Ok then Used = 0)
@@ -224,6 +242,7 @@ package body SMB.Core_Auth is
 
    procedure Process_Target_Info
      (Input : SMB.Bytes;
+      Host : String;
       Output : in out SMB.Bytes;
       Used : out Natural;
       Server_Time : out SMB.QWord;
@@ -293,6 +312,35 @@ package body SMB.Core_Auth is
               .. Input'First + (Start + Count - 1)),
             Status);
       end Append_Source;
+
+      --  MsvAvTargetName (MS-NLMP 2.2.2.1)
+      procedure Append_Target_Name
+      with Pre =>
+        Storage_Bounded (Host, Maximum_Host_Bytes)
+        and then Storage_Bounded (Output, Maximum_Security_Token)
+        and then Used <= Output'Length,
+        Post => Used <= Output'Length;
+
+      procedure Append_Target_Name is
+         Name : SMB.Bytes (0 .. 2 * Maximum_Host_Bytes - 1);
+         Name_Used : Natural;
+      begin
+         SMB.Core_Text.UTF8_To_UTF16 (Host, Name, Name_Used, Status);
+         if Status /= SMB.Ok then
+            Status := SMB.Unsupported_Feature;
+            return;
+         end if;
+         Append_Word (9);
+         if Status = SMB.Ok then
+            Append_Word (SMB.Word (Service'Length + Name_Used));
+         end if;
+         if Status = SMB.Ok then
+            Append_Data (Output, Used, Service, Status);
+         end if;
+         if Status = SMB.Ok then
+            Append_Data (Output, Used, Name (0 .. Name_Used - 1), Status);
+         end if;
+      end Append_Target_Name;
    begin
       Used := 0;
       Server_Time := 0;
@@ -335,17 +383,13 @@ package body SMB.Core_Auth is
                Status := SMB.Invalid_Encoding;
                return;
             end if;
-            if Used > Output'Length
-              or else (if Has_Flags then 4 else 12) > Output'Length - Used
-            then
-               Used := 0;
-               Status := SMB.Resource_Limit;
-               return;
-            end if;
             if not Has_Flags then
                Append_Word (6);
                if Status = SMB.Ok then Append_Word (4); end if;
                if Status = SMB.Ok then Append_DWord (2); end if;
+            end if;
+            if Status = SMB.Ok then
+               Append_Target_Name;
             end if;
             if Status = SMB.Ok then
                Append_Source (Position, 4);
@@ -398,7 +442,9 @@ package body SMB.Core_Auth is
             end if;
             if Id = 1 then Has_Computer := True; end if;
             if Id = 2 then Has_Domain := True; end if;
-            Append_Source (Position, 4 + Natural (Size_Word));
+            if Id /= 9 then
+               Append_Source (Position, 4 + Natural (Size_Word));
+            end if;
          elsif Id = 6 then
             if Size_Word /= 4 then
                Used := 0;
@@ -409,7 +455,12 @@ package body SMB.Core_Auth is
             if Status /= SMB.Ok then Used := 0; return; end if;
             Append_Word (Id);
             if Status = SMB.Ok then Append_Word (4); end if;
-            if Status = SMB.Ok then Append_DWord (Value or 2); end if;
+            --  Bit 1 says that the answer has a MIC, and bit 2 that the
+            --  target's name comes from an untrusted source, so that it does
+            --  not count.
+            if Status = SMB.Ok then
+               Append_DWord ((Value and not 4) or 2);
+            end if;
             Has_Flags := True;
          elsif Id = 7 then
             if Size_Word /= 8 then
@@ -747,7 +798,7 @@ package body SMB.Core_Auth is
    end Build_Negotiate_Token;
 
    procedure Authenticate_Challenge
-     (User, Password, Domain : String;
+     (User, Password, Domain, Host : String;
       Nonce : SMB.Bytes;
       Type2 : SMB.Bytes;
       Current_Filetime : SMB.QWord;
@@ -759,6 +810,8 @@ package body SMB.Core_Auth is
      Storage_Bounded (User, Maximum_Credential_Bytes)
      and then Storage_Bounded (Password, Maximum_Credential_Bytes)
      and then Storage_Bounded (Domain, Maximum_Credential_Bytes)
+     and then Storage_Bounded (Host, Maximum_Host_Bytes)
+     and then Host'Length > 0
      and then Storage_Bounded (Nonce, 8)
      and then Nonce'Length = 8
      and then Storage_Bounded (Type2, Maximum_Security_Token)
@@ -776,7 +829,7 @@ package body SMB.Core_Auth is
    --  Type2 is passed as a parameter (by reference) because SPARK does not
    --  allow renaming a slice whose bounds depend on variables.
    procedure Authenticate_Challenge
-     (User, Password, Domain : String;
+     (User, Password, Domain, Host : String;
       Nonce : SMB.Bytes;
       Type2 : SMB.Bytes;
       Current_Filetime : SMB.QWord;
@@ -870,7 +923,7 @@ package body SMB.Core_Auth is
            (Type2
               (Type2'First + Info_Offset
                .. Type2'First + (Info_Offset + Natural (Target_Len) - 1)),
-            Target_Info, Target_Info_Used,
+            Host, Target_Info, Target_Info_Used,
             Server_Time, Has_Timestamp, Read_Status);
          if Read_Status /= SMB.Ok then
             Status := Read_Status;
@@ -885,7 +938,7 @@ package body SMB.Core_Auth is
    end Authenticate_Challenge;
 
    procedure Authenticate
-     (User, Password, Domain : String;
+     (User, Password, Domain, Host : String;
       Nonce : SMB.Bytes;
       Server_Token : SMB.Bytes;
       Current_Filetime : SMB.QWord;
@@ -900,7 +953,7 @@ package body SMB.Core_Auth is
       Used := 0;
       Session_Key := (others => 0);
       Output := (others => 0);
-      if User'Length = 0 then
+      if User'Length = 0 or else Host'Length = 0 then
          Status := SMB.Unsupported_Feature;
          return;
       end if;
@@ -915,7 +968,7 @@ package body SMB.Core_Auth is
          return;
       end if;
       Authenticate_Challenge
-        (User, Password, Domain, Nonce,
+        (User, Password, Domain, Host, Nonce,
          Server_Token
            (Server_Token'First + Type2_Offset
             .. Server_Token'First + (Type2_Offset + Type2_Length - 1)),
