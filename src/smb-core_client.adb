@@ -2613,10 +2613,16 @@ is
                Output (Body_First .. Body_Last), Body_Used, Field_Status);
             Command := 9;
             if Field_Status = SMB.Ok then
-               pragma Assert
-                 (for all Index in 0 .. Amount - 1 =>
-                    Output (Body_First + 48 + Index) =
-                      Value.Buffer (Value.Completed + Index + 1));
+               declare
+                  --  Proved, and never run, as the next one: they read all
+                  --  of a WRITE's data, up to 960 KiB.
+                  pragma Assertion_Policy (Assert => Ignore);
+               begin
+                  pragma Assert
+                    (for all Index in 0 .. Amount - 1 =>
+                       Output (Body_First + 48 + Index) =
+                         Value.Buffer (Value.Completed + Index + 1));
+               end;
             end if;
          end if;
       end;
@@ -2627,11 +2633,15 @@ is
                 (Output'First + Header_Length + 8 + Byte_Index) =
                 SMB.Core_Wire.U64_Byte (Value.Position, Byte_Index));
          if Value.Kind = Write_Transfer then
-            pragma Assert
-              (for all Index in 0 .. Amount - 1 =>
-                 Output
-                   (Output'First + Header_Length + 48 + Index) =
-                 Value.Buffer (Value.Completed + Index + 1));
+            declare
+               pragma Assertion_Policy (Assert => Ignore);
+            begin
+               pragma Assert
+                 (for all Index in 0 .. Amount - 1 =>
+                    Output
+                      (Output'First + Header_Length + 48 + Index) =
+                    Value.Buffer (Value.Completed + Index + 1));
+            end;
          end if;
       end if;
       if Field_Status /= SMB.Ok or else Body_Used /= Body_Length then
@@ -2716,8 +2726,12 @@ is
         (for all Byte_Index in 0 .. 7 =>
            Output (Output'First + Header_Length + 8 + Byte_Index) =
              SMB.Core_Wire.U64_Byte (Value.Position, Byte_Index));
-      pragma Assert
-        (Transfer_Packet_Matches (Value, State, Output, Used));
+      declare
+         pragma Assertion_Policy (Assert => Ignore);  --  This reads it too.
+      begin
+         pragma Assert
+           (Transfer_Packet_Matches (Value, State, Output, Used));
+      end;
       pragma Assert
         (Transfer_Completed_Of (Value) =
            Old_Completed);
@@ -2902,14 +2916,19 @@ is
       pragma Assert (not SMB.Engine.Has_Validated_Response (State));
       pragma Assert (Value.Completed >= Old_Completed);
       pragma Assert (Value.Completed - Old_Completed = Info.Data_Length);
-      pragma Assert
-        (if SMB.Core_Wire.Encoded_U32 (Packet, 68) > 0 then
-           (for all Index in 0 ..
-              Natural (SMB.Core_Wire.Encoded_U32 (Packet, 68)) - 1 =>
-              Transfer_Byte_Of (Value, Old_Completed + Index) =
-                Packet
-                  (Packet'First + Natural (Packet (Packet'First + 66))
-                   + Index)));
+      declare
+         --  Proved, and never run: it reads all of a READ's data.
+         pragma Assertion_Policy (Assert => Ignore);
+      begin
+         pragma Assert
+           (if SMB.Core_Wire.Encoded_U32 (Packet, 68) > 0 then
+              (for all Index in 0 ..
+                 Natural (SMB.Core_Wire.Encoded_U32 (Packet, 68)) - 1 =>
+                 Transfer_Byte_Of (Value, Old_Completed + Index) =
+                   Packet
+                     (Packet'First + Natural (Packet (Packet'First + 66))
+                      + Index)));
+      end;
       Status := SMB.Ok;
    end Complete_Read;
 

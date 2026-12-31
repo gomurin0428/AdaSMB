@@ -268,7 +268,9 @@ Compiler run-time checks remain enabled in the project builds, and no proof
 assumption or check-suppression pragma is introduced. The library build checks
 the core's preconditions and the assertions in its code at run time, but not
 its postconditions, which GNATprove proves ([`contracts.adc`](../contracts.adc),
-from 0.5.0 on); the test programs compile the same sources with every contract
+from 0.5.0 on), nor the assertions that read a whole text (`Core_Text`) or all
+of a transfer's data (`Core_Client`), which are proved and never run in any
+build; the test programs compile the same sources with every contract
 checked, but for the postconditions whose specifications recurse, which
 are proved and never run: the whole-input postconditions of `Core_Text`'s
 two converters (`test_suite` checks them on every short input instead),

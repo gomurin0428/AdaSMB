@@ -4770,6 +4770,19 @@ out a check that no state which can be reached fails, as the comments there
 say: the one in `Inspect_Interim_Response` and those of the context in
 `SMB.Core_Client`, `SMB.Core_Query` and `SMB.Core_Resize`.
 
+## A transfer's data at run time (`SMB.Core_Client`, `SMB.Core_Transport`)
+
+The contracts are as before. Four assertions of `SMB.Core_Client` are no longer
+run, but proved all the same. In `SMB.Core_Transport` a loop over blocks of 64
+bytes comes before each of the two loops over bytes, with the same invariants.
+GNATprove 16.1.0 proved both units with nothing justified: the 1,517 checks of
+`SMB.Core_Client` in 25 minutes (Mac mini, M4) and the 200 of
+`SMB.Core_Transport` in 40 seconds (Windows).
+
+`test_suite` finds 33 of 48 single mistakes in the new loops. The other 15 only
+divide the work in another way (blocks of another length, fewer of them, or
+bytes copied twice) and change no result.
+
 ## GNATprove 16.1.0
 
 The proof moves from gnatprove 14.1.1 (with GNAT 14.2.1 and gprbuild 25.0.1)

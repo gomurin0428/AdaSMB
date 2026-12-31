@@ -778,6 +778,58 @@ procedure Test_Suite is
             and then Wire (5) = 16#A5# and then Wire (Wire'Last) = 16#A5#,
             "maximum frame includes its four-byte prefix");
       end;
+      --  Both directions copy blocks of 64 bytes, then the rest.
+      declare
+         type Length_List is array (Positive range <>) of Natural;
+         function Pattern (I : Natural) return SMB.Byte is
+           (SMB.Byte (I mod 251));
+      begin
+         for Length of Length_List'(1, 63, 64, 65, 127, 128, 129, 1_000) loop
+            declare
+               subtype Offset is Ada.Streams.Stream_Element_Offset;
+               Data : SMB.Bytes (3 .. 2 + Length);
+               Wire : Ada.Streams.Stream_Element_Array
+                 (2 .. 5 + Offset (Length));
+            begin
+               for I in 0 .. Length - 1 loop
+                  Data (3 + I) := Pattern (I);
+               end loop;
+               SMB.Core_Transport.Build_Frame (Data, Wire, Status);
+               Assert
+                 (Status = (if Length < 64 then SMB.Invalid_Length else SMB.Ok)
+                  and then
+                    (for all I in 0 .. Length - 1 =>
+                       Wire (6 + Offset (I)) =
+                         (if Length < 64 then 0
+                          else Ada.Streams.Stream_Element (Pattern (I)))),
+                  "every byte of a frame of" & Length'Image);
+               for I in 0 .. Length - 1 loop
+                  Wire (6 + Offset (I)) :=
+                    Ada.Streams.Stream_Element (Pattern (I));
+               end loop;
+               for Start of Length_List'(0, 1, 64, 70) loop
+                  declare
+                     Into : SMB.Bytes (4 .. 4 + Start + Length) :=
+                       (others => 16#EE#);
+                     At_Byte : Natural := Start;
+                  begin
+                     SMB.Core_Transport.Receive_Chunk
+                       (Wire (6 .. Wire'Last), Wire'Last, Into, At_Byte,
+                        Status);
+                     Assert
+                       (Status = SMB.Ok and then At_Byte = Start + Length
+                        and then
+                          (for all I in Into'Range =>
+                             Into (I) =
+                               (if I - 4 in Start .. Start + Length - 1
+                                then Pattern (I - 4 - Start) else 16#EE#)),
+                        "every byte received of" & Length'Image & " at"
+                        & Start'Image);
+                  end;
+               end loop;
+            end;
+         end loop;
+      end;
 
       SMB.Core_Transport.Receive_Chunk (Chunk, 8, Buffer, Position, Status);
       Assert
