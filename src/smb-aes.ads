@@ -10,8 +10,8 @@ with Interfaces;
 --  That is a coding rule, not a proved property: the proof covers run-time
 --  safety, and the known-answer and differential tests cover the results.
 --
---  Four blocks take about as long as one. A mode that knows its blocks
---  beforehand, as counter mode does, uses Encrypt_Four.
+--  Four blocks take less than twice as long as one. A mode that knows its
+--  blocks beforehand, as counter mode does, uses Encrypt_Four.
 package SMB.AES is
    pragma SPARK_Mode (On);
 

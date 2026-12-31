@@ -159,10 +159,9 @@ cipher backwards, so there is no decryption.
   chain. `tests/aes_conformance.py` (`make aes-test`) compares 1,287 cases
   with Python's `cryptography` through `crypto_probe` (record type `A`),
   with three sensitivity checks.
-* The CI changed-line mutation run found two equivalent survivors. The
-  substituted word in `Expand_Key` is a four-byte array, so its loop bound
-  is checked. The two `(others => 0)` initializers in `Expand_Key` stay
-  marked as equivalent.
+* The CI changed-line mutation run found two equivalent survivors. The code
+  of one is gone since #191. Because of the other, the substituted word in
+  `Expand_Key` is a four-byte array, so that its loop bound is checked.
 
 ## AES-128-CMAC (#114)
 
@@ -178,8 +177,10 @@ about 5 seconds.
 Decisions worth keeping for phase 3:
 
 * The engine keeps the raw 16-byte signing key, and each message calls
-  `Start` with it. No prepared key is cached: the per-message cost is two
-  AES blocks, and the engine's key contracts stay as they are.
+  `Start` with it. No prepared key is cached: beside its own blocks a
+  message costs one key expansion and one AES block, together less than half
+  of what they took before #191, and the engine's key contracts stay as they
+  are.
 * `Core_Wire.Verify_Signature` can feed the header (48 bytes), a zero
   signature and the rest, as it does for HMAC-SHA256; the `Update`
   preconditions discharge the same way.
@@ -466,7 +467,7 @@ Decisions worth keeping for phase 4:
   three from Microsoft's four A.2 messages.
 * Each call expands the key, as `SMB.AES.CMAC.MAC` does. A message costs one
   key expansion and two AES blocks per 16 bytes, of which one comes from a
-  group of four since #191: a third to a half more than CMAC's time.
+  group of four since #191: a quarter to a half more than CMAC's time.
 * `Open` returns `Authentic`, not a status. Phase 4 maps a rejected message
   to its own error and must not use `Data` then.
 * Passing the nonce, the associated data, the tag and `Data` as slices of
@@ -521,10 +522,11 @@ maintainer decided to make AES faster first.
   Decryption uses the same circuit between two inverse affine steps.
 * A key schedule holds the round keys in the same form, each of them for all
   four blocks: 968 bytes instead of 244.
-* `Encrypt_Four` takes about as long as `Encrypt`, which leaves three of the
-  four places empty. GCM and CCM take their key stream from it, and the first
-  group includes the counter block that masks the tag. CMAC and CCM's CBC-MAC
-  need the last block's result for the next one and cannot use it.
+* `Encrypt_Four` takes less than twice as long as `Encrypt`, which leaves
+  three of the four places empty; at `-O2` it is a fifth more. GCM and CCM
+  take their key stream from it, and the first group includes the counter
+  block that masks the tag. CMAC and CCM's CBC-MAC need the last block's
+  result for the next one and cannot use it.
 * Milliseconds for 960 KiB, on Windows with GNAT 16.1.0:
 
   | | default build | before | `-O2` | before |
@@ -2308,7 +2310,8 @@ opens a received one. It is a stateless SPARK unit, like
   loop serves both lengths: every Nk-th word takes SubWord (RotWord) and a
   round constant, and with AES-256 the word halfway between takes SubWord.
   The branches depend on the key's length, not its bytes. `Key_Schedule`
-  holds 240 bytes and the round count; `Ready` is a count of 10 or 14.
+  holds the round keys (960 bytes since #191, 240 before) and the round
+  count; `Ready` is a count of 10 or 14.
 * `SMB.AES.CCM` and `SMB.AES.GCM` take `Key : SMB.Bytes` with the same
   length precondition; their bodies were already independent of the key
   length. CMAC keeps `Key_128`: 3.1.1 signing is AES-128-CMAC under every

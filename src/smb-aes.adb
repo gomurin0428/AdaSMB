@@ -79,18 +79,18 @@ package body SMB.AES is
    procedure Transpose (State : in out Planes)
      with Post => True
    is
-      Odd_Bits : constant U64 := 16#5555_5555_5555_5555#;
-      Odd_Pairs : constant U64 := 16#3333_3333_3333_3333#;
+      Low_Bits : constant U64 := 16#5555_5555_5555_5555#;
+      Low_Pairs : constant U64 := 16#3333_3333_3333_3333#;
       Low_Halves : constant U64 := 16#0F0F_0F0F_0F0F_0F0F#;
    begin
-      Swap_Bits (State, 0, 1, Odd_Bits, 1);
-      Swap_Bits (State, 2, 3, Odd_Bits, 1);
-      Swap_Bits (State, 4, 5, Odd_Bits, 1);
-      Swap_Bits (State, 6, 7, Odd_Bits, 1);
-      Swap_Bits (State, 0, 2, Odd_Pairs, 2);
-      Swap_Bits (State, 1, 3, Odd_Pairs, 2);
-      Swap_Bits (State, 4, 6, Odd_Pairs, 2);
-      Swap_Bits (State, 5, 7, Odd_Pairs, 2);
+      Swap_Bits (State, 0, 1, Low_Bits, 1);
+      Swap_Bits (State, 2, 3, Low_Bits, 1);
+      Swap_Bits (State, 4, 5, Low_Bits, 1);
+      Swap_Bits (State, 6, 7, Low_Bits, 1);
+      Swap_Bits (State, 0, 2, Low_Pairs, 2);
+      Swap_Bits (State, 1, 3, Low_Pairs, 2);
+      Swap_Bits (State, 4, 6, Low_Pairs, 2);
+      Swap_Bits (State, 5, 7, Low_Pairs, 2);
       Swap_Bits (State, 0, 4, Low_Halves, 4);
       Swap_Bits (State, 1, 5, Low_Halves, 4);
       Swap_Bits (State, 2, 6, Low_Halves, 4);
@@ -252,9 +252,8 @@ package body SMB.AES is
       State (2) := State (2) xor All_Ones;
    end Inverse_Affine;
 
-   --  The S-box is an inversion in GF(2^8), then the affine step. Without
-   --  that step before and after it, it is the inversion of the bytes that
-   --  the affine step had made: the inverse S-box.
+   --  The S-box is the inversion in GF(2^8), then the affine step. Undoing
+   --  the affine step before it and after it leaves the inverse S-box.
    procedure Inverse_Sub_Bytes (State : in out Planes)
      with Post => True
    is

@@ -4665,8 +4665,9 @@ gnatprove -P proof.gpr -u smb-aes.adb smb-aes-cmac.adb smb-aes-ccm.adb smb-aes-g
 
 GNATprove 16.1.0 on Windows proved all **835 checks** of the six units in 106
 seconds, with nothing justified and no `pragma Assume`. No check of the AES
-units took more than 0.1 seconds or 913 steps. Before, `smb-aes.adb` took 8.5
-minutes on the Mac, and its hardest check 14 seconds: the range check where the
+units took more than 0.1 seconds or 913 steps. Before, `smb-aes.adb` and
+`smb-kerberos_crypto.adb` alone took 88 seconds there. On the Mac `smb-aes.adb`
+took 8.5 minutes, and its hardest check 14 seconds: the range check where the
 S-box put bit planes back into bytes, which the new code does not have.
 
 * `aes_conformance.py` has the same 2,701 fixtures. For each of them
