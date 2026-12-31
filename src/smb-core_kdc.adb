@@ -86,6 +86,7 @@ package body SMB.Core_KDC is
       Item.Answer_Size := 0;
       Item.Reply := (others => <>);
       Item.Shown_Realm := DER.Missing;
+      pragma Inspection_Point (Item);  --  or -O2 may drop the wipe
    end Erase;
 
    --  Sets a key to zero that nobody needs any more. (Present => False)
@@ -95,6 +96,7 @@ package body SMB.Core_KDC is
    is
    begin
       Key := (Present => True, Key => No_Key);
+      pragma Inspection_Point (Key);  --  or -O2 may drop the wipe
    end Erase;
 
    --  Copies Text to Value if it fits and is UTF-8 without a NUL, otherwise

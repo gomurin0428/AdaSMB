@@ -462,33 +462,34 @@ does not make the above bodies formally verified.
   trusted. A finite resource bound does not guarantee allocation will succeed.
 * Stack usage is outside GNATprove's scope. `make stack-check` sums the largest
   static frame chain below each public `SMB.Client` subprogram from GCC
-  call-graph data (GNAT runtime frames and the indirect entropy callback are not
-  counted) and enforces 256 KiB per call (the largest is `Authenticate` at
-  about 230 KiB), both for the library build and for the build that checks
-  every contract at run time (`-XADASMB_CONTRACT_CHECKS=all`). `Core_Auth` writes
-  the SPNEGO wrapping and the NTLMv2 blob in place and computes HMAC-MD5 over
-  the challenge, the blob and the Type1/Type2/Type3 messages incrementally, so
-  no stack frame on the NTLM path grows with the server's challenge or target
-  information. Postconditions keep pre-state values as
-  `F (State)'Old` rather than `F (State'Old)`, so the runtime check stores a
-  function result instead of a copy of the whole engine state; only two-state
-  relations and `State = State'Old` copy it. The check also rejects
-  runtime-sized frames in `SMB.Client` and `SMB.Transport` other than those
-  sized by host, path, name or exception-message strings: frame-, packet-,
-  transfer-, request- and directory-sized buffers there are heap-allocated and
-  held by `SMB.Heap_Owner` owners, which free them on every exit path, the
-  directory listing result is built on the secondary stack, and sockets are
-  read in 16-KiB chunks. The secondary stack (unconstrained function results
-  such as received frames and directory listings) is not counted; on the
-  native GNAT 14.2 runtime it grows from the heap, and a 100,000-entry listing
-  (about 3.2 MB) returned this way succeeded in a task with a 256-KiB stack. SHA-256 and
-  HMAC-SHA256 absorb input in 64-byte blocks, and `Core_Wire.Verify_Signature`
-  feeds the response to an incremental HMAC in three pieces (before, zeroed,
-  after the signature field) instead of copying it; the check also requires
-  those frames, the MD5/HMAC-MD5 frames and `Core_Auth.Authenticate`,
-  `Process_Target_Info` and `Build_Type3` to stay fixed-size, because the peer
-  chooses those lengths (for responses, before the signature is known to be
-  valid).
+  call-graph data (GNAT runtime frames and the indirect entropy callback are
+  not counted) and enforces 256 KiB per call (the largest is `Authenticate` at
+  about 225 KiB), both for the library build and for the build that checks
+  every contract at run time (`-XADASMB_CONTRACT_CHECKS=all`), the latter
+  without inlining. `Core_Auth` writes the SPNEGO wrapping and the NTLMv2 blob
+  in place and computes HMAC-MD5 over the challenge, the blob and the
+  Type1/Type2/Type3 messages incrementally, so no stack frame on the NTLM path
+  grows with the server's challenge or target information. Postconditions keep
+  pre-state values as `F (State)'Old` rather than `F (State'Old)`, so the
+  runtime check stores a function result instead of a copy of the whole engine
+  state; only two-state relations and `State = State'Old` copy it. In a build
+  without inlining, which shows each subprogram's own frame, the check also
+  rejects runtime-sized frames in `SMB.Client` and `SMB.Transport` other than
+  those sized by host, path, name or exception-message strings: frame-,
+  packet-, transfer-, request- and directory-sized buffers there are
+  heap-allocated and held by `SMB.Heap_Owner` owners, which free them on every
+  exit path, the directory listing result is built on the secondary stack, and
+  sockets are read in 16-KiB chunks. The secondary stack (unconstrained
+  function results such as received frames and directory listings) is not
+  counted; on the native GNAT 14.2 runtime it grows from the heap, and a
+  100,000-entry listing (about 3.2 MB) returned this way succeeded in a task
+  with a 256-KiB stack. SHA-256 and HMAC-SHA256 absorb input in 64-byte blocks,
+  and `Core_Wire.Verify_Signature` feeds the response to an incremental HMAC in
+  three pieces (before, zeroed, after the signature field) instead of copying
+  it; the check also requires those frames, the MD5/HMAC-MD5 frames and
+  `Core_Auth.Authenticate`, `Process_Target_Info` and `Build_Type3` to stay
+  fixed-size, because the peer chooses those lengths (for responses, before the
+  signature is known to be valid).
 * An entire read/write API operation is capped at 1 MiB, each wire READ or
   WRITE at 960 KiB, the credits counted at 8,192, encoded names at 65,534 bytes, open handles at 256, directory pages at
   4,096 and directory entries at 100,000. Exhaustion is reported, not wrapped.
@@ -497,7 +498,13 @@ does not make the above bodies formally verified.
   budget. Timeout/backpressure behavior is tested, not proved.
 * Cryptographic hardness, generated machine code's timing/side-channel resistance,
   secure key erasure, FIPS certification, complete SMB conformance, all servers
-  and all Windows versions/configurations are not established.
+  and all Windows versions/configurations are not established. Where the code
+  sets a key or a password to zero that nothing reads any more, a
+  `pragma Inspection_Point` keeps the optimizer from dropping that. Not every
+  secret is cleared: `Core_Auth.Authenticate` leaves the password in UTF-16 and
+  the keys that it derives on the stack, and the one-shot operations on AES
+  (`MAC`, `Seal`, `Open`) leave their key schedule there. Nothing clears the
+  copies that the compiler makes in registers and stack frames.
 * The SET_INFO coordinator proves bounded disposition/rename body construction,
   signed command-17 request framing, validated response correlation and
   single-use receipt consumption while preserving validated file/directory

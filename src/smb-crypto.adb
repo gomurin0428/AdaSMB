@@ -1958,6 +1958,7 @@ package body SMB.Crypto is
            (H => (others => 0), Block => (others => 0), Used => 0, Total => 0),
          Outer_Pad => (others => 0),
          Length => 0);
+      pragma Inspection_Point (Context);  --  or -O2 may drop the wipe
    end HMAC_MD5_Finish;
 
    function HMAC_MD5 (Key, Message : SMB.Bytes) return Digest_128 is
@@ -2019,6 +2020,7 @@ package body SMB.Crypto is
            (H => (others => 0), Block => (others => 0), Used => 0, Total => 0),
          Outer_Pad => (others => 0),
          Length => 0);
+      pragma Inspection_Point (Context);  --  or -O2 may drop the wipe
    end HMAC_SHA256_Finish;
 
    function HMAC_SHA256 (Key, Message : SMB.Bytes) return Digest_256 is

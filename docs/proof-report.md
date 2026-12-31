@@ -4384,12 +4384,12 @@ restarted and reused contexts, and a chain over every length from 0 to 300.
 each one-shot at four lower bounds (0, 7, one ending just below
 `Natural'Last` and one ending at it) and in incremental pieces at the first
 three, with five sensitivity checks. Deepest static call chains on macOS
-arm64 in the default build, counting the `-gnata` wrapper frames: `MAC`
+arm64 at `-O0`, counting the `-gnata` wrapper frames: `MAC`
 1,488 bytes, `Update` 1,184, `Start` 1,168, `Finish` 1,152. `MAC` and
 `Update` must keep static frames in the stack check. A changed-line
 AdaMutant run left no surviving mutant and marks none. A 64 KiB message
-takes about 58 ms in the default unoptimized build and 20 ms at `-O2`,
-bounded by the AES block function.
+takes about 58 ms at `-O0` and 20 ms at `-O2`, bounded by the AES block
+function.
 
 ## SMB 3.1.1 key derivation (`SMB.KDF`)
 
@@ -4688,18 +4688,37 @@ S-box put bit planes back into bytes, which the new code does not have.
   comparisons found all but three, which change no result. One numbers the
   columns differently, on the way in and on the way out. The other two only
   touch the places that `Decrypt` leaves empty.
-* The deepest static call chains on Windows in the default build: `Encrypt`
-  1,184 bytes (704 before), `Expand_Key` 1,536 (944), `CMAC.MAC` 2,784 (1,472),
-  `GCM.Open` 3,200 (1,728), `CCM.Open` 3,168 (1,904). Of the public calls only
+* The deepest static call chains on Windows at `-O0`: `Encrypt` 1,184 bytes
+  (704 before), `Expand_Key` 1,536 (944), `CMAC.MAC` 2,784 (1,472), `GCM.Open`
+  3,200 (1,728), `CCM.Open` 3,168 (1,904). Of the public calls only
   `Authenticate_Kerberos` needs more than before, 73,328 bytes instead of
   72,016.
 * Milliseconds for 960 KiB on Windows with GNAT 16.1.0, the least of five runs:
 
-  | | default build | before | `-O2` | before |
+  | | `-O0` | before | `-O2` | before |
   | --- | --- | --- | --- | --- |
   | CMAC | 60 | 682 | 19 | 424 |
   | GCM | 47 | 710 | 14 | 422 |
   | CCM | 88 | 1,359 | 24 | 834 |
+
+## The wipes in the `-O2` build (`pragma Inspection_Point`)
+
+`smb.gpr` compiles with `-O2` now, and GCC drops an assignment that nothing
+reads. So the nine procedures that clear a secret in a parameter or a local
+variable end with a `pragma Inspection_Point` for what they cleared: `Finish`
+in `SMB.AES.CMAC` and `SMB.AES.GCM`, `HMAC_MD5_Finish` and
+`HMAC_SHA256_Finish`, `Clear_Output` in `SMB.Core_Client`, and the `Erase`
+procedures of `SMB.Core_Logon`, `SMB.Core_KDC` (two) and `SMB.Client`. The
+pragma adds no check. GNATprove 16.1.0 on Windows proved the units again, with
+nothing justified and no `pragma Assume`: the 532 checks of `smb-aes-cmac`,
+`smb-aes-gcm`, `smb-core_logon` and `smb-core_kdc` in 155 seconds, and the
+2,470 of `smb-crypto` and `smb-core_client` in half an hour (`SMB.Client` is
+not SPARK).
+
+The proof is about the source. That the machine code clears these objects was
+read in the disassembly, and that it still takes no branch and no address from
+a secret was seen by running it step by step; the handover says with which
+compilers.
 
 ## GNATprove 16.1.0
 
@@ -4833,9 +4852,9 @@ Adata flag of `16#41#`, which `16#3B# or` absorbs. `Nonce_Block` is now one
 aggregate with a precondition that bounds the value, and B0's two flags
 bytes are separate constants. `Seal` and `Open` are on the stack check's
 list of static frames; their deepest static chains are 1,840 and 2,064
-bytes, down through `Absorb_AAD` into AES's S-box. Sealing 64 KiB takes
-about 109 ms in the default unoptimized build and 37 ms at `-O2`, twice
-AES-CMAC's time: two AES blocks per 16 bytes.
+bytes, down through `Absorb_AAD` into AES's S-box. Sealing 64 KiB takes about
+109 ms at `-O0` and 37 ms at `-O2`, twice AES-CMAC's time: two AES blocks per
+16 bytes.
 
 ## AES-128-GCM (`SMB.AES.GCM`)
 
@@ -4883,9 +4902,8 @@ rejection checks; CCM's 487 fixtures still pass through it.
 An AdaMutant run on `smb-aes-gcm.adb` detected all 188 mutants (three more
 did not compile) and marks none. `Seal` and `Open` are on the stack check's
 list of static frames; their deepest static chains are 1,632 and 1,856
-bytes. Sealing 64 KiB takes about 56 ms in the default unoptimized build
-and 18 ms at `-O2`, half of CCM's time: one AES block per 16 bytes, plus a
-128-step multiplication.
+bytes. Sealing 64 KiB takes about 56 ms at `-O0` and 18 ms at `-O2`, half of
+CCM's time: one AES block per 16 bytes, plus a 128-step multiplication.
 
 ## SMB 3.1.1 negotiate contexts (`SMB.Core_Negotiate`)
 

@@ -392,8 +392,8 @@ Existing calls do not change.
   logon ends there. A DNS name belongs to one domain.
 * What the KDC and the server send is parsed with bounds: 128 KiB for a
   message from the KDC, 65,535 bytes for a token.
-* The password, the keys and the plain text of tickets are wiped, as the
-  NTLMv2 secrets are. Copies that the compiler makes stay on the stack.
+* The password, the keys and the plain text of tickets are wiped. Copies that
+  the compiler makes stay on the stack.
 
 ## Testing
 

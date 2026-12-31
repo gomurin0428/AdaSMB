@@ -128,12 +128,16 @@ check: stack-check
 	$(GPRBUILD) -p -P smb_example.gpr -cargs:Ada -gnatwe
 	$(PYTHON) tests/check_sources.py
 
-# The library build, then the build that checks every contract at run time
-# (contracts.adc), whose postconditions keep copies of their 'Old values.
+# The budget of the library build, then the frames of single subprograms,
+# which inlining would merge. The third build checks every contract at run
+# time (contracts.adc), and its postconditions keep copies of their 'Old
+# values.
 stack-check:
 	$(GPRBUILD) -p -P smb.gpr --subdirs=stack-usage -cargs:Ada -fcallgraph-info=su
-	$(PYTHON) tests/check_stack_usage.py build/obj/stack-usage
-	$(GPRBUILD) -p -P smb.gpr -XADASMB_CONTRACT_CHECKS=all --subdirs=stack-usage-all -cargs:Ada -fcallgraph-info=su
+	$(PYTHON) tests/check_stack_usage.py --budget build/obj/stack-usage
+	$(GPRBUILD) -p -P smb.gpr --subdirs=stack-usage-frames -cargs:Ada -fcallgraph-info=su -fno-inline
+	$(PYTHON) tests/check_stack_usage.py build/obj/stack-usage-frames
+	$(GPRBUILD) -p -P smb.gpr -XADASMB_CONTRACT_CHECKS=all --subdirs=stack-usage-all -cargs:Ada -fcallgraph-info=su -fno-inline
 	$(PYTHON) tests/check_stack_usage.py --all-contracts build/obj/stack-usage-all
 
 # With PROOF_CACHE, the whole project is proved into the cache first, so that
