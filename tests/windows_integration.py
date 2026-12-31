@@ -176,6 +176,18 @@ def ksetup(command: str, *arguments: str) -> None:
         raise RuntimeError(f"ksetup {command} failed: {code}")
 
 
+def restart_server() -> None:
+    """Restart-Service misses that the server has stopped if something else starts it
+    again at once, and then fails. That happened in CI."""
+    for last_try in (False, False, True):
+        try:
+            powershell("Restart-Service LanmanServer -Force")
+            return
+        except subprocess.CalledProcessError:
+            if last_try:
+                raise
+
+
 class Tickets:
     """Tickets that the server takes from now on, without a domain.
 
@@ -190,7 +202,7 @@ class Tickets:
         ksetup("/setmachpassword", password)
         ksetup("/setrealm", REALM)
         ksetup("/mapuser", "*", "*")
-        powershell("Restart-Service LanmanServer -Force")
+        restart_server()
         name = os.environ["COMPUTERNAME"].lower()
         salt = f"{workgroup.upper()}host{name}.{workgroup.lower()}"
         self.key = string_to_key(password.encode(), salt.encode(), 4_096, 32)
