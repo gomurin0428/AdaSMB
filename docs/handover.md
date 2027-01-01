@@ -142,6 +142,7 @@ of date.
 | after 0.6.0 | Several requests in flight, phase 3: the engine keeps up to 32 READs and WRITEs that wait for their answers | merged (#202) |
 | after 0.6.0 | Several requests in flight, phase 4: the parts of a call, and single READs and WRITEs from and into the caller's data | merged (#203) |
 | after 0.6.0 | Several requests in flight, phase 5: `Read` and `Write` use them, for data of any length | merged (#204) |
+| after 0.6.0 | Several requests in flight, phase 6: Windows Server with few credits, and the speed measured again | merged (#205) |
 
 * Mutation testing: [AdaMutant](https://github.com/gomurin0428/AdaMutant)
   came in with #103. The first full run over `src/*.adb` was triaged in
@@ -903,6 +904,21 @@ Phase 5 of [pipelining-design.md](pipelining-design.md).
   The integration client reads and writes up to 64 MiB in one call against Samba
   and Windows.
 
+## Several requests in flight: Windows Server and the speed (#205)
+
+Phase 6 of [pipelining-design.md](pipelining-design.md), the last one.
+
+* `tests/windows_integration.py` lets the server of the CI runner (Windows
+  Server 2025) grant a client at most 16 credits (`Smb2CreditsMax`) for two
+  runs, one over SMB 2.1 and one encrypted over 3.1.1. A request of 960 KiB
+  costs 15 credits, so only one of them can be under way then. The server
+  follows a change of its limits only after a restart, so the integration
+  client checks that it has no more than it should (`SMB_TEST_MAX_CREDITS`).
+  Programs cannot ask for that number. `SMB.Client.Current_Credits` in `tests/`
+  is for the client only.
+* SMB 3.1.1 without encryption is still tried only with Samba, because a
+  Windows server always chooses a cipher if the client offers one.
+
 ## SMB 3.1.1 negotiate contexts (#120)
 
 `SMB.Core_Negotiate` (`src/smb-core_negotiate.ads`, `.adb`) is the first
@@ -1125,11 +1141,9 @@ opens a received one. It is a stateless SPARK unit, like
   (DCE/RPC), then the remaining file operations (times and attributes,
   locks, leases, change notification, ACLs, streams, reparse points,
   server-side copy) and durable handles. Since 2026-12-30 they come before
-  the rest of Platinum. The maintainer approved the design of the first on
-  2027-01-01: [pipelining-design.md](pipelining-design.md). Its phases 2 to 5
-  are merged: the credits (#201), the engine (#202), the parts of a call
-  (#203), and `Read` and `Write` (#204). Next is phase 6: Windows Server, and
-  the speed measured again.
+  the rest of Platinum. The first is done as
+  [pipelining-design.md](pipelining-design.md) planned it (#200 to #205).
+  Several shares per connection come next and need a design first.
 * SPARK Platinum ([platinum-design.md](platinum-design.md)), whose
   decisions the maintainer approved on 2026-11-18: phase 2 is merged
   (#149); phase 3 (the SMB2 messages) started with the header (#150) and

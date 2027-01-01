@@ -8,6 +8,7 @@ with Ada.Unchecked_Deallocation;
 with Authentication_Test_Support;
 with SMB;
 with SMB.Client;
+with SMB.Client.Current_Credits;
 with SMB.Core_Auth;
 with SMB.Core_Negotiate;
 with SMB.Engine;
@@ -232,6 +233,19 @@ begin
                Free (Back);
             end;
          end loop;
+         --  No request is in flight now, so these are all that the client has.
+         --  SMB_TEST_MAX_CREDITS is the limit of a server that grants few.
+         declare
+            Credits : constant Natural := SMB.Client.Current_Credits (Client);
+         begin
+            Ada.Text_IO.Put_Line
+              ("Credits after the long transfers:" & Natural'Image (Credits));
+            if Ada.Environment_Variables.Exists ("SMB_TEST_MAX_CREDITS") then
+               Assert
+                 (Credits <= Natural'Value (Env ("SMB_TEST_MAX_CREDITS")),
+                  "the server has granted more credits than its limit");
+            end if;
+         end;
       end Check_Long_Transfers;
 
       procedure Check_Handle_Capacity (Depth : Positive) is

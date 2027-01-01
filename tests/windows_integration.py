@@ -10,10 +10,11 @@ AES-GMAC signing allowed, then with the server requiring encryption and
 allowing only one cipher, AES-128-GCM, AES-128-CCM, AES-256-GCM and
 AES-256-CCM in turn, where the client must report that cipher. Every run
 that does not allow AES-GMAC must report AES-CMAC signing. One more run is
-over SMB 2.1. For all but the first the server is set to require NTLM signing,
-as Windows servers will by default from May 2027 (KB5135557), and SMB signing,
-whatever its default is. It has to take encrypted requests, which are not signed
-as well, all the same.
+over SMB 2.1. Two runs, over SMB 2.1 and encrypted over 3.1.1, are with a server
+that lets a client have 16 credits at most. For all but the first the server is
+set to require NTLM signing, as Windows servers will by default from May 2027
+(KB5135557), and SMB signing, whatever its default is. It has to take encrypted
+requests, which are not signed as well, all the same.
 
 After that the server checks for which server a logon is meant
 (SmbServerNameHardeningLevel). kerberos_client logs on with NTLM for two of the
@@ -244,6 +245,21 @@ def configure(settings: str) -> None:
     powershell(f"Set-SmbServerConfiguration {settings} -Force")
 
 
+def credit_limits() -> tuple[int, int]:
+    low, high = powershell_output(
+        "$c = Get-SmbServerConfiguration; $c.Smb2CreditsMin; $c.Smb2CreditsMax").split()
+    return int(low), int(high)
+
+
+def limit_credits(low: int, high: int) -> None:
+    """How many credits the server lets a client have. It follows a change only after
+    a restart."""
+    configure(f"-Smb2CreditsMin {low} -Smb2CreditsMax {high}")
+    restart_server()
+    if credit_limits() != (low, high):
+        raise RuntimeError(f"the server's limits for credits are {credit_limits()}")
+
+
 def cleanup(steps: list[str]) -> None:
     """Run every step, even after one fails, then report the failures."""
     failed = []
@@ -285,7 +301,9 @@ def main() -> int:
         print("windows_integration: needs an SMB server with the Smb2DialectMax setting "
               "(Windows Server 2025, Windows 11 24H2 or later) at its default", file=sys.stderr)
         return 2
-    print(f"server ciphers: {ciphers}; SMB signing required: {signing}", flush=True)
+    credits = credit_limits()
+    print(f"server ciphers: {ciphers}; SMB signing required: {signing}; "
+          f"credits: {credits[0]} to {credits[1]}", flush=True)
     ntlm_signing = powershell_output(
         f"(Get-ItemProperty '{NTLM_SETTINGS}').ServerRequireNtlmSign")
     password = new_password()
@@ -326,8 +344,14 @@ def main() -> int:
                            allow_gmac=True)
                 configure("-Smb2DialectMax SMB210")
                 run_client(password, "off", "SMB 2.1", DIALECTS="any", SIGNING="HMAC_SHA256")
+                limit_credits(1, 16)
+                run_client(password, "off", "SMB 2.1, at most 16 credits",
+                           DIALECTS="any", SIGNING="HMAC_SHA256", MAX_CREDITS="16")
                 # "None" would refuse SMB 3.1.1 too.
                 configure("-Smb2DialectMax SMB311 -EncryptData $true")
+                run_client(password, "required", "SMB 3.1.1, encrypted, at most 16 credits",
+                           MAX_CREDITS="16")
+                limit_credits(*credits)
                 # With one cipher allowed, the client must negotiate it.
                 for cipher in CIPHERS:
                     configure(f"-EncryptionCiphers '{cipher}'")
@@ -357,7 +381,8 @@ def main() -> int:
                     f"Remove-ItemProperty '{NTLM_SETTINGS}' ServerRequireNtlmSign",
                     f"Set-SmbServerConfiguration -EncryptData ${encrypt_data}"
                     f" -EncryptionCiphers '{ciphers}' -RequireSecuritySignature ${signing}"
-                    f" -SmbServerNameHardeningLevel {name_check} -Force",
+                    f" -SmbServerNameHardeningLevel {name_check}"
+                    f" -Smb2CreditsMin {credits[0]} -Smb2CreditsMax {credits[1]} -Force",
                     "Reset-SmbServerConfiguration -Smb2DialectMax -Force | Out-Null",
                     f"Remove-SmbShare -Name {SHARE} -Force",
                 ])

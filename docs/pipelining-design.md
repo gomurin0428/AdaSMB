@@ -378,8 +378,9 @@ procedure Write
   more than 32, than 7.5 MiB or than the credits pay for.
 * **Samba**: what the prototype did, and lengths of 0, 1, 960 KiB, 7.5 MiB,
   each of the two also with one byte more and less, and 64 MiB.
-* **Windows Server on the Windows runner**: the same with every cipher, signed
-  only, over SMB 2.1, and with few credits (`Smb2CreditsMax`).
+* **Windows Server on the Windows runner**: the same with every cipher, over SMB
+  2.1, and with few credits (`Smb2CreditsMax`). Not over SMB 3.1.1 without
+  encryption: a Windows server always chooses a cipher if the client offers one.
 * The speed is measured by hand, not in CI.
 
 ## Phases
