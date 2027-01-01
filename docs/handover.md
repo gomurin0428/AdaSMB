@@ -143,6 +143,7 @@ of date.
 | after 0.6.0 | Several requests in flight, phase 4: the parts of a call, and single READs and WRITEs from and into the caller's data | merged (#203) |
 | after 0.6.0 | Several requests in flight, phase 5: `Read` and `Write` use them, for data of any length | merged (#204) |
 | after 0.6.0 | Several requests in flight, phase 6: Windows Server with few credits, and the speed measured again | merged (#205) |
+| after 0.6.0 | Several shares per connection: the design ([shares-design.md](shares-design.md)) | merged (#206) |
 
 * Mutation testing: [AdaMutant](https://github.com/gomurin0428/AdaMutant)
   came in with #103. The first full run over `src/*.adb` was triaged in
@@ -1194,7 +1195,14 @@ opens a received one. It is a stateless SPARK unit, like
   server-side copy) and durable handles. Since 2026-12-30 they come before
   the rest of Platinum. The first is done as
   [pipelining-design.md](pipelining-design.md) planned it (#200 to #205).
-  Several shares per connection come next and need a design first.
+  Several shares per connection are next, after
+  [shares-design.md](shares-design.md). Its phase 2 comes first, because it
+  also helps programs with one share: what a Windows server answers about
+  symbolic links and junctions ends the connection today, in every released
+  version. Do not correct only a part of it: if just the answers were
+  accepted, removing a junction would remove what is behind it, and a
+  listing has to say which entries are links. The maintainer decided on
+  2027-01-01 that the next release, 0.7.0, waits for all of it.
 * SPARK Platinum ([platinum-design.md](platinum-design.md)), whose
   decisions the maintainer approved on 2026-11-18: phase 2 is merged
   (#149); phase 3 (the SMB2 messages) started with the header (#150) and
