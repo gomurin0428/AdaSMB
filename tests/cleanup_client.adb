@@ -401,55 +401,55 @@ begin
                end if;
                Rejected := True;
          end;
-         if Overflow then
-            if not Rejected or else SMB.Client.Is_Connected (Client) then
-               raise Program_Error with "directory exhaustion did not disconnect";
-            end if;
-            SMB.Client.Connect (Client, Host, Backend_Port, 5.0,
-         Dialects => Test_Dialects.Policy);
-            SMB.Client.Authenticate (Client, User, Password);
-            SMB.Client.Connect_Share (Client, Share);
-            declare
-               Entries : constant SMB.Client.Directory_Entry_Array :=
-                 SMB.Client.List_Directory (Client);
-               Fresh : SMB.Client.Handle := SMB.Client.Open_File
-                 (Client, "fixture.txt", SMB.Client.Read_Only);
-            begin
-               if Entries'Length < 2
-                 or else SMB.Client.Read (Client, Fresh, 0, 1) /= SMB.Bytes'(0 => 65)
-               then
-                  raise Program_Error with "directory limit reconnect did not recover";
-               end if;
-               SMB.Client.Close (Client, Fresh);
-            end;
-            begin
-               declare
-                  Ignored : constant SMB.Bytes := SMB.Client.Read (Client, Old_File, 0, 1);
-                  pragma Unreferenced (Ignored);
-               begin
-                  raise Program_Error with "directory limit left stale handle usable";
-               end;
-            exception
-               when SMB.Invalid_State => null;
-            end;
-         else
-            if not SMB.Client.Is_Connected (Client)
-              or else SMB.Client.Read (Client, Old_File, 0, 1) /= SMB.Bytes'(0 => 65)
-            then
-               raise Program_Error with "boundary listing broke existing handle";
-            end if;
-            SMB.Client.Close (Client, Old_File);
+         if Rejected /= Overflow
+           or else not SMB.Client.Is_Connected (Client)
+           or else SMB.Client.Read (Client, Old_File, 0, 1) /= SMB.Bytes'(0 => 65)
+         then
+            raise Program_Error with "listing at the limit broke existing handle";
          end if;
-         if not SMB.Client.Is_Connected (Client) then
-            raise Program_Error with "directory test lost the recovered connection";
-         end if;
+         SMB.Client.Close (Client, Old_File);
       end;
       SMB.Client.Disconnect (Client);
-      Ada.Text_IO.Put_Line ("signed directory limit and recovery passed: " & Mode);
+      Ada.Text_IO.Put_Line ("signed directory limit passed: " & Mode);
+   elsif Mode in "signed-directory-unpaired-high"
+     | "signed-directory-unpaired-low" | "signed-directory-high-nonlow"
+     | "signed-directory-embedded-nul"
+   then
+      declare
+         File : SMB.Client.Handle := SMB.Client.Open_File
+           (Client, "fixture.txt", SMB.Client.Read_Only);
+      begin
+         begin
+            declare
+               Ignored : constant SMB.Client.Directory_Entry_Array :=
+                 SMB.Client.List_Directory (Client);
+               pragma Unreferenced (Ignored);
+            begin
+               raise Program_Error with
+                 "a name that is not UTF-16 was accepted";
+            end;
+         exception
+            when Error : SMB.Protocol_Error =>
+               if Ada.Exceptions.Exception_Message (Error) /=
+                 "cannot extract SMB directory entry: INVALID_ENCODING"
+               then
+                  raise;
+               end if;
+         end;
+         if not SMB.Client.Is_Connected (Client)
+           or else SMB.Client.Read (Client, File, 0, 1) /= SMB.Bytes'(0 => 65)
+         then
+            raise Program_Error with
+              "a name that is not UTF-16 broke the connection";
+         end if;
+         SMB.Client.Close (Client, File);
+      end;
+      SMB.Client.Disconnect (Client);
+      Ada.Text_IO.Put_Line
+        ("signed directory page with a name that is not UTF-16 passed: "
+         & Mode);
    elsif Mode in "malformed-signed-directory-second-page"
      | "dangling-signed-directory-second-page"
-     | "signed-directory-unpaired-high" | "signed-directory-unpaired-low"
-     | "signed-directory-high-nonlow" | "signed-directory-embedded-nul"
    then
       declare
          Rejected : Boolean := False;
@@ -464,18 +464,7 @@ begin
                  "malformed second directory page was accepted";
             end;
          exception
-            when Error : SMB.Protocol_Error =>
-               if Mode in "signed-directory-unpaired-high"
-                 | "signed-directory-unpaired-low"
-                 | "signed-directory-high-nonlow"
-                 | "signed-directory-embedded-nul"
-               then
-                  if Ada.Exceptions.Exception_Message (Error) /=
-                    "cannot extract SMB directory entry: INVALID_ENCODING"
-                  then
-                     raise;
-                  end if;
-               end if;
+            when SMB.Protocol_Error =>
                Rejected := True;
          end;
          if not Rejected or else SMB.Client.Is_Connected (Client) then

@@ -862,6 +862,21 @@ procedure Spec_Test is
               Create_Contexts_Offset => 0, Create_Contexts_Length => 0),
          "this client's CREATE");
       Passed;
+      --  With DELETE access it opens a link itself.
+      pragma Assert
+        (S.Client_Create (16#0011_0080#, S.File_Open, False, 4)
+         = (S.Client_Create (16#0011_0080#, S.File_Open, False, 4) with delta
+              Create_Options => 16#0020_0040#)
+         and then S.Client_Create (16#0011_0080#, S.File_Open, True, 4)
+           = (S.Client_Create (16#0011_0080#, S.File_Open, True, 4) with delta
+                Create_Options => 16#0020_0001#)
+         and then
+           (for all Directory in Boolean =>
+              (S.Client_Create
+                 (not S.Delete_Access, S.File_Open, Directory, 4)
+                 .Create_Options and S.File_Open_Reparse_Point) = 0),
+         "this client's CREATE of a link itself");
+      Passed;
       pragma Assert
         (S.Client_Query_Directory (File_Id, True)
          = (File_Information_Class => 16#25#, Flags => 1, File_Index => 0,
@@ -876,6 +891,8 @@ procedure Spec_Test is
          and then S.File_Create = 2 and then S.File_Open_If = 3
          and then S.File_Directory_File = 1
          and then S.File_Non_Directory_File = 16#40#
+         and then S.File_Open_Reparse_Point = 16#20_0000#
+         and then S.Delete_Access = 16#1_0000#
          and then S.File_Attribute_Directory = 16#10#
          and then S.File_Id_Both_Directory_Information = 16#25#
          and then S.Restart_Scans = 1 and then S.Oplock_Level_None = 0,
@@ -1070,6 +1087,18 @@ procedure Spec_Test is
                                                .. Rename_Long'Last),
             True, SMB.Bytes'(16#61#, 0, 16#62#, 0, 16#63#, 0)),
          "FILE_RENAME_INFORMATION_TYPE_2: exact padding, a Boolean");
+      Passed;
+      --  Links in a listing, by the tags of MS-FSCC 2.1.2.1: a junction, a
+      --  symbolic link, a directory of Azure File Sync, and an EaSize that
+      --  is no tag.
+      pragma Assert
+        (F.Is_Link (16#410#, 16#A000_0003#)
+         and then F.Is_Link (16#420#, 16#A000_000C#)
+         and then not F.Is_Link (16#410#, 16#9000_0027#)
+         and then not F.Is_Link (16#10#, 16#A000_0003#)
+         and then F.File_Attribute_Reparse_Point = 16#400#
+         and then F.Name_Surrogate = 16#2000_0000#,
+         "links in a listing");
       Passed;
       for Index in Rename_Long'Range loop
          declare

@@ -21,6 +21,7 @@ package body Core_Client_Tests is
    use type SMB.Engine.Handle_Token;
 
    package Client renames SMB.Core_Client;
+   type Statuses is array (Positive range <>) of SMB.DWord;
    subtype Engine is SMB.Engine.Engine_State;
    subtype Handle is SMB.Engine.Handle_Token;
 
@@ -80,12 +81,30 @@ package body Core_Client_Tests is
       return Packet;
    end Error_Response;
 
-   function Create_Response (Message_Id : SMB.QWord) return SMB.Bytes is
+   --  With Followed, the flag says that the path ends at a reparse point.
+   function Create_Response
+     (Message_Id : SMB.QWord; Followed : Boolean := False) return SMB.Bytes
+   is
       Body_Bytes : SMB.Bytes (66 .. 143) := (others => 0);
    begin
+      Body_Bytes (67) := (if Followed then 1 else 0);
       Body_Bytes (128 .. 143) := File_Id;
       return Signed_Response (5, Message_Id, 151, 89, Body_Bytes);
    end Create_Response;
+
+   --  Whether the next request can be made, and Token is open
+   function Is_Open (State : Engine; Token : Handle) return Boolean is
+      Found_Id : SMB.Bytes (0 .. 15);
+      Access_Mode : SMB.Engine.Access_Kind;
+      Directory : Boolean;
+      Status : SMB.Core_Status;
+   begin
+      SMB.Engine.Validate_Handle
+        (State, Token, False, False, Found_Id, Access_Mode, Directory, Status);
+      return Status = SMB.Ok and then Found_Id = File_Id
+        and then not SMB.Engine.Has_Pending_Request (State)
+        and then not SMB.Engine.Has_Validated_Response (State);
+   end Is_Open;
 
    --  Prepare_Create, Prepare_Close, Send_Succeeded, Complete and
    --  Abort_Operation: arguments, output size, each state check alone,
@@ -130,7 +149,9 @@ package body Core_Client_Tests is
          Check
            (Status = SMB.Ok and then Used = Required
             and then SMB.Wire.Verify_Signature (Output (0 .. Used - 1), Key)
-            and then SMB.Wire.U16 (Output, 14) = 129,
+            and then SMB.Wire.U16 (Output, 14) = 129
+            and then SMB.Wire.U32 (Output, 104) =
+              (if Delete_Access then 16#20_0040# else 16#40#),
             Label & ": signed CREATE " & SMB.Core_Status'Image (Status));
          Message_Id := SMB.Wire.U64 (Output, 24);
       end Create;
@@ -323,6 +344,31 @@ package body Core_Client_Tests is
             and then not SMB.Engine.Has_Validated_Response (State),
             "CLOSE refused");
 
+         --  A refused CLOSE leaves the file open, unless the status says
+         --  that it is closed.
+         Check (Is_Open (State, Token), "file after a refused CLOSE");
+         for Closed of Statuses'
+           (SMB.Status_File_Closed, SMB.Status_Network_Name_Deleted)
+         loop
+            declare
+               Closing : Client.Operation;
+               File : Handle;
+            begin
+               Open_Handle (State, File);
+               Close (Closing, State, File, Message_Id, "CLOSE too late");
+               Client.Send_Succeeded (Closing, State, Status);
+               Client.Complete
+                 (Closing, State, Error_Response (6, Message_Id, Closed),
+                  Nt_Status, Result, Status);
+               Check
+                 (Status = SMB.Ok and then Nt_Status = Closed
+                  and then Client.Stage_Of (Closing) = Client.Finished
+                  and then not Is_Open (State, File)
+                  and then Is_Open (State, Token),
+                  "CLOSE too late");
+            end;
+         end loop;
+
          Create (Value, State, Message_Id, "CREATE with a bad signature");
          Client.Send_Succeeded (Value, State, Status);
          Packet := Create_Response (Message_Id);
@@ -330,6 +376,68 @@ package body Core_Client_Tests is
          Client.Complete (Value, State, Packet, Nt_Status, Result, Status);
          Expect (Value, SMB.Signature_Error, Client.Failed,
                  "CREATE response with a bad signature");
+      end;
+
+      --  Links. One that the server does not follow is an error, and may
+      --  come with an error context (MS-SMB2 2.2.2.1). If it has followed
+      --  one, a CREATE to read has what it wanted, but not one to remove or
+      --  rename the link.
+      declare
+         Value : Client.Operation;
+         Message_Id : SMB.QWord;
+         Packet : SMB.Bytes (0 .. 111);
+      begin
+         Share (State, Token);
+         for Delete_Access in Boolean loop
+            Create (Value, State, Message_Id, "CREATE of a symbolic link",
+                    Delete_Access => Delete_Access);
+            Client.Send_Succeeded (Value, State, Status);
+            Packet := Response (5, Message_Id, 111, 9, 16#8000_002D#);
+            Packet (66) := 1;
+            SMB.Wire.Put_U32 (Packet, 68, 40);
+            SMB.Wire.Put_U32 (Packet, 72, 32);
+            SMB.Wire.Sign (Packet, Key);
+            Client.Complete (Value, State, Packet, Nt_Status, Result, Status);
+            Expect (Value, SMB.Ok, Client.Finished,
+                    "CREATE of a symbolic link");
+            Check
+              (Nt_Status = 16#8000_002D#
+               and then Result = (Owner => 0, Epoch => 0, Ticket => 0)
+               and then Is_Open (State, Token),
+               "a symbolic link leaves everything as it was");
+         end loop;
+
+         Create (Value, State, Message_Id, "CREATE through a junction");
+         Client.Send_Succeeded (Value, State, Status);
+         Client.Complete
+           (Value, State, Create_Response (Message_Id, Followed => True),
+            Nt_Status, Result, Status);
+         Expect (Value, SMB.Ok, Client.Finished, "CREATE through a junction");
+         Check (Is_Open (State, Result), "file behind a junction");
+
+         Create (Value, State, Message_Id, "CREATE of a junction itself",
+                 Delete_Access => True);
+         Client.Send_Succeeded (Value, State, Status);
+         Client.Complete
+           (Value, State, Create_Response (Message_Id), Nt_Status, Result,
+            Status);
+         Expect (Value, SMB.Ok, Client.Finished,
+                 "CREATE of a junction itself");
+         Check (Is_Open (State, Result), "junction itself");
+
+         Create (Value, State, Message_Id, "junction followed against the "
+                 & "request", Delete_Access => True);
+         Client.Send_Succeeded (Value, State, Status);
+         Client.Complete
+           (Value, State, Create_Response (Message_Id, Followed => True),
+            Nt_Status, Result, Status);
+         Expect (Value, SMB.Invalid_Protocol, Client.Failed,
+                 "junction followed against the request");
+         Check
+           (Result = (Owner => 0, Epoch => 0, Ticket => 0)
+            and then SMB.Engine.Current_Phase (State) =
+              SMB.Engine.Disconnected,
+            "junction followed against the request ends the connection");
       end;
 
       --  Each state check of Send_Succeeded and Abort_Operation alone: the
@@ -559,14 +667,15 @@ package body Core_Client_Tests is
          Info := (Name_Offset => 1, Name_Length => 1, Size => 1,
                   Attributes => 1, Next_Cursor => 1, Creation_Time => 1,
                   Last_Access_Time => 1, Last_Write_Time => 1,
-                  Change_Time => 1);
+                  Change_Time => 1, Is_Link => True);
          Client.Next_Directory_Entry (Value, State, Name, Name_Used, Info, Status);
          Check
            (Status = SMB.Invalid_State_Status and then Name_Used = 0
             and then Info = (Name_Offset => 0, Name_Length => 0, Size => 0,
                              Attributes => 0, Next_Cursor => 0,
                              Creation_Time => 0, Last_Access_Time => 0,
-                             Last_Write_Time => 0, Change_Time => 0),
+                             Last_Write_Time => 0, Change_Time => 0,
+                             Is_Link => False),
             "entry before a start");
          Output := (others => 16#EE#);
          Client.Prepare_Directory_Query (Value, State, Output, Used, Status);
@@ -749,8 +858,74 @@ package body Core_Client_Tests is
                  "abort after the handle closed");
       end;
 
+      --  The second entry of a page: a junction; one whose name is not
+      --  UTF-16, which ends the listing but not the connection; and one
+      --  that is malformed, which ends both.
+      for Kind in 1 .. 3 loop
+         declare
+            Page : SMB.Bytes (0 .. 112 + 105) := (others => 0);
+            Value : Client.Directory_Enumeration;
+            Message_Id : SMB.QWord;
+            Wanted : constant SMB.Core_Status :=
+              (case Kind is
+                  when 1 => SMB.Ok,
+                  when 2 => SMB.Invalid_Encoding,
+                  when others => SMB.Invalid_Offset);
+         begin
+            SMB.Wire.Put_U32 (Page, 0, 112);
+            Page (One_Entry'Range) := One_Entry;
+            SMB.Wire.Put_U32 (Page, 0, 112);
+            Page (112 + 104) := 98;
+            SMB.Wire.Put_U32 (Page, 112 + 56, 16#410#);
+            SMB.Wire.Put_U32 (Page, 112 + 64, 16#A000_0003#);
+            SMB.Wire.Put_U32 (Page, 112 + 60, (if Kind = 3 then 3 else 2));
+            if Kind = 2 then
+               Page (112 + 105) := 16#D8#;
+            end if;
+            Share (State, File);
+            Open_Handle (State, Folder, SMB.Engine.Read_Only,
+                         Directory => True);
+            Start (Value, Folder, "second entry");
+            Query (Value, Message_Id, "second entry");
+            Client.Complete_Directory_Page
+              (Value, State, Directory_Response (Message_Id, Page), Nt_Status,
+               Status);
+            Client.Next_Directory_Entry
+              (Value, State, Name, Name_Used, Info, Status);
+            Expect (Value, SMB.Ok, Client.Page_Ready, "entry before it");
+            Check (not Info.Is_Link, "entry before it is no link");
+            Info.Is_Link := False;
+            Client.Next_Directory_Entry
+              (Value, State, Name, Name_Used, Info, Status);
+            Expect
+              (Value, Wanted,
+               (if Kind = 1 then Client.Query_Ready
+                else Client.Directory_Failed),
+               "second entry" & Kind'Image);
+            Check
+              (Info.Is_Link = (Kind = 1)
+               and then Name_Used = (if Kind = 1 then 2 else 0)
+               and then Is_Open (State, File) = (Kind /= 3)
+               and then Is_Open (State, Folder) = (Kind /= 3)
+               and then SMB.Engine.Current_Phase (State) =
+                 (if Kind = 3 then SMB.Engine.Disconnected
+                  else SMB.Engine.Share_Connected),
+               "state after the second entry" & Kind'Image);
+            if Kind = 2 then
+               Client.Next_Directory_Entry
+                 (Value, State, Name, Name_Used, Info, Status);
+               Expect (Value, SMB.Invalid_State_Status,
+                       Client.Directory_Failed, "entry of a failed listing");
+               Client.Prepare_Directory_Query
+                 (Value, State, Output, Used, Status);
+               Expect (Value, SMB.Invalid_State_Status,
+                       Client.Directory_Failed, "query of a failed listing");
+            end if;
+         end;
+      end loop;
+
       --  The entry limit: pages of 580 one-letter entries, until the entry
-      --  after the last allowed one fails.
+      --  after the last allowed one fails. The connection goes on.
       declare
          Entries : constant := 580;
          Page : SMB.Bytes (0 .. Entries * 112 - 7) := (others => 0);
@@ -789,14 +964,13 @@ package body Core_Client_Tests is
             and then Total = SMB.Core_Protocol.Maximum_Directory_Entries
             and then Client.Directory_Stage_Of (Value) =
               Client.Directory_Failed
-            and then SMB.Engine.Current_Phase (State) =
-              SMB.Engine.Disconnected,
+            and then Is_Open (State, Folder),
             "entry past the limit after" & Natural'Image (Total)
             & " entries: " & SMB.Core_Status'Image (Status));
       end;
 
       --  The page limit: the query after the last allowed page fails before
-      --  anything is written.
+      --  anything is written. The connection goes on.
       declare
          Value : Client.Directory_Enumeration;
          Message_Id : SMB.QWord;
@@ -826,7 +1000,8 @@ package body Core_Client_Tests is
            (Status = SMB.Resource_Limit and then Used = 0
             and then Output = (Output'Range => 0)
             and then Client.Directory_Stage_Of (Value) =
-              Client.Directory_Failed,
+              Client.Directory_Failed
+            and then Is_Open (State, Folder),
             "query past the page limit");
       end;
    end Test_Directories;

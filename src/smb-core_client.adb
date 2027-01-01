@@ -1591,9 +1591,12 @@ is
       pragma Assert
         (SMB.Engine.Handle_Matches
            (State, Value.Token, Value.File_Id, Value.Access_Mode, True));
-      if Value.Page_Count >= SMB.Core_Protocol.Maximum_Directory_Pages
-        or else Output'Length < Directory_Request_Size
-      then
+      if Value.Page_Count >= SMB.Core_Protocol.Maximum_Directory_Pages then
+         Value.Stage := Directory_Failed;
+         Status := SMB.Resource_Limit;
+         return;
+      end if;
+      if Output'Length < Directory_Request_Size then
          Fail_Directory
            (Value, State, SMB.Resource_Limit, Status);
          return;
@@ -1832,10 +1835,7 @@ is
       Parsed : SMB.Core_Protocol.Directory_Info;
    begin
       Used := 0;
-      Info :=
-        (Name_Offset => 0, Name_Length => 0, Size => 0,
-         Attributes => 0, Next_Cursor => 0, Creation_Time => 0,
-         Last_Access_Time => 0, Last_Write_Time => 0, Change_Time => 0);
+      Info := (others => <>);
       if Value.Stage /= Page_Ready
         or else not Directory_Invariant (Value)
         or else not Directory_Context_Valid (Value, State)
@@ -1849,7 +1849,12 @@ is
       SMB.Core_Protocol.Parse_Directory_Entry
         (Value.Page (0 .. Value.Page_Length - 1), Cursor, Parsed,
          Parse_Status);
-      if Parse_Status /= SMB.Ok then
+      if Parse_Status = SMB.Invalid_Encoding then
+         --  The page is sound, but the caller cannot get this name.
+         Value.Stage := Directory_Failed;
+         Status := Parse_Status;
+         return;
+      elsif Parse_Status /= SMB.Ok then
          Fail_Directory (Value, State, Parse_Status, Status);
          return;
       end if;
@@ -1861,7 +1866,8 @@ is
       SMB.Core_Protocol.Count_Directory_Entry
         (New_Entry_Count, Count_Status);
       if Count_Status /= SMB.Ok then
-         Fail_Directory (Value, State, Count_Status, Status);
+         Value.Stage := Directory_Failed;
+         Status := Count_Status;
          return;
       end if;
       Info := Parsed;
@@ -2048,7 +2054,8 @@ is
         (for all Index in 0 .. 3 =>
            Output (Output'First + Header_Length + 40 + Index) =
              SMB.Core_Wire.U32_Byte
-               ((if Value.Directory then 1 else 16#40#), Index));
+               (SMB.Core_Protocol.Create_Options
+                  (Wire_Access, Value.Directory), Index));
       if Expected.Request_Signed then
          Sign_Packet
            (Output, Required, Key, SMB.Engine.Current_Signing (State),
@@ -2080,7 +2087,8 @@ is
         (for all Index in 0 .. 3 =>
            Output (Output'First + Header_Length + 40 + Index) =
              SMB.Core_Wire.U32_Byte
-               ((if Value.Directory then 1 else 16#40#), Index));
+               (SMB.Core_Protocol.Create_Options
+                  (Wire_Access, Value.Directory), Index));
       Used := Required_Body + Header_Length;
       Value.Close_Token := (others => 0);
       Value.File_Id := (others => 0);
@@ -2238,44 +2246,33 @@ is
          Status := Accept_Status;
          return;
       end if;
-      if Nt_Status = SMB.Success then
-         Info := SMB.Engine.Current_Response_Info (State);
-         if Value.Kind = Create_Operation then
-            Value.File_Id := Info.File_Id;
-            SMB.Engine.Register_Handle
-              (State, Info.File_Id, Value.Access_Mode, Value.Directory,
-               Token, Receipt_Status);
-         else
-            SMB.Engine.Close_Handle
-              (State, Value.Close_Token, Receipt_Status,
-               Close_Token => Value.Close_Token);
-         end if;
-         if Receipt_Status /= SMB.Ok then
-            declare
-               Invalidate_Status : SMB.Core_Status;
-            begin
-               SMB.Engine.Invalidate (State, Invalidate_Status);
-               Status :=
-                 (if Invalidate_Status = SMB.Ok
-                  then Receipt_Status else Invalidate_Status);
-            end;
-            Value.Stage := Failed;
+      if Value.Kind = Create_Operation and then Nt_Status = SMB.Success then
+         if Value.Delete_Access
+           and then SMB.Core_Protocol.Followed_Reparse_Point (Packet)
+         then
+            --  Create_Options has asked for the link itself. What the server
+            --  has opened instead must not be removed or renamed.
+            Fail_After_Reservation
+              (Value, State, SMB.Invalid_Protocol, Status);
             return;
          end if;
+         Info := SMB.Engine.Current_Response_Info (State);
+         Value.File_Id := Info.File_Id;
+         SMB.Engine.Register_Handle
+           (State, Info.File_Id, Value.Access_Mode, Value.Directory,
+            Token, Receipt_Status);
+      elsif Value.Kind = Close_Operation
+        and then SMB.Core_Protocol.Means_Closed (Nt_Status)
+      then
+         SMB.Engine.Close_Handle
+           (State, Value.Close_Token, Receipt_Status,
+            Close_Token => Value.Close_Token);
       else
          SMB.Engine.Discard_Response_Receipt (State, Receipt_Status);
-         if Receipt_Status /= SMB.Ok then
-            declare
-               Invalidate_Status : SMB.Core_Status;
-            begin
-               SMB.Engine.Invalidate (State, Invalidate_Status);
-               Status :=
-                 (if Invalidate_Status = SMB.Ok
-                  then Receipt_Status else Invalidate_Status);
-            end;
-            Value.Stage := Failed;
-            return;
-         end if;
+      end if;
+      if Receipt_Status /= SMB.Ok then
+         Fail_After_Reservation (Value, State, Receipt_Status, Status);
+         return;
       end if;
       Value.Stage := Finished;
       Status := SMB.Ok;

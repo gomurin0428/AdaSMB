@@ -144,6 +144,7 @@ of date.
 | after 0.6.0 | Several requests in flight, phase 5: `Read` and `Write` use them, for data of any length | merged (#204) |
 | after 0.6.0 | Several requests in flight, phase 6: Windows Server with few credits, and the speed measured again | merged (#205) |
 | after 0.6.0 | Several shares per connection: the design ([shares-design.md](shares-design.md)) | merged (#206) |
+| after 0.6.0 | Several shares per connection, phase 2: links and unusual listings no longer end the connection | this pull request (#207) |
 
 * Mutation testing: [AdaMutant](https://github.com/gomurin0428/AdaMutant)
   came in with #103. The first full run over `src/*.adb` was triaged in
@@ -156,7 +157,11 @@ of date.
   the limit of 200 minutes with 245, 343 and 223 mutants still to be tried.
   They are left to the weekly run, which has failed since 2026-11-21, because
   `actions/cache/save` does not save the proof cache that its shards need. The
-  runs of #186 and #193 left no mutant undetected.
+  runs of #186 and #193 left no mutant undetected. #207 judges the 108 that
+  those of #201 to #203 left. One showed a gap, which is closed: no test had a
+  refused logon whose answer grants no credits. Four are in a check of
+  `Core_Transfer.Take_Write_Answer` that `Parse_Response` has made before. The
+  others change no result. #204 and #205 had no mutants.
 
 ## AES-128 (#113)
 
@@ -971,6 +976,42 @@ Phase 6 of [pipelining-design.md](pipelining-design.md), the last one.
   library is not the cause: plain data without SMB, 64 MiB to the PC and then
   64 MiB from it over the same connection, stopped in three of 30 runs.
 
+## Links and listings (#207)
+
+Phase 2 of [shares-design.md](shares-design.md). In every release up to 0.6.0
+the connection ends when a Windows server answers about a symbolic link or a
+junction, and when a directory has a name that is not UTF-16 or more than
+100,000 entries. The [table](shares-design.md#links-and-listings) of the design
+says what each call does now.
+
+* `Parse_Error` does not look at ErrorContextCount any more: over SMB 3.1.1
+  Windows describes a symbolic link in an error context.
+* In the response to a CREATE the flag may be 1: the server has followed a
+  junction at the end of the path (`Followed_Reparse_Point`).
+* A CREATE with DELETE access, which only `Remove_File`, `Remove_Directory` and
+  `Rename` send, asks for the link itself (`Core_Protocol.Create_Options`). If
+  the flag comes all the same, `Core_Client.Complete` ends the connection.
+  Do not undo one of these without the other: when only the flag was accepted,
+  removing a junction removed the directory behind it.
+* `Directory_Entry.Is_Link` comes from the tag of the reparse point, which the
+  server sends in the place of EaSize.
+* A listing that fails for a name or for its length sets only
+  `Directory_Failed`. The engine stays valid, and `SMB.Client` closes the
+  directory.
+* STATUS_FILE_CLOSED and STATUS_NETWORK_NAME_DELETED as the answer to a CLOSE
+  free the file's place among the 256 (`Core_Protocol.Means_Closed`). With
+  another error the file stays open, and its owner can call `Close` again. But
+  when a call fails and the server refuses its CLOSE, too, nobody has that
+  file's handle any more. It keeps its place until the connection ends.
+* Tests: `tests/links_integration.py` (`make links-test`, in CI on Linux and
+  Windows) has the server of `tests/transfer_integration.py` and knows every
+  request that should come. `tests/windows_integration.py` goes through the
+  design's table on a real server, over SMB 3.1.1 and 2.1. Both use
+  `tests/path_client.adb`, which makes the calls given on its command line.
+* The part for the Windows server can be tried without the CI runner, in
+  Windows Sandbox, which has a real SMB server. Its network has to be on:
+  without one nothing listens on port 445.
+
 ## SMB 3.1.1 negotiate contexts (#120)
 
 `SMB.Core_Negotiate` (`src/smb-core_negotiate.ads`, `.adb`) is the first
@@ -1196,13 +1237,11 @@ opens a received one. It is a stateless SPARK unit, like
   the rest of Platinum. The first is done as
   [pipelining-design.md](pipelining-design.md) planned it (#200 to #205).
   Several shares per connection are next, after
-  [shares-design.md](shares-design.md). Its phase 2 comes first, because it
-  also helps programs with one share: what a Windows server answers about
-  symbolic links and junctions ends the connection today, in every released
-  version. Do not correct only a part of it: if just the answers were
-  accepted, removing a junction would remove what is behind it, and a
-  listing has to say which entries are links. The maintainer decided on
-  2027-01-01 that the next release, 0.7.0, waits for all of it.
+  [shares-design.md](shares-design.md). Its phase 2 is done
+  ([links and listings](#links-and-listings-207)). Phase 3 follows: the engine
+  with its table of shares. The maintainer decided on 2027-01-01 that the next
+  release, 0.7.0, waits for all phases. Its notes must say that programs which
+  go through whole trees have to look at `Is_Link`.
 * SPARK Platinum ([platinum-design.md](platinum-design.md)), whose
   decisions the maintainer approved on 2026-11-18: phase 2 is merged
   (#149); phase 3 (the SMB2 messages) started with the header (#150) and

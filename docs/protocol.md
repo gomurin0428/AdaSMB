@@ -142,11 +142,11 @@ structure size、DataOffset（1 byte）、DataLength、要求との対応は引�
 
 * [MS-SMB2 2.2.20 READ Response](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/3e3d2f2c-0e2f-41ea-ad07-fbca6ffdfd90)
 
-ERROR 応答でも `Reserved`（1 byte）を無視します。隣接する
-`ErrorContextCount` は別のフィールドで、SMB 3.1.1 のエラーコンテキストは
-対象外のため、ゼロ以外は引き続き拒否します。エラー本文の structure size
-と ByteCount の境界、署名、要求との対応を検査したうえで、受信した
-NTSTATUS を呼び出し元へ返します。
+ERROR 応答でも `Reserved`（1 byte）を無視します。SMB 3.1.1 のサーバーは、
+シンボリックリンクなどのエラーの詳細をエラーコンテキストとして付け、その数を
+隣の `ErrorContextCount` に入れます。クライアントは詳細を使わないので、数も
+中身も見ません。エラー本文の structure size と ByteCount の境界、署名、要求との
+対応を検査したうえで、受信した NTSTATUS を呼び出し元へ返します。
 
 * [MS-SMB2 2.2.2 ERROR Response](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/d4da8b67-c180-47e3-ba7a-d24214ac4aaa)
 
@@ -209,6 +209,47 @@ StructureSize 2 の SET_INFO 応答で、エラーは NTSTATUS として返し�
 * [MS-SMB2 2.2.39 SET_INFO Request](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/ee9614c4-be54-4a3c-98f1-769a7032a0e4)
 * [MS-SMB2 2.2.40 SET_INFO Response](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/c4318eb4-bdab-49b7-9352-abd7005c7f19)
 * [MS-FSCC FileEndOfFileInformation](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-fscc/75241cca-3167-472f-8058-a52d77c6bb17)
+
+## リンクと一覧
+
+CREATE の CreateOptions は FILE_DIRECTORY_FILE か FILE_NON_DIRECTORY_FILE です。
+DELETE 権で開く `Remove_File`、`Remove_Directory`、`Rename` は
+FILE_OPEN_REPARSE_POINT も付けて、シンボリックリンクやジャンクションそのものを
+開きます。
+
+CREATE 応答の flags は 0 か SMB2_CREATE_FLAG_REPARSEPOINT（1）で、それ以外は
+拒否します。1 は、パスの終わりがジャンクションなどの reparse point で、サーバーが
+その先を開いたという意味です。`Open_File` と `List_Directory` では受け入れます。
+リンクそのものを頼んだ要求への応答なら、開いたものが違うので、何も消さず、名前も
+変えずに接続を破棄します。
+
+Windows のサーバーは、ジャンクションを自分でたどります。シンボリックリンクなら
+STATUS_STOPPED_ON_SYMLINK を返すので、クライアントは先をたどらずに、NTSTATUS として
+呼び出し元へ返します。Samba は既定の設定では、どのリンクも自分でたどり、リンクだとは
+知らせません。
+
+`List_Directory` の各項目の `Is_Link` は、FileAttributes に
+FILE_ATTRIBUTE_REPARSE_POINT があり、EaSize のところに入っている reparse tag の
+Name Surrogate bit が立っているとき、真になります。ジャンクションとシンボリック
+リンクがそうです。Azure File Sync のディレクトリのように、この bit のない
+reparse point では偽です。
+
+正しい UTF-16 でない名前を含むディレクトリや、100,000 項目か 4,096 ページを超える
+ディレクトリの `List_Directory` は `SMB.Protocol_Error` になります。応答は正しいので、
+ディレクトリを閉じて、接続は保ちます。
+
+CLOSE が STATUS_FILE_CLOSED か STATUS_NETWORK_NAME_DELETED で拒否されたら、ファイルは
+もう閉じています。ほかの NTSTATUS なら、まだ開いているものとして扱います。操作に
+失敗したあとの CLOSE まで拒否されても、接続は保ち、元のエラーを返します。
+
+公式仕様:
+
+* [MS-SMB2 2.2.13 CREATE Request](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/e8fb45c1-a03d-44ca-b7ae-47385cfd7997)
+* [MS-SMB2 2.2.14 CREATE Response](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/d166aa9e-0b53-410e-b35e-3933d8131927)
+* [MS-SMB2 3.3.5.10 Receiving an SMB2 CLOSE Request](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/f2b4183a-29c2-4fc0-a5de-fe290408f68c)
+* [MS-SMB2 3.3.5.2.11 Verifying the Tree Connect](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/9a639360-87be-4d49-a1dd-4c6be0c020bd)
+* [MS-FSCC 2.1.2.1 Reparse Tags](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-fscc/c8e77b37-3909-4fe6-a4ea-2b9d423b1ee4)
+* [MS-FSCC 2.4.22 FileIdBothDirectoryInformation](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-fscc/1e144bff-c056-45aa-bd29-c13d214ee2ba)
 
 ## NTLMv2/SPNEGO
 

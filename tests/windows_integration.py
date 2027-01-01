@@ -16,6 +16,9 @@ set to require NTLM signing, as Windows servers will by default from May 2027
 (KB5135557), and SMB signing, whatever its default is. It has to take encrypted
 requests, which are not signed as well, all the same.
 
+Over SMB 3.1.1 and 2.1 path_client also works with junctions and symbolic
+links, and with a name that is not UTF-16.
+
 After that the server checks for which server a logon is meant
 (SmbServerNameHardeningLevel). kerberos_client logs on with NTLM for two of the
 server's names and for another server, which this one refuses. The Kerberos
@@ -44,6 +47,7 @@ import contextlib
 import os
 import pathlib
 import secrets
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -51,6 +55,8 @@ import tempfile
 import kerberos_integration as kerberos
 from kerberos_crypto_conformance import string_to_key
 from kerberos_kdc import HOUR, KDC, MINUTE, Account, new_user
+from links_integration import (
+    CLIENT as PATH_CLIENT, DONE, NOT_UTF_16, STOPPED_ON_SYMLINK, ended, refused)
 from ntlm_integration import another_server
 
 
@@ -62,6 +68,29 @@ SHARE = "adasmb_test"
 CLIENT = ROOT / "build" / "bin" / "integration_client.exe"
 NTLM_SETTINGS = r"HKLM:\SYSTEM\CurrentControlSet\Control\Lsa\MSV1_0"
 CIPHERS = ("AES_128_GCM", "AES_128_CCM", "AES_256_GCM", "AES_256_CCM")
+
+# Calls with the tree of make_links, and how they end. The server follows a
+# junction by itself. A symbolic link it leaves to the client, which reports
+# it. Whoever removes or renames a link gets the link itself.
+LINKS = (
+    ("list links", ended("file.txt folder/ junction/@ link.txt@ linkdir/@ names/ outside/ "
+                         "tree/")),
+    ("open links\\link.txt", refused(STOPPED_ON_SYMLINK)),
+    ("open links\\linkdir\\keep.txt", refused(STOPPED_ON_SYMLINK)),
+    ("list links\\linkdir", refused(STOPPED_ON_SYMLINK)),
+    ("open links\\junction\\keep.txt", ended("outside")),
+    ("list links\\junction", ended("keep.txt")),
+    ("rename links\\junction>links\\moved", refused(0xC00000BA)),  # FILE_IS_A_DIRECTORY
+    ("rename links\\linkdir>links\\moved", refused(0xC00000BA)),
+    ("rename links\\link.txt>links\\moved.txt", DONE),
+    ("open links\\moved.txt", refused(STOPPED_ON_SYMLINK)),
+    ("remove-file links\\moved.txt", DONE),
+    ("remove-directory links\\junction", DONE),
+    ("remove-directory links\\linkdir", DONE),
+    ("delete-tree links\\tree", DONE),
+    ("list links\\names", NOT_UTF_16),
+    ("list links", ended("file.txt folder/ names/ outside/")),
+)
 
 
 def powershell(script: str, env: dict[str, str] | None = None) -> None:
@@ -141,6 +170,43 @@ def run_client(password: str, encryption: str, label: str,
         env["SMB_TEST_CIPHER"] = cipher
     env.update({f"SMB_TEST_{name}": value for name, value in variables.items()})
     subprocess.run([str(CLIENT)], check=True, env=env, timeout=600)
+    print(f"Windows SMB server, {label}: passed", flush=True)
+
+
+def make_links(root: pathlib.Path) -> None:
+    """Files, whose text is their directory's name, and links to them. tree also has two links
+    that lead out of it."""
+    for name in ("folder", "names", "outside", "tree/folder"):
+        (root / name).mkdir(parents=True)
+    for name in ("file.txt", "outside/keep.txt", "tree/own.txt", "tree/folder/own.txt",
+                 "names/good.txt", "names/\ud800.txt"):
+        (root / name).write_text((root / name).parent.name)
+    for folder in (root, root / "tree"):
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(folder / "junction"),
+                        str(root / "outside")], check=True, stdout=subprocess.DEVNULL, timeout=60)
+        os.symlink(root / "outside", folder / "linkdir", target_is_directory=True)
+        os.symlink(root / "file.txt", folder / "link.txt")
+
+
+def check_links(share: pathlib.Path, password: str, dialects: str, label: str) -> None:
+    root = share / "links"
+    make_links(root)
+    result = subprocess.run(
+        [str(PATH_CLIENT), *(part for call, _ in LINKS for part in call.split(" ", 1))],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120,
+        env=kerberos.client_environment(HOST=HOST, PORT="445", SHARE=SHARE, USER=USER,
+                                        PASSWORD=password, DIALECTS=dialects))
+    found = result.stdout.splitlines()
+    if result.returncode or len(found) != len(LINKS):
+        raise RuntimeError(f"{label}: exit status {result.returncode:#x} after {found}")
+    for (call, wanted), line in zip(LINKS, found):
+        if line != wanted:
+            raise RuntimeError(f"{label}: {call}: {line}, not {wanted}")
+    left = sorted(path.relative_to(root).as_posix() for path in root.rglob("*"))
+    if left != ["file.txt", "folder", "names", "names/good.txt", "names/\ud800.txt", "outside",
+                "outside/keep.txt"]:
+        raise RuntimeError(f"{label}: the calls have left {left!a}")
+    shutil.rmtree(root)
     print(f"Windows SMB server, {label}: passed", flush=True)
 
 
@@ -281,8 +347,9 @@ def main() -> int:
               "changes the SMB server's settings while it runs, and it changes the "
               "machine's Kerberos realm, workgroup and password for good", file=sys.stderr)
         return 2
-    if not CLIENT.exists() or not kerberos.CLIENT.exists():
-        print(f"windows_integration: build {CLIENT} and {kerberos.CLIENT} first", file=sys.stderr)
+    clients = (CLIENT, kerberos.CLIENT, PATH_CLIENT)
+    if not all(client.exists() for client in clients):
+        print(f"windows_integration: build {', '.join(map(str, clients))} first", file=sys.stderr)
         return 2
     if powershell_output("(Get-CimInstance Win32_ComputerSystem).PartOfDomain") != "False":
         print("windows_integration: this machine belongs to a domain", file=sys.stderr)
@@ -337,6 +404,7 @@ def main() -> int:
                 # The client encrypts, but the server does not ask for it.
                 configure("-EncryptData $false")
                 run_client(password, "on", "SMB 3.1.1, cipher negotiated, not required")
+                check_links(share, password, "311", "SMB 3.1.1, links")
                 powershell(f"Set-ItemProperty '{NTLM_SETTINGS}' ServerRequireNtlmSign 1")
                 configure("-RequireSecuritySignature $true")
                 if powershell_output(
@@ -346,6 +414,7 @@ def main() -> int:
                            allow_gmac=True)
                 configure("-Smb2DialectMax SMB210")
                 run_client(password, "off", "SMB 2.1", DIALECTS="any", SIGNING="HMAC_SHA256")
+                check_links(share, password, "any", "SMB 2.1, links")
                 try:
                     limit_credits(1, 16)
                     run_client(password, "off", "SMB 2.1, at most 16 credits",

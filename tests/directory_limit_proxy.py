@@ -91,6 +91,11 @@ class DirectoryLimitProxy(AsyncProxy):
                 while True:
                     request_header, request = recv_frame(client)
                     command = struct.unpack_from("<H", request, 12)[0]
+                    if self.overflow and self.queries == self.expected_queries \
+                            and not self.finished:
+                        if command != 6:
+                            raise RuntimeError("the client did not close the directory")
+                        self.finished = True
                     if command == 1:
                         key = session_key_from_type3(request, self.user, self.password) or key
                     if command == 14:
@@ -117,14 +122,9 @@ class DirectoryLimitProxy(AsyncProxy):
                         ):
                             raise RuntimeError("first backend directory page had no data")
                         client.sendall(self._response(response, request, key))
-                        if self.overflow and self.queries == self.expected_queries:
-                            if client.recv(1) != b"":
-                                raise RuntimeError("client sent data after directory limit")
-                            self.finished = True
-                            return
                         break
         except EOFError:
-            if self.overflow or not self.finished:
+            if not self.finished:
                 self.failure = RuntimeError("client closed before directory boundary")
         except BaseException as error:
             self.failure = error

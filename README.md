@@ -103,6 +103,25 @@ sessions, file I/O and directory operations.
   for each entry. Times are FILETIMEs as the server sends them;
   `To_Time` converts one to `Ada.Calendar.Time`. `Set_Size` truncates or
   extends a file opened for writing (FileEndOfFileInformation).
+* A Windows server follows a junction by itself. A symbolic link it leaves to
+  the client, and AdaSMB does not follow it: the operation raises
+  `SMB.NT_Status_Error` with the status 16#8000_002D#
+  (STATUS_STOPPED_ON_SYMLINK). `Remove_File`, `Remove_Directory` and `Rename`
+  work on the link or the junction itself. Samba follows links by itself and
+  does not show them.
+* **A program that deletes or copies a whole tree must look at `Is_Link`** of
+  each `Directory_Entry` and, where it is true, must not go into the directory.
+  Behind a junction it would delete files of another place, or go round in
+  circles. `Remove_Directory` removes such a directory itself, and
+  `Remove_File` such a file. (In releases up to 0.6.0 the connection ends at a
+  junction.)
+* The connection stays open after an error that the server reports for a file, a
+  directory or a share. It also does when `List_Directory` raises
+  `SMB.Protocol_Error` because a name is not UTF-16 or the directory has more
+  than 100,000 entries. An invalid response, a broken connection and a timeout
+  end it; `Is_Connected` tells. To connect again after an error, call
+  `Disconnect` first: as long as the connection is open, `Connect` raises
+  `SMB.Invalid_State`.
 * Frames are limited to 1 MiB. With a server that supports
   SMB2_GLOBAL_CAP_LARGE_MTU (Windows and Samba do), one READ or WRITE can
   carry up to 960 KiB on up to fifteen credits, as far as the server's
@@ -294,6 +313,7 @@ make prove PROOF_CACHE=dir  # the same, taking unchanged proof goals' results fr
 make prove PROOF_REPORT=statistics  # each check's provers, time and steps (tests/proof_steps.py sums them up)
 make transport-test         # TCP fragmentation, send/receive timeouts, disconnects, recovery
 make transfer-test          # Read and Write over sockets, with a server in Python
+make links-test             # links, listings and refused CLOSEs, with a server in Python
 make integration            # opt-in test that explicitly starts a local Samba
 make mutation               # mutation testing of the tests over all of src/*.adb (needs AdaMutant)
 make mutation-diff          # the same, only for lines changed since origin/main
@@ -487,6 +507,12 @@ answers in another order, brings fewer bytes, refuses a part, says first that
 an answer will take time, grants few credits, lets the file grow or hangs up.
 It also sends answers that do not belong there.
 
+`make links-test`
+([`tests/links_integration.py`](tests/links_integration.py)) calls the
+operations that take a path in the same way. The server has symbolic links and
+junctions, a name that is not UTF-16, a listing that fails, and files that it
+does not close or has closed already. It checks every request.
+
 The example takes the host, share and path as arguments, but not the
 password. It reads the `SMB_USER`, `SMB_DOMAIN` and `SMB_PASSWORD` environment
 variables. With `SMB_REALM`, the DNS name of an Active Directory domain, it logs
@@ -534,12 +560,14 @@ set. It adds an `adasmb_test_only` local account with a random password it
 generates and never prints, and a share. For the runs it changes which dialects
 and ciphers the server allows and how many credits it grants, and lets it
 require NTLM signing and SMB signing and check for which server a logon is
-meant. Then it gives the machine a Kerberos realm and a new computer password
-(`ksetup`) and logs on with tickets that it makes itself. At the end it removes
-the account and the share and restores the settings. What `ksetup` has changed
-stays: the realm, the mapping of its users to local accounts, the workgroup's
-name and that password. NTLM logons to the machine then have to name a domain.
-It needs Python's `cryptography`.
+meant. It also makes junctions, symbolic links and a name that is not UTF-16,
+and checks what each operation does with them. Then it gives the machine a
+Kerberos realm and a new computer password (`ksetup`) and logs on with tickets
+that it makes itself. At the end it removes the account and the share and
+restores the settings. What `ksetup` has changed stays: the realm, the mapping
+of its users to local accounts, the workgroup's name and that password. NTLM
+logons to the machine then have to name a domain. It needs Python's
+`cryptography`.
 
 [`tests/windows_dc_integration.py`](tests/windows_dc_integration.py) logs on to
 a domain controller with Windows Server 2025: file operations over SMB 3.1.1
@@ -573,9 +601,9 @@ cached).
   documentation-only changes)
   * Linux: `make check` (including `stack-check`), `make test`, the comparison
     tests, `make transport-test`, `make ntlm-client-test`,
-    `make kerberos-client-test`, `make transfer-test`, and on the disposable VM
-    the Samba integration test and the Kerberos logons to a Samba domain
-    controller
+    `make kerberos-client-test`, `make transfer-test`, `make links-test`, and
+    on the disposable VM the Samba integration test and the Kerberos logons to
+    a Samba domain controller
   * Windows: build with warnings as errors, source and stack checks, unit
     tests, the integration client against the runner's own SMB server
     (SMB 3.1.1 with a cipher negotiated, the same with AES-GMAC signing
@@ -583,10 +611,11 @@ cached).
     AES-128-GCM, AES-128-CCM, AES-256-GCM and AES-256-CCM as the only cipher
     allowed; SMB 2.1 and encrypted 3.1.1 once more with at most 16 credits;
     the server is set to require NTLM signing and SMB signing in all but the
-    first), the same server checking for which server a logon is meant, and
-    with Kerberos tickets that the test makes, the comparison tests, the TCP
-    transport test, the NTLM and Kerberos client tests and
-    `make transfer-test`'s test of `Read` and `Write`
+    first), links on the same server over SMB 3.1.1 and 2.1, the same server
+    checking for which server a logon is meant, and with Kerberos tickets that
+    the test makes, the comparison tests, the TCP transport test, the NTLM and
+    Kerberos client tests and the tests of `make transfer-test` and
+    `make links-test`
   * macOS (ARM64): build with warnings as errors
   * Pull requests only: the full proof into the proof cache, which must pass,
     then mutation testing of the `src/*.adb` lines the pull request changes,

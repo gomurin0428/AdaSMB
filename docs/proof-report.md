@@ -3743,7 +3743,8 @@ cryptographic hardness. No CI or Unicode oracle rerun was performed.
 [MS-SMB2 ERROR Response](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/d4da8b67-c180-47e3-ba7a-d24214ac4aaa)
 requires the client to ignore Reserved at byte 67. The preceding
 ErrorContextCount byte is not interchangeable with it: nonzero context counts
-remain unsupported in this SMB 2.1-only parser. The correction removes only the
+remain unsupported in this SMB 2.1-only parser. (Since 0.7.0 that byte is not
+looked at either, because SMB 3.1.1 servers send error contexts.) The correction removes only the
 Reserved-byte rejection from `Parse_Error`; structure size and ByteCount bounds
 and all existing contracts remain unchanged. Removing this check accounts for
 the two fewer run-time proof checks.

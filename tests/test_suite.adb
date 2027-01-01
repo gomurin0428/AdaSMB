@@ -7094,22 +7094,21 @@ procedure Test_Suite is
    begin
       SMB.Wire.Put_U16 (Packet, 64, 9);
       SMB.Wire.Put_U32 (Packet, 68, 3);
-      for Reserved in SMB.Byte loop
-         Packet (Packet'First + 67) := Reserved;
-         for Command of Commands loop
-            SMB.Core_Protocol.Parse_Response
-              (Packet, Command, SMB.Status_Access_Denied, Info, Status);
-            Assert
-              (Status = SMB.Ok, "SMB2.1 ERROR reserved byte was not ignored");
+      --  ErrorContextCount at 66 says how the data are to be read, which the
+      --  client does not do. The byte after it is reserved.
+      for Offset in 66 .. 67 loop
+         for Value in SMB.Byte loop
+            Packet (Packet'First + Offset) := Value;
+            for Command of Commands loop
+               SMB.Core_Protocol.Parse_Response
+                 (Packet, Command, SMB.Status_Access_Denied, Info, Status);
+               Assert
+                 (Status = SMB.Ok,
+                  "ERROR refused for its byte" & Offset'Image);
+            end loop;
          end loop;
+         Packet (Packet'First + Offset) := 0;
       end loop;
-      Packet (Packet'First + 66) := 1;
-      SMB.Core_Protocol.Parse_Response
-        (Packet, SMB.Core_Wire.Command_Code (5),
-         SMB.Status_Access_Denied, Info, Status);
-      Assert
-        (Status /= SMB.Ok, "SMB2.1 ERROR accepted nonzero ErrorContextCount");
-      Packet (Packet'First + 66) := 0;
       SMB.Wire.Put_U32 (Packet, 68, 4);
       SMB.Core_Protocol.Parse_Response
         (Packet, SMB.Core_Wire.Command_Code (5),
@@ -7136,6 +7135,30 @@ procedure Test_Suite is
         (Packet, SMB.Core_Wire.Command_Code (5),
          SMB.Status_Access_Denied, Info, Status);
       Assert (Status /= SMB.Ok, "ERROR accepted wrong structure size");
+      --  STATUS_STOPPED_ON_SYMLINK with the details of the link: as they are
+      --  (MS-SMB2 2.2.2.2.1), and in an error context, as SMB 3.1.1 has them
+      --  (2.2.2.1)
+      declare
+         Header : constant SMB.Bytes (0 .. 63) := (others => 0);
+         Link : constant SMB.Bytes :=
+           Hex ("1c000000" & "53594d4c" & "0c0000a0" & "1000" & "0000"
+                & "0000" & "0200" & "0200" & "0200" & "01000000"
+                & "7800" & "7800");
+         Old_Form : constant SMB.Bytes :=
+           Header & Hex ("0900" & "00" & "00" & "20000000") & Link;
+         New_Form : constant SMB.Bytes :=
+           Header & Hex ("0900" & "01" & "00" & "28000000")
+           & Hex ("20000000" & "00000000") & Link;
+      begin
+         SMB.Core_Protocol.Parse_Response
+           (Old_Form, SMB.Core_Wire.Command_Code (5), 16#8000_002D#, Info,
+            Status);
+         Assert (Status = SMB.Ok, "ERROR with the details of a link");
+         SMB.Core_Protocol.Parse_Response
+           (New_Form, SMB.Core_Wire.Command_Code (5), 16#8000_002D#, Info,
+            Status);
+         Assert (Status = SMB.Ok, "ERROR with an error context");
+      end;
    end Test_Error_Reserved;
 
    procedure Test_Read_Reserved is
@@ -7433,7 +7456,7 @@ procedure Test_Suite is
       SMB.Core_Protocol.Parse_Response
         (Error_Packet, SMB.Core_Wire.Command_Code (8),
          SMB.Status_End_Of_File, Info, Status);
-      Assert (Status /= SMB.Ok, "nonzero SMB2.1 ErrorContextCount accepted");
+      Assert (Status = SMB.Ok, "error response with a context rejected");
       Error_Packet (66) := 0;
       Error_Packet (67) := 1;
       SMB.Core_Protocol.Parse_Response
@@ -7551,6 +7574,22 @@ procedure Test_Suite is
                  & (if Directory then "01000000" else "40000000")
                  & "7800" & "0200" & "00000000" & "00000000" & "6100"),
             "CREATE request");
+         --  With DELETE access it has FILE_OPEN_REPARSE_POINT, too.
+         SMB.Core_Protocol.Build_Create
+           (Hex ("6100"), 16#0001_0080#, 1, Directory, Output, Used, Status);
+         Expect
+           (Hex ("3900" & "00" & "00" & "02000000" & "0000000000000000"
+                 & "0000000000000000" & "80000100"
+                 & (if Directory then "10000000" else "00000000")
+                 & "07000000" & "01000000"
+                 & (if Directory then "01002000" else "40002000")
+                 & "7800" & "0200" & "00000000" & "00000000" & "6100"),
+            "CREATE request for the link itself");
+         --  All other rights together
+         Assert
+           (SMB.Core_Protocol.Create_Options (not 16#0001_0000#, Directory)
+            = (if Directory then 1 else 16#40#),
+            "CREATE options without DELETE access");
       end loop;
       SMB.Core_Protocol.Build_Create
         (SMB.Bytes'(0 => 16#61#), 0, 1, False, Output, Used, Status);
@@ -7766,8 +7805,21 @@ procedure Test_Suite is
       Create (66) := 1;
       Parse (Create (0 .. 151), 5, SMB.Unsupported_Feature, "CREATE oplock");
       Create (66) := 0;
-      Create (67) := 1;
-      Parse (Create (0 .. 151), 5, SMB.Unsupported_Feature, "CREATE flags");
+      --  The flag for a reparse point is the only one.
+      for Flags in SMB.Byte loop
+         Create (67) := Flags;
+         Parse
+           (Create (0 .. 151), 5,
+            (if Flags in 0 | 1 then SMB.Ok else SMB.Unsupported_Feature),
+            "CREATE flags" & Flags'Image);
+         Assert
+           (SMB.Core_Protocol.Followed_Reparse_Point (Create (0 .. 151))
+            = (Flags /= 0),
+            "reparse point flag" & Flags'Image);
+      end loop;
+      Assert
+        (not SMB.Core_Protocol.Followed_Reparse_Point (Create (0 .. 66)),
+         "reparse point flag of a short response");
       Create (67) := 0;
       Create (144) := 153;
       Parse (Create (0 .. 151), 5, SMB.Invalid_Offset, "CREATE contexts past the end");
@@ -7819,7 +7871,38 @@ procedure Test_Suite is
               (Buffer, Cursor, Directory_Info, Status);
             Assert (Status = Expected, Label & ": " & Status'Image);
          end Directory;
+
+         --  An entry with these attributes, and with Tag in EaSize
+         procedure Check_Link
+           (Attributes, Tag : SMB.DWord; Expected : Boolean; Label : String)
+         is
+            Buffer : SMB.Bytes := Entry_Of (0, 2);
+            Cursor : Natural := 0;
+            Directory_Info : SMB.Core_Protocol.Directory_Info;
+         begin
+            SMB.Wire.Put_U32 (Buffer, 56, Attributes);
+            SMB.Wire.Put_U32 (Buffer, 64, Tag);
+            SMB.Core_Protocol.Parse_Directory_Entry
+              (Buffer, Cursor, Directory_Info, Status);
+            Assert
+              (Status = SMB.Ok
+               and then Directory_Info.Attributes = Attributes
+               and then Directory_Info.Is_Link = Expected,
+               Label & ": " & Status'Image & " "
+               & Directory_Info.Is_Link'Image);
+         end Check_Link;
       begin
+         Check_Link (16#410#, 16#A000_0003#, True, "junction");
+         Check_Link (16#410#, 16#A000_000C#, True, "link to a directory");
+         Check_Link (16#420#, 16#A000_000C#, True, "link to a file");
+         Check_Link (16#420#, 16#A000_001D#, True, "link of WSL");
+         Check_Link (16#410#, 16#9000_001A#, False, "directory of a cloud");
+         Check_Link (16#410#, 16#9000_0027#, False, "directory of a file sync");
+         Check_Link (16#420#, 16#8000_0013#, False, "deduplicated file");
+         Check_Link (16#410#, not 16#2000_0000#, False, "every other bit");
+         --  Without the attribute, EaSize is a size.
+         Check_Link (16#10#, 16#A000_0003#, False, "no reparse point");
+         Check_Link (not 16#400#, 16#A000_0003#, False, "every other attribute");
          Directory (Entry_Of (0, 2, 24, 1), SMB.Ok, "short name of 24 bytes");
          Directory (Entry_Of (0, 2, 2), SMB.Ok, "short name of 2 bytes");
          Directory (Entry_Of (0, 2, 26), SMB.Invalid_Offset, "short name of 26 bytes");
@@ -10770,7 +10853,7 @@ procedure Test_Suite is
                  SMB.Core_Wire.U32_Byte
                    (SMB.Core_Client.Access_Mask
                       (SMB.Engine.Read_Write, True), 3))
-            and then Coordinator_Packet (104) = 16#40#
+            and then SMB.Wire.U32 (Coordinator_Packet, 104) = 16#20_0040#
             and then Coordinator_Packet (100) = 3
             and then SMB.Core_Client.Create_Delete_Access_Of
               (Coordinator)

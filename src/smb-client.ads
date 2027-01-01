@@ -30,6 +30,14 @@ package SMB.Client is
 
    --  File times are FILETIMEs, as the server sends them: 100-nanosecond
    --  intervals since 1601-01-01 UTC. To_Time converts one.
+   --
+   --  Is_Link says that the entry is a symbolic link, a junction or another
+   --  reparse point that stands for something else. A program that deletes
+   --  or copies a whole tree must not go into such a directory: behind a
+   --  junction it would find, and delete, files of another place, or go round
+   --  in circles. Remove_Directory removes such a directory itself, and
+   --  Remove_File such a file, not what is behind it. Samba follows links by
+   --  itself. They look like what is behind them, and Is_Link is False.
    type Directory_Entry is record
       Name : Ada.Strings.Unbounded.Unbounded_String;
       Size : SMB.QWord := 0;
@@ -38,6 +46,7 @@ package SMB.Client is
       Last_Access_Time : SMB.QWord := 0;
       Last_Write_Time : SMB.QWord := 0;
       Change_Time : SMB.QWord := 0;
+      Is_Link : Boolean := False;
    end record;
    type Directory_Entry_Array is array (Natural range <>) of Directory_Entry;
 
@@ -147,6 +156,9 @@ package SMB.Client is
       File : Handle;
       Offset : SMB.QWord;
       Data : SMB.Bytes);
+
+   --  If the server refuses, this raises SMB.NT_Status_Error, and File stays
+   --  open unless the server says that it is closed already.
    procedure Close (Client : in out Connection; File : in out Handle);
 
    --  What the server reports of an open file: its FileNetworkOpenInformation
@@ -182,10 +194,15 @@ package SMB.Client is
    --  server sends for a time it does not keep.
    function To_Time (Value : SMB.QWord) return Ada.Calendar.Time;
 
+   --  Raises SMB.Protocol_Error, without ending the connection, if the
+   --  directory has more than 100_000 entries or a name that is not UTF-16.
    function List_Directory
      (Client : in out Connection;
       Path : String := "") return Directory_Entry_Array;
    procedure Make_Directory (Client : in out Connection; Path : String);
+
+   --  If Path is a link, these three work on the link itself. Rename is for
+   --  files, and for links to files.
    procedure Remove_File (Client : in out Connection; Path : String);
    procedure Remove_Directory (Client : in out Connection; Path : String);
    procedure Rename (Client : in out Connection; Old_Path, New_Path : String);

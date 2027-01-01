@@ -387,7 +387,7 @@ package body SMB.Core_Protocol with SPARK_Mode is
          (for all Byte_Index in 0 .. 3 =>
             Output (Output'First + 40 + Byte_Index) =
               SMB.Core_Wire.U32_Byte
-                ((if Directory then 1 else 16#40#), Byte_Index))
+                (Create_Options (Access_Mask, Directory), Byte_Index))
        and then
          (for all Byte_Index in 0 .. 1 =>
             Output (Output'First + 46 + Byte_Index) =
@@ -423,7 +423,7 @@ package body SMB.Core_Protocol with SPARK_Mode is
       pragma Assert (Zero_Fields_Hold);
       Put_U32 (Output, 36, Disposition, Status);
       pragma Assert (Zero_Fields_Hold);
-      Put_U32 (Output, 40, (if Directory then 1 else 16#40#), Status);
+      Put_U32 (Output, 40, Create_Options (Access_Mask, Directory), Status);
       pragma Assert (Zero_Fields_Hold);
       Put_U16 (Output, 44, 120, Status);
       pragma Assert (Zero_Fields_Hold);
@@ -1181,10 +1181,8 @@ package body SMB.Core_Protocol with SPARK_Mode is
          return;
       end if;
       Available := Packet'Length - 72;
-      if Packet (Packet'First + 66) /= 0 then
-         Status := SMB.Invalid_Protocol;
-         return;
-      end if;
+      --  ErrorContextCount is not looked at, nor is ErrorData: nothing here
+      --  needs the details of an error.
       Read_U16 (Packet, 64, Count, Status);
       if Count /= 9 then
          Status := SMB.Invalid_Protocol;
@@ -1361,9 +1359,11 @@ package body SMB.Core_Protocol with SPARK_Mode is
             return;
          end if;
          Read_U16 (Packet, 64, Structure, Header_Status);
+         --  The flag for a reparse point, 1, is for the caller, who knows
+         --  whether the server should have followed it. There is no other.
          if Structure /= 89
            or else Packet (Packet'First + 66) /= 0
-           or else Packet (Packet'First + 67) /= 0
+           or else Packet (Packet'First + 67) > 1
          then
             Status := SMB.Unsupported_Feature;
             return;
@@ -1543,6 +1543,11 @@ package body SMB.Core_Protocol with SPARK_Mode is
       Info.Last_Write_Time :=
         SMB.Core_Wire.Encoded_U64 (Buffer, Cursor + 24);
       Info.Change_Time := SMB.Core_Wire.Encoded_U64 (Buffer, Cursor + 32);
+      --  EaSize, at 64, is the tag of a reparse point.
+      Info.Is_Link := (Info.Attributes and 16#400#) /= 0
+        and then
+          (SMB.Core_Wire.Encoded_U32 (Buffer, Cursor + 64)
+             and 16#2000_0000#) /= 0;
       Name_Length := SMB.Core_Wire.Encoded_U32 (Buffer, Cursor + 60);
       Short_Name_Length := Buffer (Buffer'First + Cursor + 68);
       if not Fits (Name_Length, Remaining - 104)

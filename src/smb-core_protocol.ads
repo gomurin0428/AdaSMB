@@ -81,6 +81,9 @@ package SMB.Core_Protocol is
       Last_Access_Time : SMB.QWord := 0;
       Last_Write_Time : SMB.QWord := 0;
       Change_Time : SMB.QWord := 0;
+      --  The entry stands for something else, as a symbolic link or a
+      --  junction does (SMB.Spec.FSCC.Is_Link).
+      Is_Link : Boolean := False;
    end record;
 
    --  FILE_NETWORK_OPEN_INFORMATION (MS-FSCC), which QUERY_INFO returns for
@@ -172,6 +175,15 @@ package SMB.Core_Protocol is
                  Output (Output'First + 8 + Index) =
                    Name (Name'First + Index)));
 
+   --  A CREATE's CreateOptions: FILE_DIRECTORY_FILE or
+   --  FILE_NON_DIRECTORY_FILE, and with DELETE access also
+   --  FILE_OPEN_REPARSE_POINT. So a link is removed or renamed itself, and
+   --  not what it leads to (MS-SMB2 2.2.13).
+   function Create_Options
+     (Access_Mask : SMB.DWord; Directory : Boolean) return SMB.DWord is
+     ((if Directory then 1 else 16#40#)
+      or (if (Access_Mask and 16#1_0000#) /= 0 then 16#20_0000# else 0));
+
    procedure Build_Create
      (Name : SMB.Bytes;
       Access_Mask, Disposition : SMB.DWord;
@@ -225,7 +237,7 @@ package SMB.Core_Protocol is
               (for all Byte_Index in 0 .. 3 =>
                  Output (Output'First + 40 + Byte_Index) =
                    SMB.Core_Wire.U32_Byte
-                     ((if Directory then 1 else 16#40#), Byte_Index))
+                     (Create_Options (Access_Mask, Directory), Byte_Index))
             and then
               (for all Byte_Index in 0 .. 3 =>
                  Output (Output'First + 36 + Byte_Index) =
@@ -617,6 +629,21 @@ package SMB.Core_Protocol is
             and then SMB.Core_Wire.Encoded_U16 (Output, 0) = 4
             and then SMB.Core_Wire.Encoded_U16 (Output, 2) = 0);
 
+   --  Whether the response to a CREATE says that the path ends at a reparse
+   --  point, such as a junction, and that the server has followed it
+   --  (SMB2_CREATE_FLAG_REPARSEPOINT, MS-SMB2 2.2.14).
+   function Followed_Reparse_Point (Packet : SMB.Bytes) return Boolean is
+     (Packet'Length > 67 and then Packet (Packet'First + 67) /= 0)
+   with Pre => Packet'Length <= SMB.Maximum_Frame_Size;
+
+   --  Whether the answer to a CLOSE says that the file is closed. Some
+   --  errors say so, too: the server has closed it before by itself
+   --  (MS-SMB2 3.3.5.10), or has ended its share (3.3.5.2.11).
+   function Means_Closed (Nt_Status : SMB.DWord) return Boolean is
+     (Nt_Status in SMB.Success
+                 | SMB.Status_File_Closed
+                 | SMB.Status_Network_Name_Deleted);
+
    procedure Parse_Response
      (Packet : SMB.Bytes;
       Command : SMB.Core_Wire.Command_Code;
@@ -713,6 +740,12 @@ package SMB.Core_Protocol is
    with Pre => Buffer'Length <= SMB.Maximum_Frame_Size
      and then Cursor <= Buffer'Length,
      Post => Cursor <= Buffer'Length
+       --  The last one is for a name that is not UTF-16, in an entry that is
+       --  otherwise as it should be.
+       and then Status in SMB.Ok
+                        | SMB.Invalid_Length
+                        | SMB.Invalid_Offset
+                        | SMB.Invalid_Encoding
        and then (if Status /= SMB.Ok then Cursor = Cursor'Old)
        and then (if Status = SMB.Ok then
          Cursor > Cursor'Old
@@ -737,6 +770,10 @@ package SMB.Core_Protocol is
            SMB.Core_Wire.Encoded_U64 (Buffer, Cursor'Old + 40)
          and then Info.Attributes = SMB.Core_Wire.Encoded_U32
            (Buffer, Cursor'Old + 56)
+         and then Info.Is_Link = SMB.Spec.FSCC.Is_Link
+           (File_Attributes =>
+              SMB.Core_Wire.Encoded_U32 (Buffer, Cursor'Old + 56),
+            Ea_Size => SMB.Core_Wire.Encoded_U32 (Buffer, Cursor'Old + 64))
          and then Info.Creation_Time =
            SMB.Core_Wire.Encoded_U64 (Buffer, Cursor'Old + 8)
          and then Info.Last_Access_Time =
