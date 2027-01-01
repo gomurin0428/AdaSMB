@@ -60,6 +60,7 @@ def play(name: str, wanted: dict[str, str], *, host: str = HOST, dialect: int = 
         "HOST": HOST, "PORT": str(port.number), "SHARE": "share", "USER": "User",
         "PASSWORD": "Password", "DOMAIN": "Domain",
         "DIALECTS": "311" if dialect == SMB_311 else "any", **variables})
+    port.close()
     if port.errors:
         raise RuntimeError(f"{name}: {port.errors}")
     compare(name, found, wanted)

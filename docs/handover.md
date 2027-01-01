@@ -145,7 +145,8 @@ of date.
 | after 0.6.0 | Several requests in flight, phase 6: Windows Server with few credits, and the speed measured again | merged (#205) |
 | after 0.6.0 | Several shares per connection: the design ([shares-design.md](shares-design.md)) | merged (#206) |
 | after 0.6.0 | Several shares per connection, phase 2: links and unusual listings no longer end the connection | merged (#207) |
-| after 0.6.0 | Several shares per connection, phase 3: the engine keeps up to 64 shares | this pull request (#208) |
+| after 0.6.0 | Several shares per connection, phase 3: the engine keeps up to 64 shares | merged (#208) |
+| after 0.6.0 | Several shares per connection, phase 4: `Share`, `Connect_Share` and `Disconnect_Share` in `SMB.Client` | this pull request (#209) |
 
 * Mutation testing: [AdaMutant](https://github.com/gomurin0428/AdaMutant)
   came in with #103. The first full run over `src/*.adb` was triaged in
@@ -1040,9 +1041,8 @@ does now.
 ## The table of shares in the engine (#208)
 
 Phase 3 of [shares-design.md](shares-design.md). `SMB.Engine` can keep up to 64
-shares of its session, each with its open files. Programs notice nothing:
-`SMB.Client` still connects one share, and still ends the connection if it
-cannot open files there.
+shares of its session, each with its open files. `SMB.Client` used only one of
+them until #209.
 
 * At most one share is the current one. Requests are for it, and the phase is
   `Share_Connected`. In the phase `Authenticated` none is the current one, but
@@ -1063,8 +1063,7 @@ cannot open files there.
 * If a new share gets the TreeId of one in the table, the older one is gone
   with its files: the server must have ended it.
 * A TREE_DISCONNECT ends the share with its files, whatever the server answers.
-  Until now a refused one left the share connected in the engine. `SMB.Client`
-  then sent LOGOFF and closed the socket, which it does still.
+  Before, a refused one left the share connected in the engine.
 * `Parse_Response` also accepts shares of named pipes and printers
   (`Is_Disk`). `Mark_Share_Connected` decides whether files can be opened on a
   share (`Can_Open_Files`). If not, only a TREE_DISCONNECT or a LOGOFF can
@@ -1095,9 +1094,81 @@ cannot open files there.
   | Open and close a file | 299 µs | 518 µs | 159 µs |
   | `Read` of 4 KiB | 135 µs | 206 µs | 123 µs |
   | `Write` of 4 KiB | 132 µs | 178 µs | 134 µs |
-* Tests: `tests/share_tests.adb` (`test_suite shares`). Only `SMB.Client` still
-  ends the connection if no files can be opened on the share, so
-  `links_integration.py` tries that.
+* Tests: `tests/share_tests.adb` (`test_suite shares`). What `SMB.Client` does
+  if no files can be opened on a share has been in `shares_integration.py`
+  since [#209](#shares-in-smbclient-209).
+
+## Shares in `SMB.Client` (#209)
+
+Phase 4 of [shares-design.md](shares-design.md), whose rules hold. The
+[README](../README.md#several-shares) says how a program uses it.
+
+* `Connection.Shares` has 64 places. One for a share in use has its name, its
+  token in the engine and the numbers of its uses. A place without uses is
+  free, and a new share gets the first one. A `Share` is the number of a use
+  and that of its connection, the first one that the engine has given the
+  connection. The engine gives it a new one with each `Connect`, because it
+  has to tell the files of one logon from those of the next.
+* Every call first makes its share the current one in the engine: `Use_Share`
+  for a path, `Use_Share_Of` for a file. If another share has got the TreeId,
+  these two raise the error that the server would have sent (`Is_Replaced`).
+* `Connect_Share` joins a share that is there, unless the server has said that
+  it has ended (`Has_Ended`), or has given its TreeId away, which the engine
+  knows.
+* `Disconnect_Share` and `Disconnect` go on after an error and raise the first
+  one when they are through (`Kept_Error`). An error that ends the connection
+  takes the place of an earlier one.
+* A call that is aborted can leave a request without its answer. `Read` and
+  `Write` then end the connection (`Transfer_Guard`). After another call the
+  engine stays busy and refuses every request, as before. `Is_Connected` is
+  still true, and only `Disconnect` helps. It ends the connection, but raises
+  `SMB.Protocol_Error`. `Connect` and `Authenticate` can be aborted halfway,
+  too. Then also only `Disconnect` helps, which raises nothing before the logon
+  is complete, and `Is_Connected` can be false.
+* With GNAT, an abort takes effect after the next finalization of an object,
+  not at every assignment. The table of shares has to be right at each such
+  place:
+  * The vectors of uses do without the checks for tampering. With them, GNAT
+    finalizes an object each time it looks for a number in a vector. In
+    `Disconnect_Share` for the default share an abort could then take effect
+    when that share is forgotten, but its use has not ended. Only `Disconnect`
+    could end that use then.
+  * A new share comes into the table only after the server's answer, in
+    assignments between which no abort takes effect.
+  * The table is an array. A loop over a vector has such places, and one of
+    them was between the end of a share's uses and its TREE_DISCONNECT.
+* GNAT 14.2 has more such places. At one of them an abort can damage the heap:
+  a new object that needs finalization is already in the run-time's list, but
+  not initialized yet (`Allocate_Any_Controlled` in `s-stposu.adb`). That is
+  another reason for the array. `List_Directory` still has a vector that grows
+  in this way, as in 0.6.0. GNAT 15.3 and 16.1 do not have this place.
+* Tests: `tests/shares_integration.py` (`make shares-test`, in CI on Linux and
+  Windows) goes through the rules with a made-up server, as
+  `tests/links_integration.py` does, and checks the TreeId of each request.
+  `tests/samba_integration.py` has two shares with files of the same names, a
+  share that the server ends, shares that cannot be had, and 64 at once. These
+  calls were also tried with Samba 4.20.4, 4.21.4, 4.22.3, 4.23.6 and 4.24.7,
+  and all ended as with CI's 4.19.5. Both use `tests/path_client.adb`, whose
+  calls can name a share.
+* `Test_Aborts` aborts a task at a chosen one of these places, without a clock.
+  `tests/shares_integration.py` does so with each call at every place that it
+  has with the GNAT at hand, 15 or later. Afterwards all must be as before the
+  call or as after it, or only `Disconnect` may work. When the program then
+  ends the uses that it knows of, no share may be left. And after `Disconnect`
+  the same `Connection` can connect again.
+* That script makes about 1,800 connections. Windows has 16,384 ports for
+  outgoing ones and keeps each for two minutes, so do not run several at the
+  same time.
+* AdaMutant leaves `src/smb-client.adb` out. So 82 mistakes were put into these
+  parts one by one, by a script. `tests/shares_integration.py` alone finds all
+  but three, which change no result. Without `Has_Engine` in
+  `Disconnect_Share`, the table of a finalized `Connection` is empty anyway. A
+  use can also get its number after it is in the vector, because no abort takes
+  effect in between. And `Reserve_Capacity` only matters when the heap has no
+  room.
+* To find its share costs a call nothing that could be measured, neither with
+  4 KiB nor with 8 MiB. The
+  [engine's section](#the-table-of-shares-in-the-engine-208) has numbers.
 
 ## SMB 3.1.1 negotiate contexts (#120)
 
@@ -1327,11 +1398,12 @@ opens a received one. It is a stateless SPARK unit, like
   [pipelining-design.md](pipelining-design.md) planned it (#200 to #205).
   Several shares per connection are next, after
   [shares-design.md](shares-design.md). Its phases 2
-  ([links and listings](#links-and-listings-207)) and 3
-  ([the engine](#the-table-of-shares-in-the-engine-208)) are done. Phase 4
-  follows: the shares in `SMB.Client`. The maintainer decided on 2027-01-01
-  that the next release, 0.7.0, waits for all phases. Its notes must say what
-  programs have to do that copy or delete whole trees (README, `Is_Link`).
+  ([links and listings](#links-and-listings-207)), 3
+  ([the engine](#the-table-of-shares-in-the-engine-208)) and 4
+  ([the API](#shares-in-smbclient-209)) are done. Phase 5 follows: the same
+  calls on Windows Server. The maintainer decided on 2027-01-01 that the next
+  release, 0.7.0, waits for all phases. Its notes must say what programs have
+  to do that copy or delete whole trees (README, `Is_Link`).
 * SPARK Platinum ([platinum-design.md](platinum-design.md)), whose
   decisions the maintainer approved on 2026-11-18: phase 2 is merged
   (#149); phase 3 (the SMB2 messages) started with the header (#150) and

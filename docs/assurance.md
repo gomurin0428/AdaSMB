@@ -345,6 +345,22 @@ also check that an existing handle remains usable. The post-send abort and
 disconnect policy is unchanged. This remains native adapter testing, not a
 formal proof of the facade's exception semantics.
 
+What a program sees of several shares is native code as well: their names, the
+uses that `Connect_Share` begins and `Disconnect_Share` ends, the default
+share, and the share that `SMB.Client` selects in the engine before each call.
+If it selected a wrong one, no request for an open file would go out, because
+the engine knows the file's share. But a call with a path would work on the
+wrong share. The tests look for that with files of the same name on two shares,
+and `tests/shares_integration.py` compares the TreeId of every request with the
+share that it has to be for.
+
+If a task is aborted in such a call, its shares have to be as before the call
+or as after it, or only `Disconnect` may work. That test aborts each call once
+at every place where the run-time of GNAT 15 or later lets an abort take
+effect. The run-time of GNAT 14.2 has more such places. At one of them an abort
+can damage the heap: while a vector grows whose elements need finalization,
+such as the entries in `List_Directory`.
+
 `Authenticate` similarly invokes `Core_Auth.Validate_Credentials` before
 SESSION_SETUP and outside its communication handler when the session is ready
 for authentication. That stateless core helper proves run-time safety and
@@ -488,7 +504,8 @@ remain trusted.
 | `SMB.Client` | `Authenticate_Kerberos`, `Ask_KDC`, `Require_Progress`, `Meaning`, `Another_Realm` | I/O pump for `SMB.Core_KDC` and `SMB.Core_Logon`: a connection to the KDC for each request, under the connection's timeout; caller/OS entropy, clock input, the message for each failure, exception translation and transport cleanup |
 | `SMB.Client` | `List_Directory` | Trusted folder lifetime and cleanup, UTF-16 decoding, dot-entry filtering, the refusal of names that are paths, the copy of each entry's fields, such as `Is_Link`, vector allocation/insertion, exception translation and socket pumping around the typed directory coordinator. |
 | `SMB.Client` | `Open_File`, `Close`, `Make_Directory`, `Remove_File`, `Remove_Directory` | Public wrappers over typed CREATE/CLOSE/SET_INFO flows; path validation/conversion, local object and temporary-handle lifetime, cleanup, and exception/NTSTATUS translation remain trusted. |
-| `SMB.Client` | `Connect`, `Connect_Share`, `Disconnect`, `Execute_Connection` | Trusted OS socket/entropy setup, share path encoding, exact returned packet slicing and socket pumping, exception/NTSTATUS translation, best-effort TREE_DISCONNECT/LOGOFF ordering, and transport cleanup. |
+| `SMB.Client` | `Connect`, `Connect_Share`, `Disconnect_Share`, `Disconnect`, `Execute_Connection` | Trusted OS socket/entropy setup, share path encoding, exact returned packet slicing and socket pumping, exception/NTSTATUS translation, the order of CLOSE, TREE_DISCONNECT and LOGOFF, which goes on after an error, and transport cleanup. |
+| `SMB.Client` | `Begin_Use`, `Connect_New`, `End_Share`, `Log_Off`, `Place_Of`, `Same_Name`, `Is_Replaced`, `Use_Share`, `Use_Share_Of` | The names and the uses of the connected shares, the default share, and the choice of the current share before each call |
 | `SMB.Client` | `Set_Size` | Trusted SET_INFO socket orchestration around `SMB.Core_Resize`, cleanup and exception/NTSTATUS translation. What the server does to the file, such as filling an extension with zeros, is outside the proof. |
 | `SMB.Client` | `Query_Information`, `To_Time` | Trusted QUERY_INFO socket orchestration, the copy of the proved result into `File_Information`, cleanup, and exception/NTSTATUS translation; `To_Time`'s FILETIME arithmetic and range checks, and `Ada.Calendar` itself. The times and sizes are what the server reports. |
 | `SMB.Client` | `Execute_Metadata`, `Set_Disposition`, `Rename` | Trusted SET_INFO socket orchestration, path validation and UTF-16 encoding, allocation, temporary-handle lifetime, cleanup, and exception/NTSTATUS translation. DELETE authorization and server-side disposition/rename effects are outside the proof. |

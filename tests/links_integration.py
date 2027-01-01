@@ -17,8 +17,8 @@ import time
 
 from kerberos_integration import HOST, ROOT, Port, client_environment
 from transfer_integration import (
-    CLOSE, CREATE, LOGOFF, READ, SESSIONS, SMB_311, SUCCESS, TREE_CONNECT, TREE_DISCONNECT, Case,
-    Request, Server, Session, ended)
+    CLOSE, CREATE, LOGOFF, READ, SESSIONS, SMB_311, SUCCESS, TREE_CONNECT, TREE_DISCONNECT,
+    TREE_ID, Case, Request, Server, Session, ended)
 
 CLIENT = ROOT / "build" / "bin" / ("path_client" + (".exe" if os.name == "nt" else ""))
 QUERY_DIRECTORY, SET_INFO = 14, 17
@@ -47,6 +47,8 @@ class Step:
         # where is the offset of the FileId, and wanted are bytes at other offsets.
         self.command, self.where, self.status, self.body = command, where, status, body
         self.wanted = wanted or {}
+        self.file = 0  # the number of its CREATE, or 0 for the last one
+        self.tree = self.new_tree = TREE_ID  # the TreeIds of the request and of the answer
 
     def answer(self, session: Session, file_id: bytes) -> bytes:
         if self.status == STOPPED_ON_SYMLINK:
@@ -56,10 +58,12 @@ class Step:
         return self.body.replace(b"this file's own\0", file_id)
 
     def check(self, request: Request, file_id: bytes) -> None:
-        wanted = self.wanted | ({self.where: file_id} if self.where else {})
+        wanted = self.wanted | {36: struct.pack("<I", self.tree)}
+        if self.where:
+            wanted[self.where] = file_id
         if request.command != self.command or any(
                 request.packet[at:at + len(value)] != value for at, value in wanted.items()):
-            raise RuntimeError(f"command {request.command} with {request.packet[64:].hex()}, "
+            raise RuntimeError(f"command {request.command} with {request.packet[36:].hex()}, "
                                f"not {self.command} with {wanted}")
 
 
@@ -100,6 +104,12 @@ def close(status: int = SUCCESS) -> Step:
     return Step(CLOSE, 72, status, struct.pack("<H58x", 60))
 
 
+def of(file: int, step: Step) -> Step:
+    """The step for the file with this number"""
+    step.file = file
+    return step
+
+
 def remove(status: int = SUCCESS) -> Step:
     """SET_INFO with FileDispositionInformation: delete the file when it is closed"""
     return Step(SET_INFO, 80, status, struct.pack("<H", 2), {66: b"\1\x0d", 96: b"\1"})
@@ -133,6 +143,9 @@ class Script(Server):
         self.steps = [step for _, steps, _ in calls for step in steps]
         self.files = 0
 
+    def __str__(self) -> str:
+        return f"{self.session.name}: {self.case.name}"
+
     def handle(self, request: Request) -> None:
         if request.command in (TREE_CONNECT, TREE_DISCONNECT, LOGOFF):
             if request.command != TREE_CONNECT and self.steps:
@@ -143,59 +156,38 @@ class Script(Server):
             raise RuntimeError(f"command {request.command} after the last one")
         step = self.steps.pop(0)
         self.files += request.command == CREATE
-        file_id = self.files.to_bytes(16, "little")
+        file_id = (step.file or self.files).to_bytes(16, "little")
         step.check(request, file_id)
         self.send(self.packet(request, step.status, step.answer(self.session, file_id)))
 
 
-class NoFiles(Server):
-    """No files can be opened on its share (MS-SMB2 2.2.10): it is one of named pipes (2) or a
-    printer (3), or it must be encrypted (0x8000), and the session is not."""
-
-    def __init__(self, session: Session, kind: int, flags: int):
-        super().__init__(session, Case(f"a share of kind {kind}, flags {flags:#x}", "", [], []))
-        self.share = struct.pack("<HBBIII", 16, kind, 0, flags, 0, 0x1F01FF)
-
-    def handle(self, request: Request) -> None:
-        if request.command != TREE_CONNECT:
-            raise RuntimeError(f"command {request.command} after the TREE_CONNECT")
-        self.send(self.packet(request, SUCCESS, self.share))
-
-
-def run(server: Server, arguments: list[str]) -> tuple[Port, subprocess.CompletedProcess]:
+def run(server: Script, calls: list[str], **variables: str) -> list[str]:
+    """The lines that path_client prints on these calls. variables are further SMB_TEST_ variables
+    for it. What it does at its end stands as a call without a name."""
     port = Port(server.serve)
+    arguments = [argument for call in calls if call for argument in call.split(" ", 1)]
     client = subprocess.run(
         [CLIENT, *arguments], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
         timeout=60, env=client_environment(
-            HOST=HOST, PORT=str(port.number), SHARE="share", USER="User", PASSWORD="Password",
-            DOMAIN="Domain", DIALECTS="311" if server.session.dialect == SMB_311 else "any"))
+            HOST=HOST, PORT=str(port.number), USER="User", PASSWORD="Password", DOMAIN="Domain",
+            DIALECTS="311" if server.session.dialect == SMB_311 else "any", **variables))
     deadline = time.monotonic() + 20
     while port.busy and time.monotonic() < deadline:
         time.sleep(0.005)
-    return port, client
-
-
-def refuse(server: NoFiles) -> None:
-    """Connect_Share ends the connection."""
-    port, client = run(server, ["open", "file"])
-    if port.errors or port.busy or not client.returncode or (
-            "SMB.PROTOCOL_ERROR : SMB connection response was rejected" not in client.stdout):
-        raise RuntimeError(f"{server.session.name}: {server.case.name}: {port.errors}: "
-                           f"{client.stdout}")
-
-
-def play(session: Session, name: str, calls: list) -> None:
-    server = Script(session, name, calls)
-    port, client = run(
-        server, [argument for call, _, _ in calls for argument in call.split(" ", 1)])
-    where, found = f"{session.name}: {name}", client.stdout.splitlines()
+    port.close()
+    found = client.stdout.splitlines()
     if port.errors or port.busy or server.steps:
-        raise RuntimeError(f"{where}: {port.errors or 'requests are missing'}: {found[-3:]}")
-    for (call, _, wanted), line in zip(calls, [*found, *[""] * len(calls)]):
-        if line != wanted:
-            raise RuntimeError(f"{where}: {call}: {line}, not {wanted}")
+        raise RuntimeError(f"{server}: {port.errors or 'requests are missing'}: {found[-3:]}")
     if client.returncode or len(found) != len(calls):
-        raise RuntimeError(f"{where}: {found[len(calls):]}")
+        raise RuntimeError(f"{server}: path_client ended with {client.returncode}: {found[-3:]}")
+    return found
+
+
+def play(server: Script, calls: list, **variables: str) -> None:
+    found = run(server, [call for call, _, _ in calls], **variables)
+    for (call, _, wanted), line in zip(calls, found):
+        if line != wanted:
+            raise RuntimeError(f"{server}: {call}: {line}, not {wanted}")
 
 
 # How the calls end
@@ -213,9 +205,10 @@ NOT_UTF_16 = bad_entry("INVALID_ENCODING")
 A_PATH = ended("SMB.PROTOCOL_ERROR (a name in the SMB directory is a path)")
 NO_PLACE = "SMB.INVALID_STATE (SMB CREATE cannot start: RESOURCE_LIMIT)"
 LOST = ended("SMB.PROTOCOL_ERROR (SMB CREATE response was rejected)", 0, "disconnected")
-GONE = ended("SMB.INVALID_STATE (SMB CREATE cannot start: INVALID_STATE_STATUS)", 0,
-             "disconnected")
+NOT_CONNECTED = "SMB.INVALID_STATE (SMB share is not connected)"
+GONE = ended(NOT_CONNECTED, 0, "disconnected")
 DONE = ended("done")
+ALL_DONE = ended("done", 0, "disconnected")
 
 # A call with the requests that it sends, and how it ends
 FILE_WORKS = ("open file", [create("file", FILE), read("text"), close()], ended("text"))
@@ -341,7 +334,8 @@ CASES = {
         *[bad_listing(ACCESS_DENIED)] * 255,
         ("remove-file link", [create("link", FILE | ITSELF), remove(FILE_CLOSED),
                               close(ACCESS_DENIED)], refused(FILE_CLOSED)),
-        ("open file", [], ended(NO_PLACE, FILE_CLOSED))],
+        ("open file", [], ended(NO_PLACE, FILE_CLOSED)),
+        ("disconnect /", [of(file, close()) for file in range(1, 257)], ALL_DONE)],
     "files that are closed already after a failed call": [
         *[bad_listing(FILE_CLOSED)] * 129, *[bad_listing(NETWORK_NAME_DELETED)] * 129,
         FILE_WORKS],
@@ -368,7 +362,8 @@ CASES = {
     "files that the server does not close": [
         *[("open file", [create("file", FILE), read("text"), close(ACCESS_DENIED)],
            refused(ACCESS_DENIED))] * 256,
-        ("open file", [], ended(NO_PLACE, ACCESS_DENIED))],
+        ("open file", [], ended(NO_PLACE, ACCESS_DENIED)),
+        ("disconnect /", [of(file, close()) for file in range(1, 257)], ALL_DONE)],
     "files that are closed already": [
         *[("open file", [create("file", FILE), read("text"), close(status)], refused(status))
           for status in (FILE_CLOSED, NETWORK_NAME_DELETED)] * 129,
@@ -379,17 +374,14 @@ CASES = {
 def main() -> None:
     sessions = [session for session in SESSIONS if "256" not in session.cipher]
     with concurrent.futures.ThreadPoolExecutor(8) as pool:
-        runs = [pool.submit(play, session, name, calls) for session in sessions
-                for name, calls in CASES.items()]
-        runs += [pool.submit(refuse, NoFiles(session, kind, flags)) for session in sessions
-                 for kind, flags in ((2, 0), (3, 0), (1, 0x8000))
-                 if not (session.cipher and flags)]
+        runs = [pool.submit(play, Script(session, name, calls), calls, SHARE="share")
+                for session in sessions for name, calls in CASES.items()]
         concurrent.futures.wait(runs)
         failures = [str(run.exception()) for run in runs if run.exception()]
         if failures:
             raise RuntimeError("\n".join(failures))
-    print(f"PASS: {len(CASES)} cases of links, listings and files that do not close, and "
-          f"shares without files, {len(runs)} runs")
+    print(f"PASS: {len(CASES)} cases of links, listings and files that do not close, "
+          f"{len(runs)} runs")
 
 
 if __name__ == "__main__":

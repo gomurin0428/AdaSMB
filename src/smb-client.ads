@@ -4,11 +4,16 @@ with Ada.Strings.Unbounded;
 with SMB.Core_Negotiate;
 with SMB.Engine;
 with SMB.Transport;
+private with Ada.Containers.Vectors;
 private with SMB.Heap_Owner;
 
 package SMB.Client is
    type Connection is new Ada.Finalization.Limited_Controlled with private;
    type Handle is limited private;
+
+   --  A use of a share, which the function Connect_Share has begun. A copy
+   --  means the same use. An object that has got no value is no share.
+   type Share is private;
 
    type Entropy_Source is access procedure (Output : out SMB.Bytes);
    type Access_Mode is (Read_Only, Write_Only, Read_Write);
@@ -138,13 +143,55 @@ package SMB.Client is
       KDC_Port : Positive := 88;
       Service_Host : String := "");
 
-   procedure Connect_Share (Client : in out Connection; Share : String);
+   --  Begins a use of a share of the server, and connects the share if it is
+   --  not connected yet. Keep the result: each use needs its
+   --  Disconnect_Share. A connection can have 64 shares at a time, and 256
+   --  open files on all of them together.
+   --
+   --  Without ending the connection, this raises SMB.NT_Status_Error if the
+   --  server refuses the share, SMB.Invalid_State for a 65th share, and
+   --  SMB.Protocol_Error for a name that cannot be right, or for a share
+   --  that AdaSMB cannot use: one of named pipes, such as IPC$, a printer,
+   --  or one that must be encrypted when the connection is not.
+   --
+   --  The server can end a share while it is in use. Then every call for it
+   --  or its files raises SMB.NT_Status_Error, and Last_NT_Status is
+   --  SMB.Status_Network_Name_Deleted. To go on, look at that, disconnect the
+   --  share, which sets another Last_NT_Status, and connect it again.
+   function Connect_Share
+     (Client : in out Connection; Name : String) return Share;
 
+   --  Ends the use Item, unless it has ended already. With the last use of a
+   --  share, its files that are still open are closed and the share is
+   --  disconnected, whatever the server answers. If it reports an error,
+   --  this raises the first one at the end. It is no error if a file, the
+   --  share or the session is gone already. If the connection ends on the
+   --  way, this raises what ended it. Without a connection it does nothing.
+   --  It raises SMB.Invalid_State only for a share of another Connection.
+   procedure Disconnect_Share (Client : in out Connection; Item : Share);
+
+   --  The same for the default share, which the calls without a share use.
+   --  There is one at a time: Connect_Share raises SMB.Invalid_State if the
+   --  connection has one already.
+   procedure Connect_Share (Client : in out Connection; Share : String);
+   procedure Disconnect_Share (Client : in out Connection);
+
+   --  Every call with a path has two forms. One has the share as On. The
+   --  other is for the default share. Both raise SMB.Invalid_State if there
+   --  is no such share, or if its use has ended. Calls with a file are for
+   --  the share on which it was opened.
+   function Open_File
+     (Client : in out Connection;
+      On : Share;
+      Path : String;
+      Mode : Access_Mode := Read_Only;
+      Disposition : Create_Disposition := Open_Existing) return Handle;
    function Open_File
      (Client : in out Connection;
       Path : String;
       Mode : Access_Mode := Read_Only;
       Disposition : Create_Disposition := Open_Existing) return Handle;
+
    --  Reads up to Length bytes, 1 MiB at most. The result can be shorter than
    --  that before the end of the file, and is empty only there.
    function Read
@@ -213,16 +260,39 @@ package SMB.Client is
    --  more than 100_000 entries, "." and ".." included.
    function List_Directory
      (Client : in out Connection;
+      On : Share;
       Path : String := "") return Directory_Entry_Array;
+   function List_Directory
+     (Client : in out Connection;
+      Path : String := "") return Directory_Entry_Array;
+
+   procedure Make_Directory
+     (Client : in out Connection; On : Share; Path : String);
    procedure Make_Directory (Client : in out Connection; Path : String);
 
    --  If Path is a link, these three work on the link itself. (Samba 4.20 and
    --  4.21 remove or rename what is behind it all the same, and so do later
    --  versions with "wide links = yes".) Rename is for files and for links to
    --  files.
+   procedure Remove_File
+     (Client : in out Connection; On : Share; Path : String);
    procedure Remove_File (Client : in out Connection; Path : String);
+   procedure Remove_Directory
+     (Client : in out Connection; On : Share; Path : String);
    procedure Remove_Directory (Client : in out Connection; Path : String);
+   procedure Rename
+     (Client : in out Connection; On : Share; Old_Path, New_Path : String);
    procedure Rename (Client : in out Connection; Old_Path, New_Path : String);
+
+   --  Closes the files that are still open, disconnects every share, however
+   --  many uses it has, and logs off. The connection has ended then, also if
+   --  this raises an error. That is the server's first one, as for
+   --  Disconnect_Share, or what ended the connection before the logoff.
+   --  Without a connection this does nothing.
+   --
+   --  If a task is aborted in another call, the connection may refuse every
+   --  call but this one, which may then raise SMB.Protocol_Error when it has
+   --  ended the connection.
    procedure Disconnect (Client : in out Connection);
 
    function Last_NT_Status (Client : Connection) return SMB.DWord;
@@ -265,6 +335,35 @@ private
    type Engine_Owner is new Engine_Owners.Owner with null record;
    overriding procedure Initialize (Self : in out Engine_Owner);
 
+   --  Owner is the number of the Connection, and Number that of the use. A
+   --  Connection gives no number twice, whatever it is connected to.
+   type Share is record
+      Owner : SMB.QWord := 0;
+      Number : SMB.QWord := 0;
+   end record;
+
+   --  An abort takes effect after the finalization of an object, for example,
+   --  and the table of shares has to be right then. With these checks, GNAT
+   --  finalizes one each time it looks for an element in a vector. In
+   --  Disconnect_Share that would be when the default share is forgotten, but
+   --  its use has not ended.
+   pragma Suppress (Tampering_Check);
+
+   use type SMB.QWord;
+   package Number_Vectors is new Ada.Containers.Vectors (Positive, SMB.QWord);
+
+   --  A share that is in use, or a free place for one
+   type Used_Share is record
+      Name : Ada.Strings.Unbounded.Unbounded_String;
+      Token : SMB.Engine.Share_Token;
+      --  The numbers of its uses. Without any, the place is free.
+      Uses : Number_Vectors.Vector;
+      --  The server has answered that it has ended the share. If it has
+      --  given its TreeId to another one, only the engine knows that.
+      Has_Ended : Boolean := False;
+   end record;
+   type Share_Table is array (1 .. SMB.Engine.Maximum_Shares) of Used_Share;
+
    type Connection is new Ada.Finalization.Limited_Controlled with record
       Channel : SMB.Transport.Connection;
       Host : Ada.Strings.Unbounded.Unbounded_String;
@@ -273,12 +372,20 @@ private
       Last_Status : SMB.DWord := SMB.Success;
       Unverified_Authentication_Status : SMB.DWord := 0;
       Kerberos_Error : Natural := 0;
+      --  The first number that the engine has given to the connection. It
+      --  gives a new one with each Connect, and none to two objects.
+      Number : SMB.QWord := 0;
+      Shares : Share_Table;
+      Last_Use : SMB.QWord := 0;
+      Default_Share : Share;
       --  The last component: if the heap has no room for the state, GNAT may
       --  still finalize the object, and then needs all that is before it.
       Core : Engine_Owner;
    end record;
 
+   --  Share_Token is the share on which the file was opened.
    type Handle is limited record
       Engine_Token : SMB.Engine.Handle_Token;
+      Share_Token : SMB.Engine.Share_Token;
    end record;
 end SMB.Client;

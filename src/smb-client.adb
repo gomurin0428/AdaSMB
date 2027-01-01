@@ -1,5 +1,4 @@
 with Ada.Calendar.Formatting;
-with Ada.Containers.Vectors;
 with Ada.Exceptions;
 with Ada.Real_Time;
 with SMB.Clock;
@@ -36,7 +35,7 @@ package body SMB.Client is
    use type SMB.Core_Transfer.Transfer_Kind;
    use type SMB.Core_Window.Stop_Reason;
    use type SMB.DWord;
-   use type SMB.QWord;
+   use type SMB.Engine.Share_Token;
 
    File_Delete           : constant SMB.DWord := 16#0001_0000#;
    Disconnected : constant SMB.Engine.Phase := SMB.Engine.Disconnected;
@@ -233,6 +232,10 @@ package body SMB.Client is
    begin
       SMB.Transport.Close (Client.Channel);
       SMB.Engine.Invalidate (Client.Core.Item.all, Engine_Status);
+      for Item of Client.Shares loop
+         Item.Uses.Clear;
+      end loop;
+      Client.Default_Share := (others => <>);
       Client.Host := Ada.Strings.Unbounded.Null_Unbounded_String;
       Client.Last_Status := SMB.Success;
       Client.Unverified_Authentication_Status := 0;
@@ -246,12 +249,31 @@ package body SMB.Client is
       Client.Last_Status := Status;
    end Clear_State_Preserving_Status;
 
+   procedure Raise_Status (Client : in out Connection; Status : SMB.DWord)
+   with No_Return;
+
+   procedure Raise_Status (Client : in out Connection; Status : SMB.DWord) is
+   begin
+      Client.Last_Status := Status;
+      raise SMB.NT_Status_Error with
+        "server returned NTSTATUS" & SMB.DWord'Image (Status);
+   end Raise_Status;
+
+   --  Status is the answer to a request for the current share, if there is
+   --  one.
    procedure Require_Status (Client : in out Connection; Status : SMB.DWord) is
    begin
       Client.Last_Status := Status;
+      if Status = SMB.Status_Network_Name_Deleted then
+         for Item of Client.Shares loop
+            if Item.Token = SMB.Engine.Current_Share (Client.Core.Item.all)
+            then
+               Item.Has_Ended := True;
+            end if;
+         end loop;
+      end if;
       if Status /= SMB.Success then
-         raise SMB.NT_Status_Error with
-           "server returned NTSTATUS" & SMB.DWord'Image (Status);
+         Raise_Status (Client, Status);
       end if;
    end Require_Status;
 
@@ -269,6 +291,68 @@ package body SMB.Client is
          raise SMB.Protocol_Error with Context;
       end if;
    end Require_Authentication_Status;
+
+   --  Whether a program still uses this share, but the engine does not know
+   --  it any more: the server has given its TreeId to another one.
+   function Is_Replaced
+     (Client : Connection; Token : SMB.Engine.Share_Token) return Boolean is
+     ((for some Item of Client.Shares =>
+         Item.Token = Token and then not Item.Uses.Is_Empty)
+      and then
+        not SMB.Engine.Is_Connected (Client.Core.Item.all, Token));
+
+   --  Where the share of the use On is in Client.Shares, or 0
+   function Place_Of (Client : Connection; On : Share) return Natural is
+   begin
+      if On.Owner = Client.Number then
+         for Place in Client.Shares'Range loop
+            if Client.Shares (Place).Uses.Contains (On.Number) then
+               return Place;
+            end if;
+         end loop;
+      end if;
+      return 0;
+   end Place_Of;
+
+   --  Makes the share of the use On the current one, which the requests of
+   --  a call with a path are for.
+   procedure Use_Share (Client : in out Connection; On : Share) is
+      Place : constant Natural := Place_Of (Client, On);
+      Status : SMB.Core_Status;
+   begin
+      if Place = 0 then
+         raise SMB.Invalid_State with "SMB share is not connected";
+      elsif Is_Replaced (Client, Client.Shares (Place).Token) then
+         --  As the server would answer
+         Raise_Status (Client, SMB.Status_Network_Name_Deleted);
+      end if;
+      SMB.Engine.Select_Share
+        (Client.Core.Item.all, Client.Shares (Place).Token, Status);
+      if Status /= SMB.Ok then
+         --  A request still waits for its response: its task was aborted.
+         raise SMB.Invalid_State with
+           "SMB share cannot be used: " & SMB.Core_Status'Image (Status);
+      end if;
+   end Use_Share;
+
+   --  Makes the share of File the current one. If that fails for another
+   --  reason than here, the engine refuses the call's request.
+   procedure Use_Share_Of (Client : in out Connection; File : Handle) is
+      Ignore_Status : SMB.Core_Status;
+   begin
+      if Is_Replaced (Client, File.Share_Token) then
+         Raise_Status (Client, SMB.Status_Network_Name_Deleted);
+      end if;
+      SMB.Engine.Select_Share_Of
+        (Client.Core.Item.all, File.Engine_Token, Ignore_Status);
+   end Use_Share_Of;
+
+   --  File is closed.
+   procedure Forget (File : in out Handle) is
+   begin
+      File.Engine_Token := (others => 0);
+      File.Share_Token := (others => 0);
+   end Forget;
 
    procedure Check_Handle
      (Client : Connection;
@@ -415,6 +499,8 @@ package body SMB.Client is
       end;
       return Result : Handle do
          Result.Engine_Token := Token;
+         Result.Share_Token :=
+           SMB.Engine.Current_Share (Client.Core.Item.all);
       end return;
    exception
       when others =>
@@ -468,7 +554,7 @@ package body SMB.Client is
          end if;
          --  The file is closed after some errors, too.
          if SMB.Core_Protocol.Means_Closed (Client.Last_Status) then
-            File.Engine_Token := (others => 0);
+            Forget (File);
          end if;
          Require_Status (Client, Client.Last_Status);
       end;
@@ -664,6 +750,9 @@ package body SMB.Client is
          raise SMB.Invalid_State with
            "session engine rejected initialization: "
            & SMB.Core_Status'Image (Engine_Status);
+      end if;
+      if Client.Number = 0 then
+         Client.Number := SMB.Engine.Current_Owner_Id (Client.Core.Item.all);
       end if;
       Client.Entropy := Entropy;
       --  Connect asks the entropy source once, as it did before the salt.
@@ -1157,72 +1246,286 @@ package body SMB.Client is
       end;
    end Authenticate_Kerberos;
 
-   procedure Connect_Share (Client : in out Connection; Share : String) is
-      function Encoded_Path return SMB.Bytes is
-      begin
-         Require_Relative_Share (Share);
-         return Encode_Name
-           ("\\" & Ada.Strings.Unbounded.To_String (Client.Host) & "\" & Share);
-      end Encoded_Path;
-      Name : constant SMB.Bytes := Encoded_Path;
+   --  The UNC path of a share
+   function Share_Path (Client : Connection; Name : String) return SMB.Bytes is
+   begin
+      Require_Relative_Share (Name);
+      return Encode_Name
+        ("\\" & Ada.Strings.Unbounded.To_String (Client.Host) & "\" & Name);
+   end Share_Path;
+
+   --  Servers do not look at the case of letters. Here that is so for A to
+   --  Z only. Two names that differ in another letter are two shares here,
+   --  which the server connects one by one.
+   function Same_Name (Left, Right : String) return Boolean is
+      function Lower (C : Character) return Character is
+        (if C in 'A' .. 'Z' then Character'Val (Character'Pos (C) + 32)
+         else C);
+   begin
+      return Left'Length = Right'Length
+        and then
+          (for all Offset in 0 .. Left'Length - 1 =>
+             Lower (Left (Left'First + Offset)) =
+               Lower (Right (Right'First + Offset)));
+   end Same_Name;
+
+   --  Sends TREE_DISCONNECT for the current share. Client.Last_Status is the
+   --  server's answer. Whatever it is, the engine has no such share then.
+   procedure Disconnect_Current (Client : in out Connection) is
+      Packet : SMB.Bytes (0 .. 67) := (others => 0);
+      Used : Natural;
+      Status : SMB.Core_Status;
+      Operation : SMB.Core_Connection.Connection_Operation;
+   begin
+      SMB.Core_Connection.Prepare_Tree_Disconnect
+        (Operation, Client.Core.Item.all, Packet, Used, Status);
+      if Status /= SMB.Ok then
+         raise SMB.Protocol_Error with
+           "cannot prepare tree disconnect request";
+      end if;
+      Execute_Connection (Client, Operation, Packet, Used);
+   end Disconnect_Current;
+
+   --  Connects a share, which then is the current one.
+   procedure Connect_New (Client : in out Connection; Path : SMB.Bytes) is
       Packet : SMB.Bytes
-        (0 .. SMB.Core_Wire.Header_Size + 8 + Name'Length - 1) :=
+        (0 .. SMB.Core_Wire.Header_Size + 8 + Path'Length - 1) :=
           (others => 0);
       Used : Natural;
-      Engine_Status : SMB.Core_Status;
+      Status : SMB.Core_Status;
       Operation : SMB.Core_Connection.Connection_Operation;
-      Core_Status : SMB.Core_Status;
    begin
       SMB.Core_Connection.Prepare_Tree_Connect
-        (Operation, Client.Core.Item.all, Name, Packet, Used, Engine_Status);
-      if Engine_Status /= SMB.Ok then
-         if (Engine_Status = SMB.Invalid_State_Status
-             or else Engine_Status = SMB.Counter_Exhausted)
-           and then SMB.Core_Connection.Stage_Of (Operation) =
-             SMB.Core_Connection.Idle
-         then
-            raise SMB.Invalid_State with
-              "session engine rejected tree connect";
-         end if;
+        (Operation, Client.Core.Item.all, Path, Packet, Used, Status);
+      if Status in SMB.Invalid_State_Status | SMB.Counter_Exhausted then
+         raise SMB.Invalid_State with "session engine rejected tree connect";
+      elsif Status /= SMB.Ok then
          raise SMB.Protocol_Error with "share name exceeds SMB limits";
       end if;
       Execute_Connection (Client, Operation, Packet, Used);
       Require_Status (Client, Client.Last_Status);
       if not SMB.Engine.Can_Open_Files (Client.Core.Item.all) then
+         Disconnect_Current (Client);
+         Client.Last_Status := SMB.Success;
          raise SMB.Protocol_Error with
-           "SMB connection response was rejected";
+           "SMB share has no files, or must be encrypted";
+      end if;
+   end Connect_New;
+
+   --  Begins a use of the share Name. Path is its UNC path.
+   function Begin_Use
+     (Client : in out Connection; Name : String; Path : SMB.Bytes)
+      return Share
+   is
+      --  The number goes up first. Should an abort take effect while the
+      --  vector grows, no other use may get the same number.
+      function New_Use (Item : in out Used_Share) return Share is
+      begin
+         Client.Last_Use := Client.Last_Use + 1;
+         Item.Uses.Append (Client.Last_Use);
+         return (Owner => Client.Number, Number => Client.Last_Use);
+      end New_Use;
+
+      Free_Place : Natural := 0;
+      Status : SMB.Core_Status;
+   begin
+      for Place in reverse Client.Shares'Range loop
+         if Client.Shares (Place).Uses.Is_Empty then
+            --  The first one is taken: every call looks from the front.
+            Free_Place := Place;
+         elsif not Client.Shares (Place).Has_Ended
+           and then SMB.Engine.Is_Connected
+             (Client.Core.Item.all, Client.Shares (Place).Token)
+           and then Same_Name
+             (Ada.Strings.Unbounded.To_String (Client.Shares (Place).Name),
+              Name)
+         then
+            --  MS-SMB2 3.2.4.2: it is not connected once more.
+            Client.Last_Status := SMB.Success;
+            return New_Use (Client.Shares (Place));
+         end if;
+      end loop;
+      SMB.Engine.Leave_Share (Client.Core.Item.all, Status);
+      if Status /= SMB.Ok then
+         raise SMB.Invalid_State with "session engine rejected tree connect";
+      elsif Free_Place = 0 then
+         raise SMB.Invalid_State with "too many SMB shares are connected";
+      end if;
+      --  All the memory for it is there before the server connects it. The
+      --  place is free until then.
+      Client.Shares (Free_Place).Name :=
+        Ada.Strings.Unbounded.To_Unbounded_String (Name);
+      Client.Shares (Free_Place).Uses.Reserve_Capacity (1);
+      Connect_New (Client, Path);
+      --  Between the server's answer and the end no object is finalized, and
+      --  the heap is not used. So no abort takes effect here.
+      Client.Shares (Free_Place).Token :=
+        SMB.Engine.Current_Share (Client.Core.Item.all);
+      Client.Shares (Free_Place).Has_Ended := False;
+      return New_Use (Client.Shares (Free_Place));
+   end Begin_Use;
+
+   function Connect_Share
+     (Client : in out Connection; Name : String) return Share
+   is
+      Path : constant SMB.Bytes := Share_Path (Client, Name);
+   begin
+      return Begin_Use (Client, Name, Path);
+   end Connect_Share;
+
+   procedure Connect_Share (Client : in out Connection; Share : String) is
+      Path : constant SMB.Bytes := Share_Path (Client, Share);
+   begin
+      if Client.Default_Share.Number /= 0 then
+         raise SMB.Invalid_State with "there is a default SMB share already";
+      end if;
+      Client.Default_Share := Begin_Use (Client, Share, Path);
+   end Connect_Share;
+
+   --  What a clean-up raises when it is through. Status is for
+   --  Last_NT_Status.
+   type Kept_Error is limited record
+      Is_Set : Boolean := False;
+      Occurrence : Ada.Exceptions.Exception_Occurrence;
+      Status : SMB.DWord := SMB.Success;
+   end record;
+
+   --  Keeps the first error, or the one that has ended the connection.
+   procedure Keep
+     (Client : Connection;
+      Error : in out Kept_Error;
+      Occurrence : Ada.Exceptions.Exception_Occurrence) is
+   begin
+      if not Error.Is_Set or else not Is_Connected (Client) then
+         Error.Is_Set := True;
+         Ada.Exceptions.Save_Occurrence (Error.Occurrence, Occurrence);
+         Error.Status :=
+           (if Ada.Exceptions.Exception_Identity (Occurrence) =
+                 SMB.NT_Status_Error'Identity
+            then Client.Last_Status else SMB.Success);
+      end if;
+   end Keep;
+
+   procedure Raise_Kept (Client : in out Connection; Error : Kept_Error) is
+   begin
+      Client.Last_Status := Error.Status;
+      if Error.Is_Set then
+         Ada.Exceptions.Reraise_Occurrence (Error.Occurrence);
+      end if;
+   end Raise_Kept;
+
+   --  Ends all uses of the share at this place of the table, closes the files
+   --  that are still open on it, and disconnects it. The server may answer
+   --  that there is nothing left to end. And once the session has expired, it
+   --  takes only CLOSE and LOGOFF, which then ends the share.
+   procedure End_Share
+     (Client : in out Connection;
+      Place : Positive;
+      Error : in out Kept_Error)
+   is
+      Token : constant SMB.Engine.Share_Token := Client.Shares (Place).Token;
+
+      procedure Close_File (Slot : SMB.Engine.Handle_Slot) is
+         File : Handle;
+      begin
+         File.Engine_Token :=
+           SMB.Engine.Open_File_At (Client.Core.Item.all, Slot);
+         if File.Engine_Token.Ticket /= 0 then
+            Close_Internal (Client, File);
+         end if;
+      exception
+         when E : others =>
+            if Ada.Exceptions.Exception_Identity (E) /=
+                SMB.NT_Status_Error'Identity
+              or else Client.Last_Status not in
+                SMB.Status_Network_Name_Deleted
+                | SMB.Status_File_Closed
+                | SMB.Status_Network_Session_Expired
+            then
+               Keep (Client, Error, E);
+            end if;
+      end Close_File;
+
+      Status : SMB.Core_Status;
+   begin
+      Client.Shares (Place).Uses.Clear;
+      if not SMB.Engine.Is_Connected (Client.Core.Item.all, Token) then
+         --  The place was free, or another share has got the TreeId.
+         return;
+      end if;
+      SMB.Engine.Select_Share (Client.Core.Item.all, Token, Status);
+      if Status = SMB.Ok then
+         for Slot in SMB.Engine.Handle_Slot loop
+            Close_File (Slot);
+            if not Is_Connected (Client) then
+               return;
+            end if;
+         end loop;
+      end if;
+      --  If the share could not become the current one, a request is still
+      --  pending, and the engine refuses this one, too.
+      Disconnect_Current (Client);
+      if Client.Last_Status not in
+        SMB.Status_Network_Name_Deleted | SMB.Status_Network_Session_Expired
+      then
+         Require_Status (Client, Client.Last_Status);
       end if;
    exception
       when E : others =>
-         if SMB.Core_Connection.Stage_Of (Operation) in
-              SMB.Core_Connection.Prepared | SMB.Core_Connection.Sent
-         then
-            SMB.Core_Connection.Abort_Connection
-              (Operation, Client.Core.Item.all, Core_Status);
-         end if;
-         if SMB.Engine.Current_Phase (Client.Core.Item.all) =
-           SMB.Engine.Disconnected
-         then
-            Clear_State_Preserving_Status (Client);
-         elsif Ada.Exceptions.Exception_Identity (E) = SMB.Protocol_Error'Identity
-           or else Ada.Exceptions.Exception_Identity (E) = SMB.Transport_Error'Identity
-           or else Ada.Exceptions.Exception_Identity (E) = SMB.Authentication_Error'Identity
-         then
-            Clear_State (Client);
-         end if;
-         raise;
-   end Connect_Share;
+         Keep (Client, Error, E);
+   end End_Share;
+
+   procedure Disconnect_Share (Client : in out Connection; Item : Share) is
+      Place : Natural;
+      Error : Kept_Error;
+   begin
+      if Item.Owner not in 0 | Client.Number then
+         raise SMB.Invalid_State with "SMB share is of another connection";
+      end if;
+      Client.Last_Status := SMB.Success;
+      Place := (if Has_Engine (Client) then Place_Of (Client, Item) else 0);
+      if Place = 0 then
+         return;
+      end if;
+      if Client.Shares (Place).Uses.Last_Index > 1 then
+         Client.Shares (Place).Uses.Delete
+           (Client.Shares (Place).Uses.Find_Index (Item.Number));
+      else
+         End_Share (Client, Place, Error);
+         Raise_Kept (Client, Error);
+      end if;
+   end Disconnect_Share;
+
+   procedure Disconnect_Share (Client : in out Connection) is
+      Item : constant Share := Client.Default_Share;
+   begin
+      Client.Default_Share := (others => <>);
+      Disconnect_Share (Client, Item);
+   end Disconnect_Share;
 
    function Open_File
      (Client : in out Connection;
+      On : Share;
       Path : String;
       Mode : Access_Mode := Read_Only;
       Disposition : Create_Disposition := Open_Existing) return Handle is
       Safe_Path : constant String := Validated_Path (Path);
       UTF16_Name : constant SMB.Bytes := Encode_Name (Safe_Path);
    begin
+      Use_Share (Client, On);
       return Create_Internal
         (Client, UTF16_Name, Mode, Disposition, False);
+   end Open_File;
+
+   function Open_File
+     (Client : in out Connection;
+      Path : String;
+      Mode : Access_Mode := Read_Only;
+      Disposition : Create_Disposition := Open_Existing) return Handle
+   is
+      On : constant Share := Client.Default_Share;
+   begin
+      return Open_File (Client, On, Path, Mode, Disposition);
    end Open_File;
 
    --  Whatever ends a call of Read or Write early, also the abort of its
@@ -1389,6 +1692,7 @@ package body SMB.Client is
 
       procedure Run is new Run_Transfer ("SMB READ", Prepare, Take);
    begin
+      Use_Share_Of (Client, File);
       Start_Transfer
         (Client, Value, SMB.Core_Transfer.Read_Transfer, File, Offset,
          Data'Length, Go_On);
@@ -1437,6 +1741,7 @@ package body SMB.Client is
       Core_Status : SMB.Core_Status;
       Operation : SMB.Core_Query.Query_Operation;
    begin
+      Use_Share_Of (Client, File);
       SMB.Core_Query.Prepare
         (Operation, Client.Core.Item.all, File.Engine_Token, Packet, Used,
          Core_Status);
@@ -1489,6 +1794,7 @@ package body SMB.Client is
       Core_Status : SMB.Core_Status;
       Operation : SMB.Core_Resize.Resize_Operation;
    begin
+      Use_Share_Of (Client, File);
       SMB.Core_Resize.Prepare
         (Operation, Client.Core.Item.all, File.Engine_Token, Size, Packet,
          Used, Core_Status);
@@ -1611,6 +1917,7 @@ package body SMB.Client is
       if Data'Length > SMB.Core_Transfer.Maximum_Total then
          raise SMB.Protocol_Error with "invalid SMB write request";
       end if;
+      Use_Share_Of (Client, File);
       Start_Transfer
         (Client, Value, SMB.Core_Transfer.Write_Transfer, File, Offset,
          Data'Length, Go_On => True);
@@ -1621,12 +1928,19 @@ package body SMB.Client is
       File_Id : SMB.Bytes (0 .. 15);
       Directory : Boolean;
    begin
+      if Is_Replaced (Client, File.Share_Token) then
+         --  As the server would answer, and then the file is closed.
+         Forget (File);
+         Raise_Status (Client, SMB.Status_Network_Name_Deleted);
+      end if;
+      Use_Share_Of (Client, File);
       Check_Handle (Client, File, False, False, File_Id, Directory);
       Close_Internal (Client, File);
    end Close;
 
    function List_Directory
      (Client : in out Connection;
+      On : Share;
       Path : String := "") return Directory_Entry_Array is
       Safe_Path : constant String := Validated_Path (Path, Allow_Empty => True);
       UTF16_Name : constant SMB.Bytes := Encode_Name (Safe_Path);
@@ -1635,6 +1949,7 @@ package body SMB.Client is
       Enumeration_Buffer : Enumeration_Owners.Owner;
       Name_Storage : Bytes_Owners.Owner;
    begin
+      Use_Share (Client, On);
       Enumeration_Buffer.Item := new SMB.Core_Client.Directory_Enumeration;
       Name_Storage.Item := new SMB.Bytes'
         (0 .. SMB.Core_Protocol.Maximum_Name_Bytes - 1 => 0);
@@ -1793,10 +2108,21 @@ package body SMB.Client is
          raise;
    end List_Directory;
 
-   procedure Make_Directory (Client : in out Connection; Path : String) is
+   function List_Directory
+     (Client : in out Connection;
+      Path : String := "") return Directory_Entry_Array
+   is
+      On : constant Share := Client.Default_Share;
+   begin
+      return List_Directory (Client, On, Path);
+   end List_Directory;
+
+   procedure Make_Directory
+     (Client : in out Connection; On : Share; Path : String) is
       Safe_Path : constant String := Validated_Path (Path);
       UTF16_Name : constant SMB.Bytes := Encode_Name (Safe_Path);
    begin
+      Use_Share (Client, On);
       declare
          Folder : Handle :=
            Create_Internal (Client, UTF16_Name, Read_Write, Create_New, True);
@@ -1818,10 +2144,18 @@ package body SMB.Client is
       end;
    end Make_Directory;
 
-   procedure Remove_File (Client : in out Connection; Path : String) is
+   procedure Make_Directory (Client : in out Connection; Path : String) is
+      On : constant Share := Client.Default_Share;
+   begin
+      Make_Directory (Client, On, Path);
+   end Make_Directory;
+
+   procedure Remove_File
+     (Client : in out Connection; On : Share; Path : String) is
       Safe_Path : constant String := Validated_Path (Path);
       UTF16_Name : constant SMB.Bytes := Encode_Name (Safe_Path);
    begin
+      Use_Share (Client, On);
       declare
          File : Handle := Create_Internal
            (Client, UTF16_Name, Read_Only, Open_Existing, False, File_Delete);
@@ -1844,10 +2178,18 @@ package body SMB.Client is
       end;
    end Remove_File;
 
-   procedure Remove_Directory (Client : in out Connection; Path : String) is
+   procedure Remove_File (Client : in out Connection; Path : String) is
+      On : constant Share := Client.Default_Share;
+   begin
+      Remove_File (Client, On, Path);
+   end Remove_File;
+
+   procedure Remove_Directory
+     (Client : in out Connection; On : Share; Path : String) is
       Safe_Path : constant String := Validated_Path (Path);
       UTF16_Name : constant SMB.Bytes := Encode_Name (Safe_Path);
    begin
+      Use_Share (Client, On);
       declare
          Folder : Handle := Create_Internal
            (Client, UTF16_Name, Read_Only, Open_Existing, True, File_Delete);
@@ -1870,12 +2212,20 @@ package body SMB.Client is
       end;
    end Remove_Directory;
 
-   procedure Rename (Client : in out Connection; Old_Path, New_Path : String) is
+   procedure Remove_Directory (Client : in out Connection; Path : String) is
+      On : constant Share := Client.Default_Share;
+   begin
+      Remove_Directory (Client, On, Path);
+   end Remove_Directory;
+
+   procedure Rename
+     (Client : in out Connection; On : Share; Old_Path, New_Path : String) is
       Old_Name : constant String := Validated_Path (Old_Path);
       New_Name : constant String := Validated_Path (New_Path);
       New_UTF16 : constant SMB.Bytes := Encode_Name (New_Name);
       Old_UTF16 : constant SMB.Bytes := Encode_Name (Old_Name);
    begin
+      Use_Share (Client, On);
       declare
          Payload : SMB.Bytes
            (0 .. 63 + SMB.Core_Protocol.Rename_Request_Length
@@ -1930,97 +2280,54 @@ package body SMB.Client is
          raise;
    end Rename;
 
-   procedure Disconnect (Client : in out Connection) is
+   procedure Rename
+     (Client : in out Connection; Old_Path, New_Path : String) is
+      On : constant Share := Client.Default_Share;
+   begin
+      Rename (Client, On, Old_Path, New_Path);
+   end Rename;
+
+   procedure Log_Off (Client : in out Connection) is
       Packet : SMB.Bytes (0 .. 67) := (others => 0);
       Used : Natural;
-      Core_Status : SMB.Core_Status;
-      First_Error : Ada.Exceptions.Exception_Occurrence;
-      Has_Error : Boolean := False;
-      First_Status : SMB.DWord := SMB.Success;
-      Tree_Operation : SMB.Core_Connection.Connection_Operation;
-      Logoff_Operation : SMB.Core_Connection.Connection_Operation;
-
+      Status : SMB.Core_Status;
+      Operation : SMB.Core_Connection.Connection_Operation;
+   begin
+      SMB.Core_Connection.Prepare_Logoff
+        (Operation, Client.Core.Item.all, Packet, Used, Status);
+      if Status /= SMB.Ok then
+         raise SMB.Protocol_Error with "cannot prepare logoff request";
+      end if;
+      Execute_Connection (Client, Operation, Packet, Used);
       --  A session that has expired is over already.
-      procedure Require_End is
-      begin
-         if Client.Last_Status /= SMB.Status_Network_Session_Expired then
-            Require_Status (Client, Client.Last_Status);
-         end if;
-      end Require_End;
+      if Client.Last_Status /= SMB.Status_Network_Session_Expired then
+         Require_Status (Client, Client.Last_Status);
+      end if;
+   end Log_Off;
+
+   procedure Disconnect (Client : in out Connection) is
+      Error : Kept_Error;
    begin
       if not Has_Engine (Client) then
          return;
       end if;
-      if SMB.Engine.Current_Phase (Client.Core.Item.all) = Share_Connected then
-         begin
-            SMB.Core_Connection.Prepare_Tree_Disconnect
-              (Tree_Operation, Client.Core.Item.all, Packet, Used,
-               Core_Status);
-            if Core_Status /= SMB.Ok then
-               raise SMB.Protocol_Error with
-                 "cannot prepare tree disconnect request";
-            end if;
-            Execute_Connection (Client, Tree_Operation, Packet, Used);
-            Require_End;
-         exception
-            when E : others =>
-               if SMB.Core_Connection.Stage_Of (Tree_Operation) in
-                    SMB.Core_Connection.Prepared |
-                    SMB.Core_Connection.Sent
-               then
-                  SMB.Core_Connection.Abort_Connection
-                    (Tree_Operation, Client.Core.Item.all, Core_Status);
-               end if;
-               if SMB.Engine.Current_Phase (Client.Core.Item.all) =
-                 SMB.Engine.Disconnected
-               then
-                  Clear_State_Preserving_Status (Client);
-               end if;
-               if not Has_Error then
-                  Ada.Exceptions.Save_Occurrence (First_Error, E);
-                  First_Status := Client.Last_Status;
-                  Has_Error := True;
-               end if;
-         end;
-      end if;
+      for Place in Client.Shares'Range loop
+         End_Share (Client, Place, Error);
+      end loop;
       if SMB.Engine.Current_Phase (Client.Core.Item.all) in
         Authenticated | Share_Connected
       then
          begin
-            SMB.Core_Connection.Prepare_Logoff
-              (Logoff_Operation, Client.Core.Item.all, Packet, Used,
-               Core_Status);
-            if Core_Status /= SMB.Ok then
-               raise SMB.Protocol_Error with "cannot prepare logoff request";
-            end if;
-            Execute_Connection (Client, Logoff_Operation, Packet, Used);
-            Require_End;
+            Log_Off (Client);
          exception
             when E : others =>
-               if SMB.Core_Connection.Stage_Of (Logoff_Operation) in
-                    SMB.Core_Connection.Prepared |
-                    SMB.Core_Connection.Sent
-               then
-                  SMB.Core_Connection.Abort_Connection
-                    (Logoff_Operation, Client.Core.Item.all, Core_Status);
-               end if;
-               if SMB.Engine.Current_Phase (Client.Core.Item.all) =
-                 SMB.Engine.Disconnected
-               then
-                  Clear_State_Preserving_Status (Client);
-               end if;
-               if not Has_Error then
-                  Ada.Exceptions.Save_Occurrence (First_Error, E);
-                  First_Status := Client.Last_Status;
-                  Has_Error := True;
+               if not Error.Is_Set then
+                  Keep (Client, Error, E);
                end if;
          end;
       end if;
       Clear_State (Client);
-      if Has_Error then
-         Client.Last_Status := First_Status;
-         Ada.Exceptions.Reraise_Occurrence (First_Error);
-      end if;
+      Raise_Kept (Client, Error);
    end Disconnect;
 
    function Last_Unverified_Authentication_Status

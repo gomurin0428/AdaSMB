@@ -9,9 +9,9 @@
 Kerberos）、tree connect の順に遷移します。negotiate は SMB 3.1.1 を提示し、
 `Dialects => SMB_311_Or_21` のときだけ SMB 2.1 も提示します。dialect が
 提示したものでない、3.1.1 の negotiate context が不正（
-`SMB.Core_Negotiate.Check_Response_Contexts`）、signing が有効でない、
-I/O 最大値が 0、または cipher がないのに暗号化 share を要求された場合は
-遷移を完了しません。
+`SMB.Core_Negotiate.Check_Response_Contexts`）、signing が有効でない、または
+I/O 最大値が 0 の場合は遷移を完了しません。tree connect は、共有ごとに繰り返せます
+（[共有](#共有)）。
 3.1.1 では NEGOTIATE と SESSION_SETUP の要求・応答（最終の成功応答を除く）
 を SHA-512 の preauth integrity hash に入れ、その値とセッション鍵から
 署名鍵を導出して、最終応答以降を AES-128-CMAC（許可したときは
@@ -165,10 +165,49 @@ negotiate context の位置として検査します。TREE_CONNECT の `Reserved
 受信時に無視します。2.1 の応答が SMB 3 の capability（multichannel、
 persistent handle、directory leasing、encryption）を主張すると拒否し、
 3.1.1 の応答では使わないだけで受け入れます。署名有効、セキュリティバッファの境界、
-共有種別、TreeId、cipher がない場合の暗号化要求の拒否は引き続き検査します。
+共有種別、TreeId、cipher がない場合の session の暗号化要求の拒否は引き続き検査します。
 
 * [MS-SMB2 2.2.4 NEGOTIATE Response](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/63abf97c-0d09-47e2-88d6-6bfa552949a5)
 * [MS-SMB2 2.2.10 TREE_CONNECT Response](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/dd34e26c-a75e-47fa-aab2-6efc27502e96)
+
+## 共有
+
+1 つの session に、同時に 64 までの共有を接続できます。共有ごとに TREE_CONNECT を 1 つ
+送り、サーバーが決めた TreeId を、その共有とそこにあるファイルへの要求に付けます。
+エンジンは接続中の共有の表を持ち、要求を、そのうちの 1 つ（現在の共有）に対して
+始めます。ファイルへの要求は、そのファイルを開いた共有が現在の共有でなければ
+始まりません。
+
+* 接続中の共有と同じ名前なら、何も送らず、それを使います（3.2.4.2）。名前は、A から Z の
+  大文字と小文字だけを同じとみなして比べます。
+* 名前付きパイプ（`IPC$`）とプリンター、それに、cipher がないのに暗号化を要求する共有は
+  使えません。TREE_DISCONNECT を送り、`SMB.Protocol_Error` にします。サーバーが
+  TREE_DISCONNECT に何と答えても同じです。接続とほかの共有は残ります。
+* 1 つの session の 2 つの共有が同じ TreeId を持つことはありません（3.3.1.9）。新しい
+  共有が、表にある共有と同じ TreeId を受け取ったら、サーバーは古いほうをもう終わらせて
+  います。エンジンはそれをファイルとともに表から除きます。プログラムがまだ使っている
+  古い共有への呼び出しは、何も送らずに STATUS_NETWORK_NAME_DELETED の
+  `SMB.NT_Status_Error` にします。
+* サーバーは、使用中の共有を終わらせることがあります。それからは、その共有への
+  どの要求にも STATUS_NETWORK_NAME_DELETED を返します。接続とほかの共有は残ります。
+  同じ名前で次に接続するときは、終わった共有を使わず、TREE_CONNECT を送ります。
+* 共有を切断するときは、そこで開いたままのファイルに 1 つずつ CLOSE を送ってから、
+  TREE_DISCONNECT を送ります（3.2.4.22）。LOGOFF の前には、すべての共有に同じことを
+  します（3.2.4.23）。サーバーがどう答えても、クライアントにとって、その共有とファイルは
+  なくなります。エラーが返っても残りを続け、最初のエラーを最後に呼び出し元へ
+  返します。
+* そのとき、次の答えはエラーとして扱いません。STATUS_NETWORK_NAME_DELETED と、CLOSE への
+  STATUS_FILE_CLOSED は、もう終わっていることを示します。
+  STATUS_NETWORK_SESSION_EXPIRED のあと、サーバーが受け付けるのは CLOSE と LOGOFF
+  だけで（3.3.5.2.9）、共有は LOGOFF で終わります。
+
+参照した節は次のとおりです。
+
+* [MS-SMB2 3.2.4.2 共有への接続](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/61c68667-0b8c-4300-ac8a-246a86f2b11d)
+* [MS-SMB2 3.2.4.22 共有の切断](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/77968a7e-4b47-464e-b15a-6628223ce75f)
+* [MS-SMB2 3.2.4.23 ログオフ](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/58abc9fb-252c-4e37-aeae-24e5cae45aba)
+* [MS-SMB2 3.3.1.9 共有ごとの状態](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/f129e8e1-da12-45be-8fa1-5d7f2c85e37b)
+* [MS-SMB2 3.3.5.2.9 session の検査](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/b495e2da-8711-4772-b292-453be0394b49)
 
 ## ファイル情報
 

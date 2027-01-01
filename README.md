@@ -91,12 +91,14 @@ sessions, file I/O and directory operations.
   ([CVE-2026-126983](https://www.samba.org/samba/security/CVE-2026-126983.html));
   Samba has removed it. Releases 0.3.0 and 0.4.0 always offer AES-GMAC, and
   offer it first.
-* One share per connection and one outstanding operation. Connections and
-  handles are not thread-safe. Calls to `Connect` on different connections
-  must also be serialized by the caller, because they share the allocation of
-  owner IDs. Handles record a monotonic integer owner ID, an epoch and an open
-  ticket, and foreign, stale or closed handles are rejected before any network
-  I/O.
+* A connection can have up to 64 shares at once, see
+  [Several shares](#several-shares).
+* One operation at a time. Connections and handles are not thread-safe. Calls
+  to `Connect` on different connections must also be serialized by the caller,
+  because they share the allocation of owner IDs. Handles record a monotonic
+  integer owner ID, an epoch and an open ticket, and foreign, stale or closed
+  handles are rejected before any network I/O. So are shares that are no
+  longer connected or belong to another connection.
 * `Query_Information` asks the server for an open file's size, allocation
   size, attributes and four times (FileNetworkOpenInformation, through a
   handle of any access mode), and `List_Directory` returns the same times
@@ -296,9 +298,77 @@ assumption is listed in [`docs/assurance.md`](docs/assurance.md).
 The main API of `SMB.Client` is `Connect`, `Authenticate` or
 `Authenticate_Kerberos`, `Connect_Share`, `Open_File`, `Read`, `Write`,
 `Close`, `Query_Information`, `Set_Size`, `List_Directory`, `Make_Directory`,
-`Remove_File`, `Remove_Directory`, `Rename` and `Disconnect`. Paths are
-relative to the share; absolute paths, `..` escapes and embedded NULs are
-rejected.
+`Remove_File`, `Remove_Directory`, `Rename`, `Disconnect_Share` and
+`Disconnect`. Paths are relative to the share; absolute paths, `..` escapes and
+embedded NULs are rejected.
+
+### Several shares
+
+The procedure `Connect_Share` connects the default share, and a call with a
+path is for that one. There is also a function `Connect_Share`. It returns a
+`Share`, which each of these calls takes in front of the path. This copies a
+file from one share to another. (For large files, a buffer of 8 MiB on the heap
+is faster, as in [the example](example/smb_example.adb).)
+
+```ada
+declare
+   use type SMB.QWord;
+   Source : constant SMB.Client.Share :=
+     SMB.Client.Connect_Share (Client, "projects");
+   Target : constant SMB.Client.Share :=
+     SMB.Client.Connect_Share (Client, "backup");
+   From : SMB.Client.Handle :=
+     SMB.Client.Open_File (Client, Source, "plan.txt");
+   To : SMB.Client.Handle :=
+     SMB.Client.Open_File
+       (Client, Target, "plan.txt", SMB.Client.Write_Only,
+        SMB.Client.Create_Or_Truncate);
+   Data : SMB.Bytes (0 .. 65_535);
+   Count : Natural;
+   Offset : SMB.QWord := 0;
+begin
+   loop
+      SMB.Client.Read (Client, From, Offset, Data, Count);
+      exit when Count = 0;
+      SMB.Client.Write (Client, To, Offset, Data (0 .. Count - 1));
+      Offset := Offset + SMB.QWord (Count);
+   end loop;
+   SMB.Client.Close (Client, To);
+   SMB.Client.Close (Client, From);
+   SMB.Client.Disconnect_Share (Client, Target);
+   SMB.Client.Disconnect_Share (Client, Source);
+end;
+```
+
+* Source and target must not be the same file, or `Create_Or_Truncate` empties
+  it before the first `Read`.
+* Each `Connect_Share` begins a use of the share, and needs a
+  `Disconnect_Share` of its own. So two parts of a program can use the same
+  share without knowing of each other. The client connects it only once, and
+  disconnects it when its last use ends. It treats two names as the same share
+  if they differ only in the case of the letters A to Z.
+* When the last use of a share ends, the files that are still open on it are
+  closed.
+* `Disconnect_Share` does nothing if there is nothing left to end. So a program
+  can call it in any order, and also after an error.
+* If the server refuses a share, `Connect_Share` raises `SMB.NT_Status_Error`.
+  It raises `SMB.Protocol_Error` for a printer, for named pipes (`IPC$`), and
+  for a share that must be encrypted when the connection is not. The connection
+  and its other shares stay.
+* The server can end a share while it is in use, for example when an
+  administrator removes it. Then every call for it raises
+  `SMB.NT_Status_Error`, and `Last_NT_Status` is
+  `SMB.Status_Network_Name_Deleted`. The other shares go on. To use the share
+  again, call `Disconnect_Share` and then `Connect_Share`. Look at
+  `Last_NT_Status` before that, because `Disconnect_Share` sets a new one.
+* There is one default share at a time. It can also be connected with the
+  function, as another use.
+* All shares of a connection have the same user. Another user needs another
+  connection.
+* `Disconnect` closes the files that are still open, disconnects every share
+  and logs off. So does the end of the `Connection`'s scope.
+
+### Build and tests
 
 You need GNAT, GPRbuild and GNU Make. Time conversion requires GNAT's
 `Duration` with a 1 ns step, and a runtime with a different precision is
@@ -333,6 +403,7 @@ make prove PROOF_REPORT=statistics  # each check's provers, time and steps (test
 make transport-test         # TCP fragmentation, send/receive timeouts, disconnects, recovery
 make transfer-test          # Read and Write over sockets, with a server in Python
 make links-test             # links, listings and refused CLOSEs, with a server in Python
+make shares-test            # several shares on one connection, with a server in Python
 make integration            # opt-in test that explicitly starts a local Samba
 make mutation               # mutation testing of the tests over all of src/*.adb (needs AdaMutant)
 make mutation-diff          # the same, only for lines changed since origin/main
@@ -532,6 +603,13 @@ links and junctions, names that are not UTF-16 or are paths, listings that
 fail, and files that it does not close or has closed already. It checks every
 request.
 
+`make shares-test`
+([`tests/shares_integration.py`](tests/shares_integration.py)) does the same
+for several shares on one connection. The server checks for which share each
+request is. It refuses shares and ends them, gives the number of one to
+another, reports errors while shares are disconnected, hangs up, or says
+nothing. The test also aborts each call at every place where that is possible.
+
 The example takes the host, share and path as arguments, but not the
 password. It reads the `SMB_USER`, `SMB_DOMAIN` and `SMB_PASSWORD` environment
 variables. With `SMB_REALM`, the DNS name of an Active Directory domain, it logs
@@ -547,19 +625,20 @@ SMB_USER=alice SMB_PASSWORD='...' SMB_REALM=example.com \
 ```
 
 Run `make integration` only on a local Linux machine with root privileges. It
-creates a dedicated temporary Samba configuration, a share and an
+creates a dedicated temporary Samba configuration with its shares and an
 `ada_smb_test_only` user (with a known, test-only password), and removes them
-at the end. It does not connect to remote hosts. It needs `smbd`, `smbpasswd`,
-Python 3 and its `cryptography`. It removes and renames symbolic links of the
-server, too. It also runs protocol tests through a local proxy that alters
-the server's responses: most of them over SMB 2.1, and over 3.1.1 (the
-`ADASMB_SMB311_ONLY=1` runs) an altered NEGOTIATE response, which the
-preauth integrity hash must expose, and altered READ and WRITE responses
-that the proxy signs again with the 3.1.1 key or, when the session
-encrypts, opens and encrypts again with its keys. With a Samba that still has
-AES-GMAC, `ADASMB_SMB311_ONLY=1 ADASMB_SMB_SIGNING=AES-128-GMAC` limits the
-server to it and tests a client that allows it. CI's Samba no longer has it, so
-CI does not run this.
+at the end. It does not connect to remote hosts. It needs `smbd`, `smbcontrol`,
+`smbpasswd`, Python 3 and its `cryptography`. It removes and renames symbolic
+links of the server, too, and uses several shares on one connection, 64 at the
+most, while the server refuses some and ends one. It also runs protocol tests
+through a local proxy that alters the server's responses: most of them over SMB
+2.1, and over 3.1.1 (the `ADASMB_SMB311_ONLY=1` runs) an altered NEGOTIATE
+response, which the preauth integrity hash must expose, and altered READ and
+WRITE responses that the proxy signs again with the 3.1.1 key or, when the
+session encrypts, opens and encrypts again with its keys. With a Samba that
+still has AES-GMAC, `ADASMB_SMB311_ONLY=1 ADASMB_SMB_SIGNING=AES-128-GMAC`
+limits the server to it and tests a client that allows it. CI's Samba no longer
+has it, so CI does not run this.
 
 `make integration` ends with
 [`tests/samba_dc_integration.py`](tests/samba_dc_integration.py), which makes
@@ -620,9 +699,9 @@ cached).
   documentation-only changes)
   * Linux: `make check` (including `stack-check`), `make test`, the comparison
     tests, `make transport-test`, `make ntlm-client-test`,
-    `make kerberos-client-test`, `make transfer-test`, `make links-test`, and
-    on the disposable VM the Samba integration test and the Kerberos logons to
-    a Samba domain controller
+    `make kerberos-client-test`, `make transfer-test`, `make links-test`,
+    `make shares-test`, and on the disposable VM the Samba integration test and
+    the Kerberos logons to a Samba domain controller
   * Windows: build with warnings as errors, source and stack checks, unit
     tests, the integration client against the runner's own SMB server
     (SMB 3.1.1 with a cipher negotiated, the same with AES-GMAC signing
@@ -633,8 +712,8 @@ cached).
     first), links on the same server over SMB 3.1.1 and 2.1, the same server
     checking for which server a logon is meant, and with Kerberos tickets that
     the test makes, the comparison tests, the TCP transport test, the NTLM and
-    Kerberos client tests and the tests of `make transfer-test` and
-    `make links-test`
+    Kerberos client tests and the tests of `make transfer-test`,
+    `make links-test` and `make shares-test`
   * macOS (ARM64): build with warnings as errors
   * Pull requests only: the full proof into the proof cache, which must pass,
     then mutation testing of the `src/*.adb` lines the pull request changes,
