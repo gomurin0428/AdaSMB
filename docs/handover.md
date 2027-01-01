@@ -979,10 +979,12 @@ Phase 6 of [pipelining-design.md](pipelining-design.md), the last one.
 ## Links and listings (#207)
 
 Phase 2 of [shares-design.md](shares-design.md). In every release up to 0.6.0
-the connection ends when a Windows server answers about a symbolic link or a
-junction, and when a directory has a name that is not UTF-16 or more than
-100,000 entries. The [table](shares-design.md#links-and-listings) of the design
-says what each call does now.
+the connection ends when a Windows server answers about a junction or, over SMB
+3.1.1, a symbolic link, and when a directory has a name that is not UTF-16 or
+more than 100,000 entries. And with Samba 4.20 and later the calls that remove
+and rename work on what is behind a link. The
+[tables](shares-design.md#links-and-listings) of the design say what each call
+does now.
 
 * `Parse_Error` does not look at ErrorContextCount any more: over SMB 3.1.1
   Windows describes a symbolic link in an error context.
@@ -993,11 +995,17 @@ says what each call does now.
   the flag comes all the same, `Core_Client.Complete` ends the connection.
   Do not undo one of these without the other: when only the flag was accepted,
   removing a junction removed the directory behind it.
+* Such a CREATE asks for DELETE and for no other access
+  (`Core_Client.Access_Mask`). Samba 4.22 and later open a symbolic link itself
+  only then. To a request for more they answer STATUS_OBJECT_NAME_NOT_FOUND,
+  and no link could be removed or renamed. Files that the user may delete but
+  not read can now be removed and renamed, too (tried with Windows 11).
 * `Directory_Entry.Is_Link` comes from the tag of the reparse point, which the
   server sends in the place of EaSize.
 * A listing that fails for a name or for its length sets only
   `Directory_Failed`. The engine stays valid, and `SMB.Client` closes the
-  directory.
+  directory. By the contracts of `SMB.Core_Client` every other failure
+  disconnects the engine, and `SMB.Client` looks only at that.
 * STATUS_FILE_CLOSED and STATUS_NETWORK_NAME_DELETED as the answer to a CLOSE
   free the file's place among the 256 (`Core_Protocol.Means_Closed`). With
   another error the file stays open, and its owner can call `Close` again. But
@@ -1005,9 +1013,13 @@ says what each call does now.
   file's handle any more. It keeps its place until the connection ends.
 * Tests: `tests/links_integration.py` (`make links-test`, in CI on Linux and
   Windows) has the server of `tests/transfer_integration.py` and knows every
-  request that should come. `tests/windows_integration.py` goes through the
+  request that should come. It also has listings of exactly 100,000 entries and
+  4,096 pages, and of one more. `tests/windows_integration.py` goes through the
   design's table on a real server, over SMB 3.1.1 and 2.1. Both use
-  `tests/path_client.adb`, which makes the calls given on its command line.
+  `tests/path_client.adb`, which makes the calls given on its command line, and
+  so does `tests/samba_integration.py` for the links of a Samba server. CI has
+  Samba 4.19.5. The versions 4.20.4, 4.21.4, 4.22.3 and 4.23.6 were tried in
+  containers with Ubuntu's packages.
 * The part for the Windows server can be tried without the CI runner, in
   Windows Sandbox, which has a real SMB server. Its network has to be on:
   without one nothing listens on port 445.
@@ -1240,8 +1252,8 @@ opens a received one. It is a stateless SPARK unit, like
   [shares-design.md](shares-design.md). Its phase 2 is done
   ([links and listings](#links-and-listings-207)). Phase 3 follows: the engine
   with its table of shares. The maintainer decided on 2027-01-01 that the next
-  release, 0.7.0, waits for all phases. Its notes must say that programs which
-  go through whole trees have to look at `Is_Link`.
+  release, 0.7.0, waits for all phases. Its notes must say what programs have
+  to do that copy or delete whole trees (README, `Is_Link`).
 * SPARK Platinum ([platinum-design.md](platinum-design.md)), whose
   decisions the maintainer approved on 2026-11-18: phase 2 is merged
   (#149); phase 3 (the SMB2 messages) started with the header (#150) and

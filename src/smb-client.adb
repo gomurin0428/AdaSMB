@@ -490,8 +490,8 @@ package body SMB.Client is
    end Close_Internal;
 
    --  Closes what a call has opened that then failed. If the server refuses
-   --  that, too, the connection goes on, and File keeps its place in the
-   --  engine's table.
+   --  that, too, the connection goes on. Unless the file is closed all the
+   --  same, it then keeps its place in the engine's table.
    procedure Cleanup_Close
      (Client : in out Connection;
       File : in out Handle;

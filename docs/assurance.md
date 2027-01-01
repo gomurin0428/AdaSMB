@@ -88,20 +88,26 @@ and LOGOFF are ignored as required for SMB 2.1. Except for the unsigned NEGOTIAT
 response, their bytes remain covered by response MAC verification. No zero-value
 property is claimed for these ignored fields. The details that an ERROR can have,
 in the form of SMB 3.1.1's error contexts or not, are not looked at either.
-Unsupported CLOSE and CREATE flags remain rejected. A CREATE's flag for a reparse
-point says that the server has followed it. If the request was for the link
-itself, as all requests with DELETE access are, that counts as a malformed
-response, so nothing is removed or renamed. An uncertain
-send/receive or malformed response aborts the Engine state without retry; the
-facade closes its transport. The adapter still owns socket I/O, forwarding the
+Unsupported CLOSE and CREATE flags remain rejected. A CREATE's flag for a
+reparse point says that the server has followed it. If the request was for the
+link itself, as all requests with DELETE access are, that counts as a malformed
+response, and nothing is removed or renamed. A server that follows the link and
+does not say so, as Samba 4.20 and 4.21 do, goes unnoticed: that it opens what
+it was asked for is trusted, as it is for every path. An uncertain send/receive
+or malformed response aborts the Engine state without retry; the facade closes
+its transport. The adapter still owns socket I/O, forwarding the
 exact returned packet slice, allocation, exception translation and public
 container lifetime. The directory coordinator owns the QUERY_DIRECTORY
 sequence, restart flag, bounded 64-KiB validated page snapshot, entry cursor,
 and page/entry limits. It validates and copies each page before parsing entries
 from the owned snapshot. A listing over a limit, or with a name that is not
-UTF-16, fails without invalidating the Engine. `List_Directory` pumps socket frames and extracts
-owned UTF-16 names; decoding, dot-entry filtering, vector insertion, folder
-lifetime, and cleanup remain trusted facade responsibilities.
+UTF-16, fails without invalidating the Engine. Every other failure to prepare
+or complete a query, to take an entry, or to complete a CREATE or CLOSE leaves
+the Engine disconnected. That is proved, except for calls in the wrong order
+(`Invalid_State_Status`), and the facade relies on it. `List_Directory`
+pumps socket frames and extracts owned UTF-16 names; decoding, dot-entry
+filtering, vector insertion, folder lifetime, and cleanup remain trusted facade
+responsibilities.
 
 `SMB.Client` disposition and rename paths now use the separate
 `SMB.Core_Client.Metadata_Operation` lifecycle for SET_INFO request construction,

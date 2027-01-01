@@ -108,18 +108,31 @@ SMB パケットを生成するだけのサンプルではなく、NTLMv2 と Ke
   ファイルを切り詰め、または伸ばします（FileEndOfFileInformation）。
 * Windows のサーバーは、ジャンクションは自分でたどりますが、シンボリックリンクは
   クライアントに任せます。AdaSMB はたどらず、その操作は状態コード 16#8000_002D#
-  （STATUS_STOPPED_ON_SYMLINK）の `SMB.NT_Status_Error` になります。
-  `Remove_File`、`Remove_Directory`、`Rename` は、リンクやジャンクションそのものを
-  扱います。Samba はリンクを自分でたどり、リンクだとは知らせません。
-* **ツリー全体を削除・コピーするプログラムは、各 `Directory_Entry` の `Is_Link` を
-  必ず調べ**、真ならそのディレクトリに入らないでください。入ると、ジャンクションの
-  先にある別の場所のファイルを消したり、同じところを回り続けたりします。そのような
-  ディレクトリ自体は `Remove_Directory` で、ファイルなら `Remove_File` で消せます。
-  （0.6.0 までのリリースは、ジャンクションに当たると接続が切れます。）
+  （STATUS_STOPPED_ON_SYMLINK）の `SMB.NT_Status_Error` になります。Samba は、
+  リンクを自分でたどります。（0.6.0 までのリリースは、ジャンクションに当たると接続が
+  切れます。）
+* `Remove_File`、`Remove_Directory`、`Rename` は、リンクやジャンクションそのものに
+  働き、その先にあるものには触れません。`Rename` は、ファイルと、ファイルへのリンクの
+  ためのものです。ディレクトリに使うと `SMB.NT_Status_Error` になります。（Samba の
+  4.20 と 4.21 は、それでもリンクの先にあるものを消し、その名前を変えます。）
+* **ツリー全体をコピーするプログラムは、各 `Directory_Entry` の `Is_Link` を必ず
+  調べ**、真ならそのディレクトリに入らないでください。ジャンクションの先には別の場所の
+  ファイルがあります。同じところを回り続けることもあります。Samba はどれがリンクかを
+  知らせず、`Is_Link` は偽になります。
+* **ツリー全体を削除するプログラムは、リンクの先に入ってはいけません**。入ると、別の
+  場所のファイルを消します。そこで、どのディレクトリにも、最初に入るものも含めて、
+  まず `Remove_Directory` を呼んでください。空のディレクトリと、リンクや
+  ジャンクションそのものは、それで消えます。状態コード 16#C000_0101#
+  （STATUS_DIRECTORY_NOT_EMPTY）で失敗したときだけ、中に入ってください。
+  * 16#C000_0103#（STATUS_NOT_A_DIRECTORY）で失敗したら、それは Samba のサーバーに
+    あるリンクです。`Remove_File` で消せます。
+  * 4.22 より前の Samba では、リンクだと分かりません。プログラムは、リンクの先の
+    ファイルも消します。
+  * ほかの誰かが同時にツリーを変えられるときは、これでは防げません。
 * サーバーがファイル、ディレクトリ、share について返したエラーでは、接続は切れ
-  ません。正しい UTF-16 でない名前や 100,000 を超える項目のために
-  `List_Directory` が `SMB.Protocol_Error` を発生させたときも同じです。不正な
-  応答、通信の切断、タイムアウトでは接続が切れます。切れたかどうかは
+  ません。正しい UTF-16 でない名前や、100,000 を超える項目（`.` と `..` も数え
+  ます）のために `List_Directory` が `SMB.Protocol_Error` を発生させたときも同じ
+  です。不正な応答、通信の切断、タイムアウトでは接続が切れます。切れたかどうかは
   `Is_Connected` で分かります。エラーのあとで接続し直すときは、先に `Disconnect`
   を呼んでください。接続が残っていると、`Connect` は `SMB.Invalid_State` に
   なります。
@@ -509,15 +522,16 @@ SMB_USER=alice SMB_PASSWORD='...' SMB_REALM=example.com \
 ください。専用の一時 Samba 設定、共有、`ada_smb_test_only` ユーザー
 （テスト専用の既知のパスワード）を作り、終了時に削除します。リモート
 ホストへ接続するテストではありません。
-`smbd`、`smbpasswd`、Python 3 が必要です。サーバーの応答を書き換えるローカルの
-プロキシを通したプロトコル試験も行います。多くは SMB 2.1 で行い、3.1.1
+`smbd`、`smbpasswd`、Python 3 とその `cryptography` が必要です。サーバーにある
+シンボリックリンクを消し、名前を変える試験も行います。サーバーの応答を書き換える
+ローカルのプロキシを通したプロトコル試験も行います。多くは SMB 2.1 で行い、3.1.1
 （`ADASMB_SMB311_ONLY=1` の実行）では、書き換えた NEGOTIATE 応答（preauth
 integrity ハッシュで露見しなければならない）と、書き換えたうえで 3.1.1 の鍵で
 署名し直した（暗号化するセッションでは、セッションの暗号鍵で開いて暗号化し直した）
-READ・WRITE 応答（Python の `cryptography` が必要）を使います。AES-GMAC が残って
-いる Samba では、`ADASMB_SMB311_ONLY=1 ADASMB_SMB_SIGNING=AES-128-GMAC` とすると、
-サーバーを AES-GMAC に限定し、それを許可したクライアントを試験します。CI の
-Samba には AES-GMAC がもうないので、CI では実行しません。
+READ・WRITE 応答を使います。AES-GMAC が残っている Samba では、
+`ADASMB_SMB311_ONLY=1 ADASMB_SMB_SIGNING=AES-128-GMAC` とすると、サーバーを
+AES-GMAC に限定し、それを許可したクライアントを試験します。CI の Samba には
+AES-GMAC がもうないので、CI では実行しません。
 
 `make integration` の最後に動く
 [`tests/samba_dc_integration.py`](tests/samba_dc_integration.py) は、Samba で

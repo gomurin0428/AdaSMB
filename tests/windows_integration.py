@@ -85,8 +85,8 @@ LINKS = (
     ("rename links\\link.txt>links\\moved.txt", DONE),
     ("open links\\moved.txt", refused(STOPPED_ON_SYMLINK)),
     ("remove-file links\\moved.txt", DONE),
-    ("remove-directory links\\junction", DONE),
     ("remove-directory links\\linkdir", DONE),
+    ("delete-tree links\\junction", DONE),  # begins with its removal, and ends with that
     ("delete-tree links\\tree", DONE),
     ("list links\\names", NOT_UTF_16),
     ("list links", ended("file.txt folder/ names/ outside/")),

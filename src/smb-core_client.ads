@@ -787,12 +787,15 @@ is
               Directory_Page_Length_Of (Value)'Old
             and then Directory_Cursor_Of (Value) =
               Directory_Cursor_Of (Value)'Old)
-       --  A listing of more pages fails, and the connection goes on.
+       --  A listing of more pages fails, and the connection goes on. Any
+       --  other failure ends it.
        and then
          (if Directory_Page_Count_Of (Value)'Old >=
                SMB.Core_Protocol.Maximum_Directory_Pages
           then Status /= SMB.Ok
-            and then State = State'Old)
+            and then State = State'Old
+          elsif Status not in SMB.Ok | SMB.Invalid_State_Status
+          then SMB.Engine.Current_Phase (State) = SMB.Engine.Disconnected)
        and then
          (if Status = SMB.Invalid_State_Status
             and then
@@ -879,7 +882,9 @@ is
                    (Value, Packet,
                     Natural (SMB.Core_Wire.Encoded_U16 (Packet, 66)),
                     Directory_Page_Length_Of (Value))
-               else Directory_Page_Length_Of (Value) = 0))
+               else Directory_Page_Length_Of (Value) = 0)
+         elsif Status /= SMB.Invalid_State_Status then
+            SMB.Engine.Current_Phase (State) = SMB.Engine.Disconnected)
        and then
          (if Status = SMB.Invalid_State_Status
             and then
@@ -951,12 +956,14 @@ is
                 Directory_Page_Of (Value)'Old
                   (Info.Name_Offset .. Info.Name_Offset + Used - 1))
        --  A name that is not UTF-16, or too many entries: the listing
-       --  fails, and the connection goes on.
+       --  fails, and the connection goes on. Any other failure ends it.
        and then
          (if Status in SMB.Invalid_Encoding | SMB.Resource_Limit
           then State = State'Old
             and then Directory_Stage_Of (Value) in
-              Page_Ready | Directory_Failed)
+              Page_Ready | Directory_Failed
+          elsif Status not in SMB.Ok | SMB.Invalid_State_Status
+          then SMB.Engine.Current_Phase (State) = SMB.Engine.Disconnected)
        and then
          (if Status = SMB.Resource_Limit
             and then Directory_Stage_Of (Value) = Page_Ready
@@ -1329,15 +1336,19 @@ is
         and then SMB.Engine.Current_Phase (State) =
           SMB.Engine.Disconnected);
 
+   --  A CREATE's DesiredAccess (MS-SMB2 2.2.13.1). With Delete_Access the
+   --  file is only removed or renamed, whatever Mode is, and that needs
+   --  DELETE alone. Samba 4.22 and later refuse to open a symbolic link
+   --  itself for anybody who asks for more.
    function Access_Mask
      (Mode : SMB.Engine.Access_Kind;
       Delete_Access : Boolean) return SMB.DWord is
-     (16#80# or 16#100000#
-      or (case Mode is
-            when SMB.Engine.Read_Only => 1,
-            when SMB.Engine.Write_Only => 2 or 4,
-            when SMB.Engine.Read_Write => 1 or 2 or 4)
-      or (if Delete_Access then 16#10000# else 0));
+     (if Delete_Access then 16#1_0000#
+      else 16#80# or 16#10_0000#
+        or (case Mode is
+              when SMB.Engine.Read_Only => 1,
+              when SMB.Engine.Write_Only => 2 or 4,
+              when SMB.Engine.Read_Write => 1 or 2 or 4));
 
    function Stage_Of (Value : Operation) return Operation_Stage;
    function Kind_Of (Value : Operation) return Operation_Kind;
@@ -1427,8 +1438,11 @@ is
    with
      Pre => Packet'Length <= SMB.Maximum_Frame_Size,
      Post =>
-       Status /= SMB.Ok
-       or (Stage_Of (Value) = Finished
+       (if Status not in SMB.Ok | SMB.Invalid_State_Status
+        then SMB.Engine.Current_Phase (State) = SMB.Engine.Disconnected)
+       and then
+       (Status /= SMB.Ok
+        or (Stage_Of (Value) = Finished
            and Stage_Of (Value)'Old = Sent
            and Kind_Of (Value) = Kind_Of (Value)'Old
            and Kind_Of (Value) in Create_Operation | Close_Operation
@@ -1447,7 +1461,7 @@ is
            and (if Kind_Of (Value) = Close_Operation
                   and then SMB.Core_Protocol.Means_Closed (Nt_Status)
                 then not SMB.Engine.Valid_Handle
-                  (State, Close_Token_Of (Value)'Old, False, False)));
+                  (State, Close_Token_Of (Value)'Old, False, False))));
 
    procedure Abort_Operation
      (Value : in out Operation;

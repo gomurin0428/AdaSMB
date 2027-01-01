@@ -65,8 +65,8 @@ its [phases](#phases) are is in [handover.md](handover.md).
 7. **Links come first.** What a Windows server answers about symbolic links and
    junctions ends the connection today, also with a single share. This is
    corrected before the rest. The calls that remove and rename then work on the
-   link itself, and a listing says which entries are links. A program that
-   deletes whole trees needs that, see
+   link itself, and a listing says which entries are links. Programs that copy
+   or delete whole trees need that, see
    [below](#programs-that-go-through-a-whole-tree).
 8. **A share that the server has ended is not returned again.** See
    [When the server ends a share](#when-the-server-ends-a-share).
@@ -305,6 +305,7 @@ This was tried with Windows 11, with today's library and with a changed one:
 * `Remove_File`, `Remove_Directory` and `Rename` open the link itself, with
   FILE_OPEN_REPARSE_POINT
   ([2.2.13](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/e8fb45c1-a03d-44ca-b7ae-47385cfd7997)).
+  They ask for DELETE and no other access, because of Samba, see below.
   Windows, too, removes the link and not what is behind it when a program calls
   [RemoveDirectory](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-removedirectoryw)
   or
@@ -323,8 +324,23 @@ This was tried with Windows 11, with today's library and with a changed one:
   `SMB.Protocol_Error`. With more than 100,000 entries, tried on Samba, it was
   the same as with the name in the table.
 
-With Samba the calls with links gave the same results before and after the
-change.
+Samba with its default settings follows links by itself. What it does for the
+calls that remove and rename depends on its version. This was tried with
+Ubuntu's packages:
+
+| Call, for a symbolic link | 4.19.5 | 4.20.4 and 4.21.4 | 4.22.3 and 4.23.6, today | 4.22.3 and 4.23.6, changed |
+| --- | --- | --- | --- | --- |
+| `Remove_File` and `Rename`, link to a file | the link is removed or renamed | **the file behind it is** | **the file behind it is** | the link is removed or renamed |
+| `Remove_Directory`, link to an empty directory | the link is removed | **the directory behind it is** | **the directory behind it is** | `SMB.NT_Status_Error` with STATUS_NOT_A_DIRECTORY. `Remove_File` removes the link |
+| Delete a whole tree that has a link to a directory in it | also deletes the files behind the link | the same | the same | deletes the tree and the link only |
+
+* Up to 4.21 Samba ignores FILE_OPEN_REPARSE_POINT, and the change makes no
+  difference.
+* From 4.22 on it opens the link itself, but only for a request that asks for
+  DELETE and nothing else. To any other it answers
+  STATUS_OBJECT_NAME_NOT_FOUND. This came up in the review of phase 2. The
+  design had not foreseen it.
+* The link itself is not a directory to Samba, also if it leads to one.
 
 ### Programs that go through a whole tree
 
@@ -344,15 +360,21 @@ circles. Python's `rmtree` went through junctions, too,
 * The server sends the tag with each entry
   ([MS-FSCC 2.4.22](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-fscc/1e144bff-c056-45aa-bd29-c13d214ee2ba)).
   Windows 11 did so for junctions and symbolic links.
-* A program must not enter an entry with `Is_Link`. To delete the link itself,
-  it calls `Remove_Directory` if the entry is a directory, and `Remove_File`
-  otherwise. README and release notes say so.
-* On Samba a program cannot see a link, today as later: it looks like what is
-  behind it. There the deletion of a tree deletes the files behind a link in
-  the share with today's library, too.
-* `Is_Link` does not help against somebody who puts a junction in the place of
-  a directory after the listing. Every call finds its file by the path. So a
-  program should not delete trees in which others can do that at the same time.
+* A program that copies a tree must not enter an entry with `Is_Link`.
+* A program that deletes a tree calls `Remove_Directory` for each directory
+  first, also for the one in which it begins: that can be a junction, too, and
+  no listing says so. The call removes an empty directory, and a link or a
+  junction itself. The program goes into the directory only if the server
+  answers STATUS_DIRECTORY_NOT_EMPTY. If it answers STATUS_NOT_A_DIRECTORY,
+  there is a link on a Samba server, and `Remove_File` removes it.
+* README and release notes say so.
+* On Samba no listing says what is a link, today as later: it looks like what
+  is behind it. Up to 4.21 `Remove_Directory` does not tell, either. There the
+  deletion of a tree also deletes the files behind its links, as it does with
+  today's library.
+* Nothing of this helps against somebody who puts a junction in the place of a
+  directory at the same moment. Every call finds its file by the path. So a
+  program should not delete trees in which others can do that.
 
 ### Security
 
@@ -511,7 +533,8 @@ Existing programs behave as before, with these exceptions:
   ended the connection. If it has, `Disconnect` sends nothing and raises
   nothing. Either way it replaces `Last_NT_Status`, so a program that needs the
   status reads it before.
-* A program that deletes or copies whole trees has to look at `Is_Link`.
+* A program that copies or deletes whole trees has to take care of links, see
+  [above](#programs-that-go-through-a-whole-tree).
 * `Disconnect` closes files that the program has left open. That costs a round
   trip for each, and if the server reports an error there, `Disconnect` raises
   it.

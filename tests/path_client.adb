@@ -12,7 +12,7 @@ with Test_Logon;
 --  and windows_integration.py. Each call has two arguments: what it does and
 --  the path. "/" is the share itself, and "rename" has two paths, "old>new".
 --  "open" also reads the file and closes it. "delete-tree" deletes a directory
---  with all that is in it, and does not go into links.
+--  with all that is in it, but nothing that is behind a link.
 --
 --  The program prints a line on each call: how it ended, the last NTSTATUS and
 --  whether the connection is still there. A listing ends as its names, sorted,
@@ -71,22 +71,36 @@ procedure Path_Client is
       return Result;
    end Contents;
 
+   --  Deletes a directory and what is in it, as SMB.Client advises. Only a
+   --  directory that is not empty is entered. A link is not: Remove_Directory
+   --  removes it, or a Samba server says that it is no directory.
    procedure Delete_Tree (Path : String) is
+      Directory_Not_Empty : constant := 16#C000_0101#;
+      Not_A_Directory : constant := 16#C000_0103#;
    begin
-      for Item of SMB.Client.List_Directory (Client, Path) loop
-         declare
-            Name : constant String := Path & "\" & To_String (Item.Name);
-         begin
-            if not Is_Directory (Item) then
-               SMB.Client.Remove_File (Client, Name);
-            elsif Item.Is_Link then
-               SMB.Client.Remove_Directory (Client, Name);
-            else
-               Delete_Tree (Name);
-            end if;
-         end;
-      end loop;
       SMB.Client.Remove_Directory (Client, Path);
+   exception
+      when SMB.NT_Status_Error =>
+         case SMB.Client.Last_NT_Status (Client) is
+            when Directory_Not_Empty =>
+               for Item of SMB.Client.List_Directory (Client, Path) loop
+                  declare
+                     Name : constant String :=
+                       Path & "\" & To_String (Item.Name);
+                  begin
+                     if Is_Directory (Item) then
+                        Delete_Tree (Name);
+                     else
+                        SMB.Client.Remove_File (Client, Name);
+                     end if;
+                  end;
+               end loop;
+               SMB.Client.Remove_Directory (Client, Path);
+            when Not_A_Directory =>
+               SMB.Client.Remove_File (Client, Path);
+            when others =>
+               raise;
+         end case;
    end Delete_Tree;
 
    --  The call, and what there is to say about it if it ends well

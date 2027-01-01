@@ -10839,20 +10839,13 @@ procedure Test_Suite is
             True, 3, False, Coordinator_Packet, Coordinator_Used, Status);
          Assert (Status = SMB.Ok, "coordinator CREATE preparation");
          Assert
-           (Coordinator_Packet (88 .. 91) =
-              SMB.Bytes'
-                (SMB.Core_Wire.U32_Byte
-                   (SMB.Core_Client.Access_Mask
-                      (SMB.Engine.Read_Write, True), 0),
-                 SMB.Core_Wire.U32_Byte
-                   (SMB.Core_Client.Access_Mask
-                      (SMB.Engine.Read_Write, True), 1),
-                 SMB.Core_Wire.U32_Byte
-                   (SMB.Core_Client.Access_Mask
-                      (SMB.Engine.Read_Write, True), 2),
-                 SMB.Core_Wire.U32_Byte
-                   (SMB.Core_Client.Access_Mask
-                      (SMB.Engine.Read_Write, True), 3))
+           (SMB.Wire.U32 (Coordinator_Packet, 88) = 16#1_0000#
+            and then SMB.Core_Client.Access_Mask
+              (SMB.Engine.Read_Only, False) = 16#10_0081#
+            and then SMB.Core_Client.Access_Mask
+              (SMB.Engine.Write_Only, False) = 16#10_0086#
+            and then SMB.Core_Client.Access_Mask
+              (SMB.Engine.Read_Write, False) = 16#10_0087#
             and then SMB.Wire.U32 (Coordinator_Packet, 104) = 16#20_0040#
             and then Coordinator_Packet (100) = 3
             and then SMB.Core_Client.Create_Delete_Access_Of

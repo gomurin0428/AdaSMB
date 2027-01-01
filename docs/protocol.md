@@ -213,20 +213,25 @@ StructureSize 2 の SET_INFO 応答で、エラーは NTSTATUS として返し�
 ## リンクと一覧
 
 CREATE の CreateOptions は FILE_DIRECTORY_FILE か FILE_NON_DIRECTORY_FILE です。
-DELETE 権で開く `Remove_File`、`Remove_Directory`、`Rename` は
-FILE_OPEN_REPARSE_POINT も付けて、シンボリックリンクやジャンクションそのものを
-開きます。
+`Remove_File`、`Remove_Directory`、`Rename` は FILE_OPEN_REPARSE_POINT も付けて、
+シンボリックリンクやジャンクションそのものを開きます。このときの DesiredAccess は
+DELETE だけです。Samba 4.22 以降は、ほかの権限も求める要求には、シンボリックリンク
+そのものを開きません。
 
 CREATE 応答の flags は 0 か SMB2_CREATE_FLAG_REPARSEPOINT（1）で、それ以外は
 拒否します。1 は、パスの終わりがジャンクションなどの reparse point で、サーバーが
 その先を開いたという意味です。`Open_File` と `List_Directory` では受け入れます。
 リンクそのものを頼んだ要求への応答なら、開いたものが違うので、何も消さず、名前も
-変えずに接続を破棄します。
+変えずに接続を破棄します。サーバーが頼みに反してリンクの先を開き、しかもそのことを
+flags で知らせなければ、クライアントには分かりません。
 
 Windows のサーバーは、ジャンクションを自分でたどります。シンボリックリンクなら
 STATUS_STOPPED_ON_SYMLINK を返すので、クライアントは先をたどらずに、NTSTATUS として
-呼び出し元へ返します。Samba は既定の設定では、どのリンクも自分でたどり、リンクだとは
-知らせません。
+呼び出し元へ返します。Samba は既定の設定では、共有の中を指すリンクを自分でたどり、
+リンクだとは知らせません。FILE_OPEN_REPARSE_POINT に従うのは 4.22 からです。
+そのとき、ディレクトリへのリンクはディレクトリではないので、`Remove_Directory` には
+STATUS_NOT_A_DIRECTORY を返します。4.20 と 4.21 は、消すときも名前を変えるときも、
+リンクの先を開きます。
 
 `List_Directory` の各項目の `Is_Link` は、FileAttributes に
 FILE_ATTRIBUTE_REPARSE_POINT があり、EaSize のところに入っている reparse tag の
@@ -234,9 +239,9 @@ Name Surrogate bit が立っているとき、真になります。ジャンク�
 リンクがそうです。Azure File Sync のディレクトリのように、この bit のない
 reparse point では偽です。
 
-正しい UTF-16 でない名前を含むディレクトリや、100,000 項目か 4,096 ページを超える
-ディレクトリの `List_Directory` は `SMB.Protocol_Error` になります。応答は正しいので、
-ディレクトリを閉じて、接続は保ちます。
+正しい UTF-16 でない名前を含むディレクトリや、100,000 項目（`.` と `..` も数えます）か
+4,096 ページを超えるディレクトリの `List_Directory` は `SMB.Protocol_Error` に
+なります。応答は正しいので、ディレクトリを閉じて、接続は保ちます。
 
 CLOSE が STATUS_FILE_CLOSED か STATUS_NETWORK_NAME_DELETED で拒否されたら、ファイルは
 もう閉じています。ほかの NTSTATUS なら、まだ開いているものとして扱います。操作に

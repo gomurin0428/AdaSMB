@@ -27,6 +27,7 @@ from adversarial_proxy import (
 from async_proxy import AsyncProxy, NEGATIVE_MODES
 from directory_limit_proxy import DirectoryLimitProxy, MODES as DIRECTORY_LIMIT_MODES
 from counting_proxy import RequestCountingProxy
+from links_integration import CLIENT as PATH_CLIENT, DONE, ended
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -171,6 +172,37 @@ def run_handle_capacity_case(env: dict[str, str]) -> None:
     )):
         raise RuntimeError("capacity test left an unexpected filesystem change")
     print("handle capacity: peak 256, exactly 260 CREATE/CLOSE, no excess CREATE")
+
+
+def run_link_cases(env: dict[str, str], share: pathlib.Path) -> None:
+    """Calls that remove and rename, with symbolic links of the server. They must
+    get the links, and leave what is behind them."""
+    version = run(["smbd", "--version"], stdout=subprocess.PIPE).stdout.split()[1]
+    if version.startswith(("4.20.", "4.21.")):
+        print(f"links: left out, Samba {version} always follows them")
+        return
+    root = share / "links"
+    for folder in (root, root / "tree", root / "empty"):
+        folder.mkdir()
+        folder.chmod(0o777)
+    (root / "file.txt").write_text("file", encoding="utf-8")
+    for folder in (root, root / "tree"):
+        (folder / "link.txt").symlink_to(root / "file.txt")
+        (folder / "linkdir").symlink_to(root / "empty")
+    calls = (
+        ("rename links\\link.txt>links\\moved.txt", DONE),
+        ("remove-file links\\moved.txt", DONE),
+        ("delete-tree links\\linkdir", DONE),
+        ("delete-tree links\\tree", DONE),
+        ("list links", ended("empty/ file.txt")),
+    )
+    found = run([str(PATH_CLIENT), *(part for call, _ in calls for part in call.split(" ", 1))],
+                env=env, stdout=subprocess.PIPE, timeout=60).stdout.splitlines()
+    left = sorted(path.name for path in root.rglob("*"))
+    if found != [wanted for _, wanted in calls] or left != ["empty", "file.txt"]:
+        raise RuntimeError(f"links, Samba {version}: {found}, and there is {left}")
+    shutil.rmtree(root)
+    print(f"links: passed, Samba {version}")
 
 
 def run_entropy_cases(env: dict[str, str]) -> None:
@@ -390,6 +422,7 @@ def main() -> int:
                     # opens and encrypts again with its keys.
                     run_negotiate_tamper_cases(env, encrypting=encrypt != "off")
                     run_response_mutation_cases(env, share, encrypted=encrypt != "off")
+                    run_link_cases(env, share)
                     print("local Samba SMB 3.1.1 integration tests passed")
                     return 0
                 if os.environ.get("ADASMB_DIRECTORY_ONLY") == "1":
@@ -410,6 +443,7 @@ def main() -> int:
                 if os.environ.get("ADASMB_ASYNC_ONLY") != "1":
                     run_handle_capacity_case(env)
                     run_entropy_cases(env)
+                    run_link_cases(env, share)
                 try:
                     run([str(ROOT / "build/bin/integration_client")], env=env)
                 except subprocess.CalledProcessError:

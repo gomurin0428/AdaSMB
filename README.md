@@ -106,20 +106,33 @@ sessions, file I/O and directory operations.
 * A Windows server follows a junction by itself. A symbolic link it leaves to
   the client, and AdaSMB does not follow it: the operation raises
   `SMB.NT_Status_Error` with the status 16#8000_002D#
-  (STATUS_STOPPED_ON_SYMLINK). `Remove_File`, `Remove_Directory` and `Rename`
-  work on the link or the junction itself. Samba follows links by itself and
-  does not show them.
-* **A program that deletes or copies a whole tree must look at `Is_Link`** of
-  each `Directory_Entry` and, where it is true, must not go into the directory.
-  Behind a junction it would delete files of another place, or go round in
-  circles. `Remove_Directory` removes such a directory itself, and
-  `Remove_File` such a file. (In releases up to 0.6.0 the connection ends at a
-  junction.)
+  (STATUS_STOPPED_ON_SYMLINK). Samba follows its links by itself. (In releases
+  up to 0.6.0 the connection ends at a junction.)
+* `Remove_File`, `Remove_Directory` and `Rename` work on a link or a junction
+  itself and leave what is behind it. `Rename` is for files and for links to
+  files: for a directory it raises `SMB.NT_Status_Error`. (Samba 4.20 and 4.21
+  remove or rename what is behind a link all the same.)
+* **A program that copies a whole tree must look at `Is_Link`** of each
+  `Directory_Entry` and, where it is true, must not go into the directory.
+  Behind a junction there are files of another place, or the way leads round in
+  circles. Samba does not say what is a link: there `Is_Link` is false.
+* **A program that deletes a whole tree must not go through links**, or it
+  deletes files of another place. So it calls `Remove_Directory` for each
+  directory first, also for the one in which it begins. That removes an empty
+  directory, and a link or a junction itself. The program goes into the
+  directory only if the call fails with the status 16#C000_0101#
+  (STATUS_DIRECTORY_NOT_EMPTY).
+  * If the call fails with 16#C000_0103# (STATUS_NOT_A_DIRECTORY), there is a
+    link on a Samba server. `Remove_File` removes it.
+  * Samba before 4.22 does not tell. There the program also deletes the files
+    behind links.
+  * This does not help if somebody else can change the tree at the same time.
 * The connection stays open after an error that the server reports for a file, a
   directory or a share. It also does when `List_Directory` raises
   `SMB.Protocol_Error` because a name is not UTF-16 or the directory has more
-  than 100,000 entries. An invalid response, a broken connection and a timeout
-  end it; `Is_Connected` tells. To connect again after an error, call
+  than 100,000 entries (`.` and `..` included). An invalid response, a broken
+  connection and a timeout end it; `Is_Connected` tells. To connect again after
+  an error, call
   `Disconnect` first: as long as the connection is open, `Connect` raises
   `SMB.Invalid_State`.
 * Frames are limited to 1 MiB. With a server that supports
@@ -530,17 +543,17 @@ SMB_USER=alice SMB_PASSWORD='...' SMB_REALM=example.com \
 Run `make integration` only on a local Linux machine with root privileges. It
 creates a dedicated temporary Samba configuration, a share and an
 `ada_smb_test_only` user (with a known, test-only password), and removes them
-at the end. It does not connect to remote hosts. It needs `smbd`, `smbpasswd`
-and Python 3. It also runs protocol tests through a local proxy that alters
+at the end. It does not connect to remote hosts. It needs `smbd`, `smbpasswd`,
+Python 3 and its `cryptography`. It removes and renames symbolic links of the
+server, too. It also runs protocol tests through a local proxy that alters
 the server's responses: most of them over SMB 2.1, and over 3.1.1 (the
 `ADASMB_SMB311_ONLY=1` runs) an altered NEGOTIATE response, which the
 preauth integrity hash must expose, and altered READ and WRITE responses
 that the proxy signs again with the 3.1.1 key or, when the session
-encrypts, opens and encrypts again with its keys (which needs Python's
-`cryptography`). With a Samba that still has AES-GMAC,
-`ADASMB_SMB311_ONLY=1 ADASMB_SMB_SIGNING=AES-128-GMAC` limits the server to
-it and tests a client that allows it. CI's Samba no longer has it, so CI
-does not run this.
+encrypts, opens and encrypts again with its keys. With a Samba that still has
+AES-GMAC, `ADASMB_SMB311_ONLY=1 ADASMB_SMB_SIGNING=AES-128-GMAC` limits the
+server to it and tests a client that allows it. CI's Samba no longer has it, so
+CI does not run this.
 
 `make integration` ends with
 [`tests/samba_dc_integration.py`](tests/samba_dc_integration.py), which makes

@@ -26,10 +26,13 @@ QUERY_DIRECTORY, SET_INFO = 14, 17
 # NTSTATUS values
 NO_MORE_FILES, STOPPED_ON_SYMLINK = 0x80000006, 0x8000002D
 ACCESS_DENIED, NETWORK_NAME_DELETED, FILE_CLOSED = 0xC0000022, 0xC00000C9, 0xC0000128
+DIRECTORY_NOT_EMPTY, NOT_A_DIRECTORY = 0xC0000101, 0xC0000103
 
 # CreateOptions (MS-SMB2 2.2.13): a directory or another file, or such a link itself
 DIRECTORY, FILE, ITSELF = 0x1, 0x40, 0x200000
-DELETE, SYNCHRONIZE = 0x1, 0x10  # in the third byte of DesiredAccess (2.2.13.1)
+# DesiredAccess (2.2.13.1): DELETE alone to remove or rename something, else to read, which
+# has the attributes and SYNCHRONIZE in it, or to read and write
+DELETE, TO_READ, TO_READ_AND_WRITE = 0x10000, 0x100081, 0x100087
 
 # FileAttributes and reparse tags (MS-FSCC 2.6 and 2.1.2.1)
 A_DIRECTORY, A_FILE, REPARSE_POINT = 0x10, 0x20, 0x400
@@ -73,13 +76,14 @@ def stopped(session: Session) -> bytes:
     return struct.pack("<HBBI", 9, contexts, 0, len(link)) + link
 
 
-def create(path: str, options: int, status: int = SUCCESS, *, followed: bool = False) -> Step:
+def create(path: str, options: int, status: int = SUCCESS, *, followed: bool = False,
+           access: int = TO_READ) -> Step:
     """followed: whether the answer says that the path ended at a link and the server has
     followed it (2.2.14)"""
     name = path.encode("utf-16-le")
     return Step(CREATE, 0, status, struct.pack(
         "<HBBI32xQQII16sII", 89, 0, followed, 1, 4, 4, A_FILE, 0, b"this file's own\0", 0, 0),
-        {90: bytes([SYNCHRONIZE | (DELETE if options & ITSELF else 0)]),
+        {88: struct.pack("<I", DELETE if options & ITSELF else access),
          104: struct.pack("<IHH", options, 120, len(name)), 120: name})
 
 
@@ -172,7 +176,12 @@ def refused(status: int) -> str:
     return ended(f"SMB.NT_STATUS_ERROR (server returned NTSTATUS {status})", status)
 
 
-NOT_UTF_16 = ended("SMB.PROTOCOL_ERROR (cannot extract SMB directory entry: INVALID_ENCODING)")
+def bad_entry(reason: str, *connection: int | str) -> str:
+    return ended(f"SMB.PROTOCOL_ERROR (cannot extract SMB directory entry: {reason})",
+                 *connection)
+
+
+NOT_UTF_16 = bad_entry("INVALID_ENCODING")
 NO_PLACE = "SMB.INVALID_STATE (SMB CREATE cannot start: RESOURCE_LIMIT)"
 LOST = ended("SMB.PROTOCOL_ERROR (SMB CREATE response was rejected)", 0, "disconnected")
 GONE = ended("SMB.INVALID_STATE (SMB CREATE cannot start: INVALID_STATE_STATUS)", 0,
@@ -186,6 +195,15 @@ BAD_NAME = query(page(("good", A_FILE, 0), (b"a\0\0\xd8", A_FILE, 0), ("other", 
 
 def bad_listing(closed: int = SUCCESS) -> tuple:
     return "list names", [create("names", DIRECTORY), BAD_NAME, close(closed)], NOT_UTF_16
+
+
+def long_listing(*pages: int, last: list, ending: str) -> tuple:
+    """pages are the numbers of entries in the listing's pages. Only the last entry is not ".",
+    which the client leaves out."""
+    dots = (".", A_DIRECTORY, 0)
+    return "list long", [
+        create("long", DIRECTORY), *[query(page(*[dots] * number)) for number in pages[:-1]],
+        query(page(*[dots] * (pages[-1] - 1), ("x", A_FILE, 0))), *last, close()], ending
 
 
 CASES = {
@@ -208,7 +226,8 @@ CASES = {
         ("remove-directory junction", [create("junction", DIRECTORY | ITSELF), remove(), close()],
          DONE),
         ("rename link>new", [create("link", FILE | ITSELF), rename("new"), close()], DONE),
-        ("make-directory new", [create("new", DIRECTORY), close()], DONE)],
+        ("make-directory new",
+         [create("new", DIRECTORY, access=TO_READ_AND_WRITE), close()], DONE)],
     "a link that is followed all the same, remove-file": [
         ("remove-file link", [create("link", FILE | ITSELF, followed=True)], LOST),
         ("open file", [], GONE)],
@@ -231,18 +250,47 @@ CASES = {
          ended("attributes dirlink/@ folder/ junction/@ link@ sync/"))],
     "deletion of a tree with links in it": [
         ("delete-tree tree", [
+            create("tree", DIRECTORY | ITSELF), remove(DIRECTORY_NOT_EMPTY), close(),
             create("tree", DIRECTORY), query(page(
                 ("junction", REPARSE_POINT | A_DIRECTORY, JUNCTION),
-                ("folder", A_DIRECTORY, 0), ("link", REPARSE_POINT | A_FILE, SYMLINK))),
+                ("folder", A_DIRECTORY, 0), ("link", REPARSE_POINT | A_FILE, SYMLINK),
+                ("samba", A_DIRECTORY, 0))),
             query(status=NO_MORE_FILES), close(),
             create("tree\\junction", DIRECTORY | ITSELF), remove(), close(),
-            create("tree\\folder", DIRECTORY), query(status=NO_MORE_FILES), close(),
+            create("tree\\folder", DIRECTORY | ITSELF), remove(DIRECTORY_NOT_EMPTY), close(),
+            create("tree\\folder", DIRECTORY), query(page(("file", A_FILE, 0))),
+            query(status=NO_MORE_FILES), close(),
+            create("tree\\folder\\file", FILE | ITSELF), remove(), close(),
             create("tree\\folder", DIRECTORY | ITSELF), remove(), close(),
             create("tree\\link", FILE | ITSELF), remove(), close(),
+            # A link to a directory, of which Samba says only here that it is none
+            create("tree\\samba", DIRECTORY | ITSELF, NOT_A_DIRECTORY),
+            create("tree\\samba", FILE | ITSELF), remove(), close(),
             create("tree", DIRECTORY | ITSELF), remove(), close()], DONE)],
+    "deletion of a tree that is a link": [
+        ("delete-tree junction", [create("junction", DIRECTORY | ITSELF), remove(), close()],
+         DONE)],
 
     # Listings that fail, and a CLOSE that fails, too
     "a name that is not UTF-16": [bad_listing(), FILE_WORKS],
+    "the longest listings": [
+        long_listing(*[500] * 200, last=[query(status=NO_MORE_FILES)], ending=ended("x")),
+        long_listing(*[1] * 4095, last=[query(status=NO_MORE_FILES)], ending=ended("x")),
+        FILE_WORKS],
+    "listings that are too long": [
+        long_listing(*[500] * 200, 1, last=[], ending=bad_entry("RESOURCE_LIMIT")),
+        long_listing(*[1] * 4096, last=[], ending=ended(
+            "SMB.PROTOCOL_ERROR (cannot prepare SMB directory query: RESOURCE_LIMIT)")),
+        FILE_WORKS],
+    "a listing that is not valid": [
+        ("list folder", [create("folder", DIRECTORY), query(
+            b"\1" + page(("a", A_FILE, 0), ("b", A_FILE, 0))[1:])],
+         bad_entry("INVALID_OFFSET", 0, "disconnected")),
+        ("open file", [], GONE)],
+    "a CLOSE after a failed call, with an answer that is not valid": [
+        ("list names", [create("names", DIRECTORY), BAD_NAME, Step(CLOSE, 72, body=bytes(60))],
+         bad_entry("INVALID_ENCODING", 0, "disconnected")),
+        ("open file", [], GONE)],
     "a listing that the server refuses": [
         ("list folder", [create("folder", DIRECTORY), query(status=NETWORK_NAME_DELETED),
                          close(NETWORK_NAME_DELETED)], refused(NETWORK_NAME_DELETED)),
@@ -255,6 +303,24 @@ CASES = {
     "files that are closed already after a failed call": [
         *[bad_listing(FILE_CLOSED)] * 129, *[bad_listing(NETWORK_NAME_DELETED)] * 129,
         FILE_WORKS],
+
+    # The CLOSE of a call that has worked until then. If the file may still be open, the
+    # client tries once more.
+    **{f"calls that end with a CLOSE, {status:#x}": [
+        ("list folder", [create("folder", DIRECTORY), query(status=NO_MORE_FILES), close(status),
+                         *again], refused(status)),
+        ("make-directory new",
+         [create("new", DIRECTORY, access=TO_READ_AND_WRITE), close(status), *again],
+         refused(status)),
+        ("remove-file link", [create("link", FILE | ITSELF), remove(), close(status), *again],
+         refused(status)),
+        ("remove-directory junction", [create("junction", DIRECTORY | ITSELF), remove(),
+                                       close(status), *again], refused(status)),
+        ("rename link>new", [create("link", FILE | ITSELF), rename("new"), close(status),
+                             *again], refused(status)),
+        FILE_WORKS]
+       for status, again in ((ACCESS_DENIED, [close()]), (FILE_CLOSED, []),
+                             (NETWORK_NAME_DELETED, []))},
 
     # A CLOSE that the program asks for
     "files that the server does not close": [
