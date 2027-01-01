@@ -45,7 +45,7 @@ jobs:
       - name: Conformance tests
         run: make crypto-test aes-test cmac-test ccm-test gcm-test kdf-test sha1-test kerberos-crypto-test kerberos-message-test kerberos-exchange-test kerberos-logon-test signing-test ntlm-test unicode-test clock-test
       - name: Transport, NTLM, Kerberos, transfer and path client tests
-        run: make transport-test ntlm-client-test kerberos-client-test transfer-test links-test
+        run: make transport-test ntlm-client-test kerberos-client-test transfer-test links-test shares-test
       - name: Samba integration (SMB 2.1, proxy tests)
         # Creates a test-only account and a private smbd on 127.0.0.1:1445.
         run: sudo env "PATH=$PATH" python3 tests/samba_integration.py
@@ -237,6 +237,7 @@ jobs:
           python tests/kerberos_integration.py
           python tests/transfer_integration.py
           python tests/links_integration.py
+          python tests/shares_integration.py
 
   macos:
     name: macOS (build)

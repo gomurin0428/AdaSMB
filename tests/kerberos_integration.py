@@ -95,6 +95,14 @@ class Port:
                     self.errors.append(error)
             self.busy = False
 
+    def close(self) -> None:
+        """Nobody can connect any more."""
+        try:
+            self.listener.shutdown(socket.SHUT_RDWR)  # This ends accept on Linux,
+        except OSError:
+            pass
+        self.listener.close()  # and this does elsewhere.
+
 
 def answer_kdc_requests(kdc: KDC):
     """One request on each connection. The answer comes in pieces."""
@@ -267,6 +275,8 @@ def play(name: str, wanted: dict[str, str], *, connections: int | None = None, a
         "PASSWORD": PASSWORD, "REALM": REALM, "KDC": HOST, "KDC_PORT": str(kdc_port.number),
         "DIALECTS": "311" if dialect == SMB_311 else "any", **variables})
     seconds = time.monotonic() - started
+    kdc_port.close()
+    smb_port.close()
     if errors := kdc_port.errors + smb_port.errors:
         raise RuntimeError(f"{name}: {errors}")
     compare(name, found, wanted)

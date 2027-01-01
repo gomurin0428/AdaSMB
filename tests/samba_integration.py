@@ -27,7 +27,8 @@ from adversarial_proxy import (
 from async_proxy import AsyncProxy, NEGATIVE_MODES
 from directory_limit_proxy import DirectoryLimitProxy, MODES as DIRECTORY_LIMIT_MODES
 from counting_proxy import RequestCountingProxy
-from links_integration import CLIENT as PATH_CLIENT, DONE, ended
+from links_integration import ACCESS_DENIED, CLIENT as PATH_CLIENT, DONE, ended, refused
+from shares_integration import MOST_SHARES, UNUSABLE, call_server, most_shares, two_shares
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -211,6 +212,56 @@ def run_link_cases(env: dict[str, str], share: pathlib.Path) -> None:
     print(f"links: passed, Samba {version}")
 
 
+def shares_of(work: pathlib.Path) -> str:
+    """Shares for run_share_cases, for smb.conf: two with files of the same names, 65 more with a
+    file, a printer, one that must be encrypted and one that the user must not have"""
+    result = ""
+    for folder in ("one", "two"):
+        (work / folder).mkdir()
+        (work / folder).chmod(0o777)
+        for name in ("same.txt", "other.txt"):
+            (work / folder / name).write_text(folder, encoding="utf-8")
+            (work / folder / name).chmod(0o666)
+    for name, folder, setting in (
+            ("adasmb_one", "one", ""), ("adasmb_two", "two", ""),
+            ("adasmb_printer", "one", "printable = yes"),
+            ("adasmb_encrypted", "two", "server smb encrypt = required"),
+            ("adasmb_closed", "two", "invalid users = " + USER),
+            *((f"adasmb_{number}", "one", "") for number in range(MOST_SHARES + 1))):
+        result += f"""
+[{name}]
+    path = {work / folder}
+    read only = no
+    valid users = {USER}
+    force user = {USER}
+    {setting}
+"""
+    return result
+
+
+def run_share_cases(env: dict[str, str], work: pathlib.Path, encrypting: bool) -> None:
+    """Several shares on one connection"""
+    def end_share() -> None:
+        run(["smbcontrol", "-s", str(work / "smb.conf"), "smbd", "close-share", "adasmb_one"])
+        time.sleep(1)
+
+    # The calls connect their shares themselves.
+    env = {name: value for name, value in env.items() if name != "SMB_TEST_SHARE"}
+    call_server([
+        ("connect-share a:adasmb_two", DONE), ("connect-share b:adasmb_printer", ended(UNUSABLE)),
+        ("connect-share b:adasmb_closed", refused(ACCESS_DENIED)),
+        ("open a:other.txt", ended("two")),
+        ("connect-share b:adasmb_encrypted", DONE if encrypting else refused(ACCESS_DENIED)),
+        ("open a:same.txt", ended("two"))], env)
+    call_server(most_shares([f"adasmb_{number}" for number in range(MOST_SHARES + 1)]), env)
+    call_server(two_shares("adasmb_one", "adasmb_two"), env, end_share)
+    left = {folder: sorted(path.name for path in (work / folder).iterdir())
+            for folder in ("one", "two")}
+    if left != {"one": ["new.txt", "other.txt"], "two": ["other.txt"]}:
+        raise RuntimeError(f"several shares: there is {left}")
+    print("several shares: passed")
+
+
 def run_entropy_cases(env: dict[str, str]) -> None:
     for on_call, mode in ((1, "before-connect"), (2, "after-challenge")):
         for kind in ("AUTHENTICATION_FAILURE", "STATE_FAILURE", "UNEXPECTED_FAILURE"):
@@ -337,6 +388,9 @@ def main() -> int:
     server signing = mandatory
     server smb encrypt = {encrypt}
 {algorithms}    map to guest = never
+    load printers = no
+    printing = bsd
+    printcap name = /dev/null
     log level = 3
 
 [adasmb_test]
@@ -344,7 +398,7 @@ def main() -> int:
     read only = no
     valid users = {USER}
     force user = {USER}
-""",
+{shares_of(work)}""",
             encoding="utf-8",
         )
         # A dedicated local account is intentionally test-only.  Root is
@@ -429,6 +483,7 @@ def main() -> int:
                     run_negotiate_tamper_cases(env, encrypting=encrypt != "off")
                     run_response_mutation_cases(env, share, encrypted=encrypt != "off")
                     run_link_cases(env, share)
+                    run_share_cases(env, work, encrypting=encrypt != "off")
                     print("local Samba SMB 3.1.1 integration tests passed")
                     return 0
                 if os.environ.get("ADASMB_DIRECTORY_ONLY") == "1":
@@ -450,6 +505,7 @@ def main() -> int:
                     run_handle_capacity_case(env)
                     run_entropy_cases(env)
                     run_link_cases(env, share)
+                    run_share_cases(env, work, encrypting=False)
                 try:
                     run([str(ROOT / "build/bin/integration_client")], env=env)
                 except subprocess.CalledProcessError:

@@ -94,12 +94,14 @@ SMB パケットを生成するだけのサンプルではなく、NTLMv2 と Ke
   （[CVE-2026-126983](https://www.samba.org/samba/security/CVE-2026-126983.html)）。
   Samba は AES-GMAC を廃止しました。0.3.0 と 0.4.0 は常に AES-GMAC を
   提示し、しかも AES-CMAC より先に提示します。
-* 1 接続につき 1 share、未完了の操作は 1 つだけです。接続・ハンドル
-  はスレッドセーフではありません。異なる接続の `Connect` 呼び出しも、
+* 1 つの接続で、同時に 64 までの share を使えます。
+  [複数の share](#複数の-share)を見てください。
+* 同時に行える操作は 1 つだけです。接続・ハンドルはスレッドセーフではありません。
+  異なる接続の `Connect` 呼び出しも、
   owner ID の割当てを共有するため外部で直列化してください。
   ハンドルには単調な整数 owner ID、
   epoch、open ticket を記録し、foreign/stale/closed handle はネットワーク
-  I/O より前に拒否します。
+  I/O より前に拒否します。切断した share や、別の接続の share も同じです。
 * `Query_Information` は開いたファイルのサイズ、割当てサイズ、属性、
   4 つの時刻をサーバーに問い合わせます（FileNetworkOpenInformation。
   どのアクセスモードのハンドルでも使えます）。`List_Directory` も各項目の
@@ -281,8 +283,75 @@ Kerberos のログオンは `SMB.Core_KDC` と `SMB.Core_Logon` を通ります�
 `Connect_Share`、`Open_File`、`Read`、`Write`、`Close`、
 `Query_Information`、`Set_Size`、`List_Directory`、`Make_Directory`、
 `Remove_File`、
-`Remove_Directory`、`Rename`、`Disconnect` です。パスは share 相対で、
-絶対パス・`..` の脱出・組み込み NUL は拒否されます。
+`Remove_Directory`、`Rename`、`Disconnect_Share`、`Disconnect` です。パスは
+share 相対で、絶対パス・`..` の脱出・組み込み NUL は拒否されます。
+
+### 複数の share
+
+手続きの `Connect_Share` は既定の share に接続し、パスを渡す呼び出しは、その share に
+対するものになります。`Connect_Share` には関数もあります。関数は `Share` を返し、
+パスを渡す呼び出しは、どれもパスの前に `Share` を受け取れます。次の例は、ある share の
+ファイルを別の share にコピーします。（大きなファイルには、
+[example](example/smb_example.adb) のように、ヒープに置いた 8 MiB のバッファを使うと
+速くなります。）
+
+```ada
+declare
+   use type SMB.QWord;
+   Source : constant SMB.Client.Share :=
+     SMB.Client.Connect_Share (Client, "projects");
+   Target : constant SMB.Client.Share :=
+     SMB.Client.Connect_Share (Client, "backup");
+   From : SMB.Client.Handle :=
+     SMB.Client.Open_File (Client, Source, "plan.txt");
+   To : SMB.Client.Handle :=
+     SMB.Client.Open_File
+       (Client, Target, "plan.txt", SMB.Client.Write_Only,
+        SMB.Client.Create_Or_Truncate);
+   Data : SMB.Bytes (0 .. 65_535);
+   Count : Natural;
+   Offset : SMB.QWord := 0;
+begin
+   loop
+      SMB.Client.Read (Client, From, Offset, Data, Count);
+      exit when Count = 0;
+      SMB.Client.Write (Client, To, Offset, Data (0 .. Count - 1));
+      Offset := Offset + SMB.QWord (Count);
+   end loop;
+   SMB.Client.Close (Client, To);
+   SMB.Client.Close (Client, From);
+   SMB.Client.Disconnect_Share (Client, Target);
+   SMB.Client.Disconnect_Share (Client, Source);
+end;
+```
+
+* コピー元とコピー先は、別のファイルでなければなりません。同じファイルだと、最初の
+  `Read` の前に `Create_Or_Truncate` が空にします。
+* `Connect_Share` を呼ぶたびに、その share の利用が 1 つ始まります。利用ごとに
+  `Disconnect_Share` を 1 回呼んでください。プログラムの 2 つの部分が、互いを知らずに
+  同じ share を使えます。クライアントが接続するのは 1 回だけで、最後の利用が終わると
+  切断します。A から Z の大文字と小文字だけが違う名前は、同じ share とみなします。
+* share の最後の利用が終わると、その share で開いたままのファイルも閉じます。
+* 終わらせるものが残っていなければ、`Disconnect_Share` は何もしません。どの順番で
+  呼んでも、エラーのあとで呼んでも構いません。
+* サーバーが share を拒否すると、`Connect_Share` は `SMB.NT_Status_Error` に
+  なります。プリンターと名前付きパイプ（`IPC$`）、それに、接続が暗号化されていない
+  ときの暗号化必須の share では、`SMB.Protocol_Error` になります。どちらの場合も、
+  接続とほかの share はそのまま使えます。
+* 管理者が share を削除したときなど、使っている途中でサーバーが share を終わらせる
+  ことがあります。すると、その share への呼び出しはどれも `SMB.NT_Status_Error` に
+  なり、`Last_NT_Status` は `SMB.Status_Network_Name_Deleted` です。ほかの share は
+  そのまま使えます。もう一度使うには、`Disconnect_Share`、`Connect_Share` の順に
+  呼んでください。`Disconnect_Share` は `Last_NT_Status` を変えるので、先に値を
+  確かめてください。
+* 既定の share は、同時には 1 つだけです。同じ share に関数でも接続できます。それは
+  別の利用になります。
+* 1 つの接続の share は、どれも同じユーザーのものです。別のユーザーで使うには、別の
+  接続が必要です。
+* `Disconnect` は、開いたままのファイルを閉じ、すべての share を切断し、ログオフ
+  します。`Connection` のスコープが終わるときも同じです。
+
+### ビルドと試験
 
 必要なものは GNAT、GPRbuild、GNU Make です。時刻変換は GNAT の
 1ns 刻みの `Duration` を要求し、異なる精度のランタイムはコンパイル時に拒否します。
@@ -316,6 +385,7 @@ make prove PROOF_REPORT=statistics  # 検査ごとの証明器・時間・ステ
 make transport-test         # TCP 断片化、送受信 timeout、途中切断・復旧試験
 make transfer-test          # Python のサーバーを相手に、ソケット経由で Read と Write を試験
 make links-test             # 同じように、リンク、一覧、拒否される CLOSE を試験
+make shares-test            # 同じように、1 つの接続で使う複数の share を試験
 make integration            # 明示的にローカル Samba を起動する opt-in テスト
 make mutation               # src/*.adb 全体に対する試験のミューテーションテスト（AdaMutant が必要）
 make mutation-diff          # 同じことを origin/main から変わった行だけに行う
@@ -510,6 +580,14 @@ challenge への応答の全体を、どのサーバー宛てのログオンか�
 UTF-16 でない名前、途中で失敗する一覧、閉じられないファイル、もう閉じているファイルが
 あります。サーバーはすべての要求を確かめます。
 
+`make shares-test`
+（[`tests/shares_integration.py`](tests/shares_integration.py)）は、同じことを、1 つの
+接続で使う複数の share について行います。サーバーは、どの要求がどの share に対する
+ものかを確かめます。そして、share を拒否する、途中で終わらせる、ある share の番号を
+別の share に与える、share を切断している途中でエラーを返す、接続を切る、何も答えない、
+といったことをします。さらに、それぞれの呼び出しを、中断できるすべての場所で 1 回ずつ
+中断します。
+
 example はホスト、share、パスを引数に取れますが、パスワードを引数に
 取りません。`SMB_USER`、`SMB_DOMAIN`、`SMB_PASSWORD` 環境変数を使います。
 `SMB_REALM` に Active Directory ドメインの DNS 名を設定すると、NTLMv2 ではなく
@@ -528,8 +606,10 @@ SMB_USER=alice SMB_PASSWORD='...' SMB_REALM=example.com \
 ください。専用の一時 Samba 設定、共有、`ada_smb_test_only` ユーザー
 （テスト専用の既知のパスワード）を作り、終了時に削除します。リモート
 ホストへ接続するテストではありません。
-`smbd`、`smbpasswd`、Python 3 とその `cryptography` が必要です。サーバーにある
-シンボリックリンクを消し、名前を変える試験も行います。サーバーの応答を書き換える
+`smbd`、`smbcontrol`、`smbpasswd`、Python 3 とその `cryptography` が必要です。
+サーバーにあるシンボリックリンクを消し、名前を変える試験も行います。1 つの接続で
+複数（最大 64）の共有を使い、そのうちのいくつかをサーバーが拒否し、1 つを途中で
+終わらせる試験もあります。サーバーの応答を書き換える
 ローカルのプロキシを通したプロトコル試験も行います。多くは SMB 2.1 で行い、3.1.1
 （`ADASMB_SMB311_ONLY=1` の実行）では、書き換えた NEGOTIATE 応答（preauth
 integrity ハッシュで露見しなければならない）と、書き換えたうえで 3.1.1 の鍵で
@@ -596,8 +676,8 @@ Alire 2.1.1 で GNAT 16.1.0・gprbuild 26.0.1・gnatprove 16.1.0 を導入しま
   動きません）
   * Linux: `make check`（`stack-check` を含む）、`make test`、各照合試験、
     `make transport-test`、`make ntlm-client-test`、`make kerberos-client-test`、
-    `make transfer-test`、`make links-test`、使い捨ての VM 上での Samba 統合試験と、
-    Samba のドメインコントローラーへの Kerberos ログオン
+    `make transfer-test`、`make links-test`、`make shares-test`、使い捨ての VM 上での
+    Samba 統合試験と、Samba のドメインコントローラーへの Kerberos ログオン
   * Windows: 警告をエラー扱いにしたビルド、ソース・スタック検査、単体試験、
     ランナー自身の SMB サーバーに対する統合試験（cipher をネゴシエーション
     した SMB 3.1.1、同じ設定で AES-GMAC 署名を許可した場合、SMB 2.1、続いて
@@ -608,7 +688,7 @@ Alire 2.1.1 で GNAT 16.1.0・gprbuild 26.0.1・gnatprove 16.1.0 を導入しま
     2.1）、どのサーバー宛てかを確かめるようにした
     同じサーバーへのログオン、試験が自分で作ったチケットでの同じサーバーへの
     Kerberos ログオン、各照合試験、TCP 転送試験、NTLM と Kerberos のクライアントの
-    試験、`make transfer-test` と `make links-test` の試験
+    試験、`make transfer-test`、`make links-test`、`make shares-test` の試験
   * macOS（ARM64）: 警告をエラー扱いにしたビルド
   * pull request のみ: 証明キャッシュへの全体証明（通らなければ失敗）の後、
     その pull request が変えた `src/*.adb` の行に対する、試験と証明による

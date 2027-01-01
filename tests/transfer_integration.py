@@ -416,6 +416,7 @@ def play(session: Session, case: Case) -> None:
             time.sleep(0.005)
         is_closed = bool(server.closed)
         found = client.communicate("\n", timeout=60)[0].splitlines()
+    port.close()
     where = f"{session.name}: {case.name}"
     if port.errors or not is_closed:
         raise RuntimeError(f"{where}: {port.errors or 'the connection is still open'}: {found}")

@@ -549,9 +549,17 @@ Existing programs behave as before, with these exceptions:
   status reads it before.
 * A program that copies or deletes whole trees has to take care of links, see
   [above](#programs-that-go-through-a-whole-tree).
+* `List_Directory` raises `SMB.Protocol_Error` if the directory has a name with
+  `/` or `\` in it. Until now it returned such names.
 * `Disconnect` closes files that the program has left open. That costs a round
   trip for each, and if the server reports an error there, `Disconnect` raises
-  it.
+  it. But it no longer raises one if the server says that the share is gone
+  already.
+* Two messages of `SMB.Invalid_State` are new: "SMB share is not connected"
+  for a call without a share, and "there is a default SMB share already" for a
+  second one.
+* After a logon that has failed, calls with a path no longer clear
+  `Last_Unverified_Authentication_Status` and `Last_Kerberos_Error`.
 * A few programs no longer compile: those with `use` clauses for `SMB.Client`
   and for a package that has something else called `Share`, or a
   `Disconnect_Share` for a `Connection`. They need a prefix. A type derived

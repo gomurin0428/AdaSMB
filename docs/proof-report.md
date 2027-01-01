@@ -4912,7 +4912,7 @@ Two things are not proved, but follow by hand from the contracts:
   it (`Last_Allocated_Handle_Ticket`).
 
 `SMB.Client` has to select the right share before it sends something. That is
-not proved either. Today it has only one.
+not proved either. `tests/shares_integration.py` looks for it.
 
 GNATprove 16.1.0 proves all of this with nothing justified and no `pragma
 Assume`, and with the level and the limits of before.

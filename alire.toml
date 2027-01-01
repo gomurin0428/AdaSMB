@@ -8,7 +8,7 @@ allows it. It logs on with NTLMv2 or, with a user name and a password of an
 Active Directory domain, with Kerberos (AES only). It supports file
 open/read/write/close, a file's information (size, attributes, times),
 setting a file's size, directory listing with each entry's size,
-attributes and times, mkdir, delete and rename on one share per
+attributes and times, mkdir, delete and rename, on up to 64 shares per
 connection. With servers that support multi-credit requests
 (SMB2_GLOBAL_CAP_LARGE_MTU), a READ or WRITE can carry up to 960 KiB.
 

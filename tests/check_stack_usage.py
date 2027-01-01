@@ -39,7 +39,7 @@ DYNAMIC_ALLOWED = {
     ("smb-client.adb", "AUTHENTICATE_KERBEROS"),
     ("smb-client.adb", "CHECK_HANDLE"),
     ("smb-client.adb", "CONNECT"),
-    ("smb-client.adb", "CONNECT_SHARE"),
+    ("smb-client.adb", "CONNECT_NEW"),
     ("smb-client.adb", "CREATE_INTERNAL"),
     ("smb-client.adb", "DECODE_NAME"),
     ("smb-client.adb", "ENCODED_PATH"),
@@ -47,7 +47,9 @@ DYNAMIC_ALLOWED = {
     ("smb-client.adb", "MEANING"),
     ("smb-client.adb", "RENAME"),
     ("smb-client.adb", "REQUIRE_TRANSFER_STATUS"),
+    ("smb-client.adb", "SHARE_PATH"),
     ("smb-client.adb", "UNSIGNED_FAILURE"),
+    ("smb-client.adb", "USE_SHARE"),
     ("smb-client.adb", "VALIDATED_PATH"),
 }
 # Frames that write into a whole packet buffer and must not copy it in the
