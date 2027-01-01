@@ -109,10 +109,24 @@ SMB パケットを生成するだけのサンプルではなく、NTLMv2 と Ke
 * フレームは 1 MiB に制限します。SMB2_GLOBAL_CAP_LARGE_MTU を持つサーバー
   （Windows も Samba も持ちます）なら、READ や WRITE 1 つで最大 960 KiB
   （クレジット 15 個）まで、サーバーの MaxReadSize や MaxWriteSize と付与済み
-  クレジットの範囲で読み書きします。それ以外は 1 要求 64 KiB までです。`Connect` の `Timeout_Seconds` は
-  要求一つ全体の送信と応答一つ全体の待ち時間の上限で、どちらも 960 KiB に
-  なりうるので、1 Mbit/s 程度より遅い回線では大きくしてください。受信オフセット・長さ・加算の範囲を検査します。SMB1、SMB 3.0・3.0.2、
+  クレジットの範囲で読み書きします。それ以外は 1 要求 64 KiB までです。
+  受信オフセット・長さ・加算の範囲を検査します。SMB1、SMB 3.0・3.0.2、
   compression、compound、guest/null fallback は実装していません。
+* `Read` と `Write` は、最初の応答を待たずに、最大 7.5 MiB を 32 個までの要求に
+  分けて送ります。そのため、特に往復時間の長い回線で、大きな転送が速くなります。
+  ただし、1 回の呼び出しで渡す量が少ないと速くなりません。8 MiB ほどずつ渡して
+  ください。`Write` と、手続きの `Read` は、どんな長さのデータも受け取ります。
+  関数の `Read` は 1 MiB までです。
+* `Write` が失敗したとき、データのどの部分が書き込まれたかは分かりません。
+  書き込まれていない部分より後ろが書き込まれていることもあります。エラーの
+  あとで続けるなら、その呼び出しの `Offset` からやり直してください。ファイルの
+  大きさから、どこまで届いたかを判断しないでください。
+* `Connect` の `Timeout_Seconds` は、要求一つ全体の送信と、応答一つ全体の
+  待ち時間の上限です。どちらも 960 KiB になりうるので、1 Mbit/s 程度より遅い
+  回線では大きくしてください。`Read` と `Write` は、どの要求への応答でもよいので、
+  次の応答をこの時間まで待ちます。送られた要求をすべて同時に処理するサーバーは、
+  最大 7.5 MiB をこの時間内に処理しなければなりません。既定の 10 秒なら、
+  毎秒約 800 KB です。
 * スタック使用量は証明の対象外です。`Connection` の状態（鍵を含めて約 13 KiB）と、
   フレーム・転送・要求・ディレクトリ
   一覧のバッファはヒープに置き、ソケットは 16 KiB 単位で読みます。応答の
@@ -123,7 +137,8 @@ SMB パケットを生成するだけのサンプルではなく、NTLMv2 と Ke
   の約 225 KiB）。1 MiB 以上のスタックを持つスレッドやタスクから呼び出して
   ください。
 
-公開 API は同期型で、一度に 1 要求だけを送信します。認証後の
+公開 API は同期型です。`Read` と `Write` は、応答を待たずに複数の要求を送ることが
+あります。ほかの操作は、一度に 1 要求だけを送信します。認証後の
 LOGOFF、TREE_DISCONNECT、CREATE、CLOSE、READ、WRITE、QUERY_DIRECTORY、
 QUERY_INFO、SET_INFO では SMB 2.x の `STATUS_PENDING` interim と対応する async final
 response を扱います。interim は仕様に従って署名検証を行わず、要求との
@@ -137,12 +152,13 @@ response を扱います。interim は仕様に従って署名検証を行わず
 
 サーバーが認めたクレジットを数え、手元のクレジットで足りる要求だけを
 送ります。NEGOTIATE 以外の要求は、自分が使う分に、残りが 128 に足りない分を
-足して求めます（足りていれば 1 だけ求めます）。手元に残りがあれば、
-クレジットを認めない応答も受け入れます。応答のあと手元に 1 つも残らなければ、
-もう何も送れないので接続を終えます。interim のあとの最終応答は、クレジットを
-認めてはなりません。interim ごとに待機時間を延長せず、要求ごとに一度だけ
-設定した絶対受信 deadline を適用します。NEGOTIATE、SESSION_SETUP、
-TREE_CONNECT の async 応答、compound、cancel、並行要求は対応範囲外です。
+足して求めます（足りていれば 1 だけ求めます）。手元に残りがあるか、応答を
+待っている要求がほかにあれば、クレジットを認めない応答も受け入れます。
+どちらもなければ、もう何も送れないので接続を終えます。interim のあとの
+最終応答は、クレジットを認めてはなりません。interim では待機時間を延長せず、
+要求を送り終えたときに設定した絶対受信 deadline を適用します。複数の要求を
+送っているときは、最終応答を受け取るたびに設定し直します。NEGOTIATE、
+SESSION_SETUP、TREE_CONNECT の async 応答、compound、cancel は対応範囲外です。
 
 「Pure Ada」は、実装が Ada であり C の暗号ライブラリや
 `libsmbclient` をリンクしない、という意味です。`pragma Pure` という
@@ -179,16 +195,22 @@ SMB ヘッダー・操作本文・フレームの解析／生成、転送の進�
 管理を SPARK コアに置いています。別途作ったモデルだけの証明ではありません。
 証明対象は実行時エラー不在と明記した境界・状態契約です。
 
-CREATE/CLOSE と READ/WRITE の実際の `SMB.Client` 経路は、
+CREATE と CLOSE の実際の `SMB.Client` 経路は、
 `SMB.Core_Client` の型付きコーディネータを通ります。コアが Engine の
 要求期待値から完全なパケットを構築し、暗号化しない要求には署名し、送信確認後だけ
 応答を受け付けます。
-転送状態は最大 1 MiB を保持し、各 READ・WRITE 要求は最大 960 KiB です。
-エンジンは応答が付与し要求が消費するクレジットを数え、READ と WRITE は
-手元のクレジットで払える分だけを要求します。
-WRITE は開始時に入力を private snapshot へ一度だけコピーし、部分書込みは
-検証済み count だけ進めます。READ は検証済みデータを状態内へ蓄積し、
-最終結果もコアの境界付きコピーで抽出します。不確かな送受信や不正応答では
+`Read` と `Write` では、`SMB.Core_Window` が呼び出しの各部分を管理して次に何を
+するかを決め、`SMB.Core_Transfer` が部分ごとの要求を組み立て、その応答を
+取り込みます。ここで証明しているのは次のことです。どの部分も呼び出しのデータの
+中にあり、応答を待っている部分どうしは重なりません。WRITE は、呼び出し側の
+配列のうち、その部分のバイトを運びます。応答を受け入れるのは、待っている要求に
+対して 1 回だけで、その要求の部分として扱います。READ のデータは、検証済みの
+パケットからその部分の場所へ入り、呼び出し側の配列のほかのバイトは変わりません。
+`Write` がエラーなしで終わるのは、サーバーがすべてのバイトを確認したときだけ
+です。`Read` の結果には、その終わりまでのすべてのバイトがあり、手続きの `Read` が
+途中で終わるのは、ファイルが終わるところだけです。エンジンは、応答が付与し要求が
+消費するクレジットを数え、手元のクレジットで払えない要求は始めません。
+不確かな送受信や不正応答では
 再試行せず Engine を無効化し、ファサードが Channel を閉じます。ソケット I/O、
 返却スライスの転送、割当て、例外処理、コンテナ寿命は信頼境界です。
 認証、ディレクトリ列挙、DISPOSITION／RENAME も型付きコアを通り、
@@ -256,6 +278,7 @@ make prove                  # GNATprove + cvc5/z3/alt-ergo が必要。未証明
 make prove PROOF_CACHE=dir  # 同じ。変わっていない証明ゴールの結果を dir から取る
 make prove PROOF_REPORT=statistics  # 検査ごとの証明器・時間・ステップ数（tests/proof_steps.py で集計）
 make transport-test         # TCP 断片化、送受信 timeout、途中切断・復旧試験
+make transfer-test          # Python のサーバーを相手に、ソケット経由で Read と Write を試験
 make integration            # 明示的にローカル Samba を起動する opt-in テスト
 make mutation               # src/*.adb 全体に対する試験のミューテーションテスト（AdaMutant が必要）
 make mutation-diff          # 同じことを origin/main から変わった行だけに行う
@@ -303,8 +326,8 @@ ghost コードも変更します（`and` の一方やアサーション pragma 
 付きでもう一度証明し、何でも証明できてしまう箇所（常に False の事前条件、到達しない
 コード）を一覧にします。
 `src/smb-client.adb` と `src/smb-transport.adb` は対象外です。動作中の
-サーバーか通信相手が必要で、統合試験・転送試験・Kerberos クライアントの試験で
-しか動かせず、それらをミュータントごとに実行するには時間がかかりすぎるためです。設定は
+サーバーか通信相手が必要で、統合試験と、Python のサーバーを相手にする試験でしか
+動かせず、それらをミュータントごとに実行するには時間がかかりすぎるためです。設定は
 [`adamutant.toml`](adamutant.toml) にあり、HTML と JSON のレポートは
 `.adamutant/reports` に出ます。
 [`tests/mutation_survivors.py`](tests/mutation_survivors.py) は、試験も証明も
@@ -435,6 +458,15 @@ KDC とサーバーをこのマシンのポートで待ち受けさせ、
 challenge への応答の全体を、どのサーバー宛てのログオンかも含めて、Python の
 計算と比較します。サーバーが拒否するログオンも試します。
 
+`make transfer-test`
+（[`tests/transfer_integration.py`](tests/transfer_integration.py)）は、同じように
+`Read` と `Write` を、署名だけの接続と暗号化した接続で呼び出します。サーバーは、
+クライアントが送るべき数の要求を送り終えるまで応答を待ち、それより多く送って
+こないことを確かめます。そのあと、順序を入れ替える、足りない量だけ返す、一部を
+拒否する、先に「あとで答える」と返す、クレジットを少ししか認めない、途中で
+ファイルを大きくする、接続を切る、といった応答をします。どの要求にも対応しない
+応答も送ります。
+
 example はホスト、share、パスを引数に取れますが、パスワードを引数に
 取りません。`SMB_USER`、`SMB_DOMAIN`、`SMB_PASSWORD` 環境変数を使います。
 `SMB_REALM` に Active Directory ドメインの DNS 名を設定すると、NTLMv2 ではなく
@@ -518,7 +550,8 @@ Alire 2.1.1 で GNAT 16.1.0・gprbuild 26.0.1・gnatprove 16.1.0 を導入しま
   動きません）
   * Linux: `make check`（`stack-check` を含む）、`make test`、各照合試験、
     `make transport-test`、`make ntlm-client-test`、`make kerberos-client-test`、
-    使い捨ての VM 上での Samba 統合試験と、Samba のドメインコントローラーへの
+    `make transfer-test`、使い捨ての VM 上での Samba 統合試験と、Samba の
+    ドメインコントローラーへの
     Kerberos ログオン
   * Windows: 警告をエラー扱いにしたビルド、ソース・スタック検査、単体試験、
     ランナー自身の SMB サーバーに対する統合試験（cipher をネゴシエーション
@@ -528,7 +561,8 @@ Alire 2.1.1 で GNAT 16.1.0・gprbuild 26.0.1・gnatprove 16.1.0 を導入しま
     SMB の署名を必須とする設定にする）、どのサーバー宛てかを確かめるようにした
     同じサーバーへのログオン、
     試験が自分で作ったチケットでの同じサーバーへの Kerberos ログオン、
-    各照合試験、TCP 転送試験、NTLM と Kerberos のクライアントの試験
+    各照合試験、TCP 転送試験、NTLM と Kerberos のクライアントの試験、
+    `make transfer-test` の `Read` と `Write` の試験
   * macOS（ARM64）: 警告をエラー扱いにしたビルド
   * pull request のみ: 証明キャッシュへの全体証明（通らなければ失敗）の後、
     その pull request が変えた `src/*.adb` の行に対する、試験と証明による

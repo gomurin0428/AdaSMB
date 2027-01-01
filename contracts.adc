@@ -11,9 +11,9 @@
 --
 --  -XADASMB_CONTRACT_CHECKS=all, and the test build, check everything but
 --  what the source itself marks as never run, in any build:
---  * assertions that read a whole text (Core_Text) or all of a transfer's
---    data (Core_Client) or belong to a hash's specification (Crypto), and
---    invariants of loops that would read the same data again and again;
+--  * assertions that read a whole text (Core_Text) or belong to a hash's
+--    specification (Crypto), and invariants of loops that would read the
+--    same data again and again;
 --  * contracts whose specifications recurse: over the whole input, as
 --    Core_Text.UTF8_To_UTF16's postcondition does, or over a block's rounds
 --    and a message, as the hashes' do (the Crypto body's from

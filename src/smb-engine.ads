@@ -110,29 +110,6 @@ is
    function Has_Large_MTU (State : Engine_State) return Boolean;
    function Current_Credits (State : Engine_State) return Natural
    with Post => Current_Credits'Result <= Maximum_Credits;
-   --  The most one READ may ask for now: the negotiated limit, and no more
-   --  than the credits on hand pay for, one credit at least.
-   function Current_Read_Chunk (State : Engine_State) return Natural
-   with Post =>
-     Current_Read_Chunk'Result <= Current_Max_Read (State)
-     and then Current_Read_Chunk'Result <=
-       SMB.Core_Protocol.Maximum_Read_Chunk
-     and then
-       (if Current_Read_Chunk'Result > SMB.Core_Protocol.Maximum_IO_Chunk
-        then Has_Large_MTU (State)
-          and then SMB.Core_Protocol.Credit_Charge (Current_Read_Chunk'Result)
-            <= Current_Credits (State));
-   --  The same for a WRITE.
-   function Current_Write_Chunk (State : Engine_State) return Natural
-   with Post =>
-     Current_Write_Chunk'Result <= Current_Max_Write (State)
-     and then Current_Write_Chunk'Result <=
-       SMB.Core_Protocol.Maximum_Write_Chunk
-     and then
-       (if Current_Write_Chunk'Result > SMB.Core_Protocol.Maximum_IO_Chunk
-        then Has_Large_MTU (State)
-          and then SMB.Core_Protocol.Credit_Charge (Current_Write_Chunk'Result)
-            <= Current_Credits (State));
    function Current_Async_Id (State : Engine_State) return SMB.QWord;
    function Has_Open_Handles (State : Engine_State) return Boolean;
    function Has_Pending_Request (State : Engine_State) return Boolean;

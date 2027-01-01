@@ -99,10 +99,21 @@ package body SMB.Heap_Owner_Tests is
 
    overriding procedure Finalize (Caller : in out Late_Caller) is
       Client : SMB.Client.Connection renames Caller.Client.all;
+      File : SMB.Client.Handle;
+
+      --  Not Program_Error, which an exception in a Finalize would become
+      function Has_Refused_Write return Boolean is
+      begin
+         SMB.Client.Write (Client, File, 0, (1 .. 1 => 0));
+         return False;
+      exception
+         when Constraint_Error => return True;
+      end Has_Refused_Write;
    begin
       SMB.Client.Disconnect (Client);
       Is_Right :=
-        not SMB.Client.Is_Connected (Client)
+        Has_Refused_Write
+        and then not SMB.Client.Is_Connected (Client)
         and then not SMB.Client.Is_Encrypted (Client)
         and then SMB.Client.Negotiated_Dialect (Client) = 0
         and then SMB.Client.Negotiated_Cipher (Client) =

@@ -141,6 +141,7 @@ of date.
 | after 0.6.0 | Several requests in flight, phase 2: a response may grant no credits, and requests ask for more | merged (#201) |
 | after 0.6.0 | Several requests in flight, phase 3: the engine keeps up to 32 READs and WRITEs that wait for their answers | merged (#202) |
 | after 0.6.0 | Several requests in flight, phase 4: the parts of a call, and single READs and WRITEs from and into the caller's data | merged (#203) |
+| after 0.6.0 | Several requests in flight, phase 5: `Read` and `Write` use them, for data of any length | merged (#204) |
 
 * Mutation testing: [AdaMutant](https://github.com/gomurin0428/AdaMutant)
   came in with #103. The first full run over `src/*.adb` was triaged in
@@ -784,9 +785,9 @@ request asks for.
 ## Requests in flight in the engine (#202)
 
 Phase 3 of [pipelining-design.md](pipelining-design.md). `SMB.Engine` can keep
-several requests that wait for their answers. Nothing uses it yet. One thing is
-different for programs: a `Connection` now takes about 13 KiB from the heap when
-it is created.
+several requests that wait for their answers. One thing is different for
+programs: a `Connection` now takes about 13 KiB from the heap when it is
+created.
 
 * The engine still has its one pending request, and a new table for up to 32
   that have been sent. `Park_Request` moves the pending READ or WRITE there.
@@ -835,8 +836,7 @@ it is created.
 ## The parts of a call (#203)
 
 Phase 4 of [pipelining-design.md](pipelining-design.md): what `Read` and `Write`
-need to have several requests in flight. `SMB.Client` does not use it yet, so
-programs see no difference.
+need to have several requests in flight.
 
 * `SMB.Core_Window` knows the parts of one call by their places and lengths and
   says what comes next: send a part, wait for an answer, or finish. It knows
@@ -862,6 +862,46 @@ programs see no difference.
   one request at a time would give, for all orders and outcomes of four parts
   and for random calls. `tests/core_transfer_tests.adb` (`test_suite
   core-transfer`) runs calls through the engine against a made-up server.
+
+## Read and Write with several requests in flight (#204)
+
+Phase 5 of [pipelining-design.md](pipelining-design.md).
+
+* `Run_Transfer` in `SMB.Client` is the loop for both. It asks
+  `SMB.Core_Transfer.Decide` what comes next, and then sends and parks a
+  request, or waits for the next final response, or ends. What a READ and a
+  WRITE do differently is in the two procedures that it is instantiated with.
+* `Write` takes data of any length now, and there is a procedure `Read` that
+  fills an array of any length. The function `Read` has kept its limit of 1 MiB.
+  It still ends at the first short answer, the other two go on.
+* The procedure `Read` puts the data straight into the caller's array, and
+  `Write` takes it from there. Until now each call had a copy of up to 1 MiB on
+  the heap. The function `Read` still has one, because it does not know how
+  long its result will be.
+* `Transfer_Guard` ends the connection if a call is left while a request is
+  pending or in flight, whatever the reason. Its `Finalize` also runs when the
+  task is aborted, which an exception handler does not. The other operations do
+  not have such a guard. If a task is aborted in one of them, the engine keeps
+  the pending request and refuses every later one.
+* An answer may be for any request in flight, so the receive deadline starts
+  anew after each final one. Interim ones do not move it.
+* `SMB.Transport` sets `TCP_NODELAY`.
+* Every error raises the same exception as before, but some messages are
+  different. A bad interim response is now an "SMB READ response" or "SMB WRITE
+  response", too. A response to an unknown MessageId is `INVALID_PROTOCOL`, not
+  `CORRELATION_ERROR`. If the server hangs up while requests are on their way,
+  the system may report a reset instead of "peer closed SMB connection".
+* Gone are the `Transfer` of `SMB.Core_Client` with everything that belongs to
+  it, `Current_Read_Chunk` and `Current_Write_Chunk` of the engine, and the
+  transfer arithmetic of `SMB.Core_Protocol`. The sections below that name them
+  describe the library before #204.
+* Tests: `tests/transfer_integration.py` (`make transfer-test`, in CI on Linux
+  and Windows) has a server of its own, in Python. A case says how many requests
+  the client must have in flight and which answers it gets then. The design had
+  this in `adversarial_proxy.py`. That needs Samba behind it, which there is not
+  on Windows, and passes on answers that Samba has made.
+  The integration client reads and writes up to 64 MiB in one call against Samba
+  and Windows.
 
 ## SMB 3.1.1 negotiate contexts (#120)
 
@@ -1086,9 +1126,10 @@ opens a received one. It is a stateless SPARK unit, like
   locks, leases, change notification, ACLs, streams, reparse points,
   server-side copy) and durable handles. Since 2026-12-30 they come before
   the rest of Platinum. The maintainer approved the design of the first on
-  2027-01-01: [pipelining-design.md](pipelining-design.md). Its phases 2 to 4
-  are merged: the credits (#201), the engine (#202) and the parts of a call
-  (#203). Next is phase 5: `Read` and `Write` in `SMB.Client` use them.
+  2027-01-01: [pipelining-design.md](pipelining-design.md). Its phases 2 to 5
+  are merged: the credits (#201), the engine (#202), the parts of a call
+  (#203), and `Read` and `Write` (#204). Next is phase 6: Windows Server, and
+  the speed measured again.
 * SPARK Platinum ([platinum-design.md](platinum-design.md)), whose
   decisions the maintainer approved on 2026-11-18: phase 2 is merged
   (#149); phase 3 (the SMB2 messages) started with the header (#150) and
@@ -2893,14 +2934,6 @@ The AES pull request touches each of these. Its diff is the template.
   `make kdf-test` need `pip install cryptography`. CI pins 50.0.2 on Windows.
 
 ## Open items
-
-* In the test build and with `-XADASMB_CONTRACT_CHECKS=all` (not in the
-  default library build, since #149), the postconditions of `Prepare_Next`,
-  `Transfer_Send_Succeeded`, `Complete_Read`, `Complete_Write` and
-  `Fail_Transfer` copy and compare the whole transfer buffer (up to 1 MiB)
-  for `Transfer_Buffer_Of (Value)'Old` on every request. The copies go on
-  GNAT's secondary stack, which this runtime grows on the heap, so they
-  cost time, not stack.
 
 * The design document's open question: whether `Connect` should send
   NETNAME. Samba and Windows Server 2025 do not need it.

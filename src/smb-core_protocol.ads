@@ -746,56 +746,6 @@ package SMB.Core_Protocol is
          and then Info.Change_Time =
            SMB.Core_Wire.Encoded_U64 (Buffer, Cursor'Old + 32));
 
-   procedure Advance_Transfer
-     (Position : in out SMB.QWord;
-      Remaining : in out Natural;
-      Requested, Count : Natural;
-      Status : out SMB.Core_Status;
-      Require_Progress : Boolean := True)
-   with Pre => Requested <= Maximum_Read_Chunk
-     and then Count <= Maximum_Read_Chunk
-     and then Remaining <= SMB.Maximum_Frame_Size,
-     Post => Status =
-       (if (Count = 0 and then Requested /= 0 and then Require_Progress)
-          or else Count > Requested or else Count > Remaining'Old
-        then SMB.Invalid_Value
-        elsif SMB.QWord (Count) > SMB.QWord'Last - Position'Old
-        then SMB.Invalid_Offset
-        else SMB.Ok)
-       and then Remaining <= Remaining'Old
-       and then (if Status = SMB.Ok then
-          Count <= Requested
-          and then SMB.QWord (Count) <= SMB.QWord'Last - Position'Old
-          and then Remaining = Remaining'Old - Count
-          and then Position = Position'Old + SMB.QWord (Count)
-        else Position = Position'Old
-          and then Remaining = Remaining'Old);
-
-   procedure Select_Transfer_Amount
-     (Remaining, Limit : Natural;
-      Amount : out Natural;
-      Status : out SMB.Core_Status)
-   with Pre => Remaining <= SMB.Maximum_Frame_Size
-     and then Limit <= Maximum_Read_Chunk,
-     Post => Status =
-       (if Remaining /= 0 and then Limit = 0 then SMB.Invalid_Value
-        else SMB.Ok)
-       and then Amount <= Remaining
-       and then Amount <= Limit
-       and then (if Status = SMB.Ok
-         then Amount = Natural'Min (Remaining, Limit)
-         else Amount = 0);
-
-   procedure Check_Transfer_Range
-     (Base_Offset : SMB.QWord;
-      Total : Natural;
-      Status : out SMB.Core_Status)
-   with Pre => Total <= SMB.Maximum_Frame_Size,
-     Post => Status =
-       (if SMB.QWord (Total) > SMB.QWord'Last - Base_Offset
-        then SMB.Invalid_Offset
-        else SMB.Ok);
-
    procedure Count_Directory_Page
      (Pages : in out Natural;
       Status : out SMB.Core_Status)

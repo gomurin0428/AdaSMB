@@ -107,12 +107,23 @@ sessions, file I/O and directory operations.
   SMB2_GLOBAL_CAP_LARGE_MTU (Windows and Samba do), one READ or WRITE can
   carry up to 960 KiB on up to fifteen credits, as far as the server's
   MaxReadSize or MaxWriteSize and the credits it has granted allow;
-  otherwise a request carries at most 64 KiB. `Connect`'s `Timeout_Seconds`
-  bounds sending each whole request and the wait for each whole response,
-  either of which may be 960 KiB, so on a link slower than about 1 Mbit/s
-  raise it.
+  otherwise a request carries at most 64 KiB.
   Received offsets, lengths and their sums are range-checked. SMB1, SMB 3.0 and 3.0.2, compression, compound requests
   and guest/null fallback are not implemented.
+* `Read` and `Write` send up to 7.5 MiB, in at most 32 requests, before the
+  first answer has come. That makes large transfers faster, most of all over a
+  line with a long round trip, but only if a call has enough to send: give it
+  about 8 MiB at a time. `Write` and the procedure `Read` take data of any
+  length, the function `Read` at most 1 MiB.
+* A `Write` that fails may have written any part of its data, also parts that
+  lie behind a missing one. To go on after an error, start again at the
+  `Offset` of that call, and do not take the file's size for what has arrived.
+* `Connect`'s `Timeout_Seconds` bounds sending each whole request and the wait
+  for each whole response, either of which may be 960 KiB, so on a link slower
+  than about 1 Mbit/s raise it. `Read` and `Write` wait that long for the next
+  answer, whichever it is. A server that works on all their requests at the
+  same time has to manage up to 7.5 MiB within the limit: with the default of
+  10 s, about 800 KB/s.
 * Stack usage is outside the proofs. The state of a `Connection` (about
   13 KiB, with its keys) and the buffers for frames, transfers, requests and
   directory listings live on the heap, and the socket is read 16 KiB at a time.
@@ -124,7 +135,8 @@ sessions, file I/O and directory operations.
   225 KiB). Call the library from a thread or task with a stack of at least
   1 MiB.
 
-The public API is synchronous and sends one request at a time. After
+The public API is synchronous. `Read` and `Write` can have several requests in
+flight, and every other operation sends one at a time. After
 authentication, LOGOFF, TREE_DISCONNECT, CREATE, CLOSE, READ, WRITE,
 QUERY_DIRECTORY, QUERY_INFO and SET_INFO handle SMB 2.x `STATUS_PENDING`
 interim responses
@@ -142,12 +154,13 @@ results are in the
 The server's grants are counted, and a request is sent only if the credits on
 hand pay for it. Each request but NEGOTIATE asks for what it costs and for what
 the count then lacks to 128, or for one credit if it lacks nothing. A response
-may grant none as long as some are left. One that leaves the client without any
-ends the connection, because nothing could be sent after it. The final response
-after an interim one must grant none. Interim responses do not extend the wait:
-each request gets one absolute receive deadline, set once. Async responses to
-NEGOTIATE, SESSION_SETUP and TREE_CONNECT, compound requests, cancel and
-concurrent requests are out of scope.
+may grant none as long as some are left or another request is in flight.
+Otherwise it ends the connection, because nothing could be sent after it. The
+final response after an interim one must grant none. Interim responses do not
+extend the wait: there is one absolute receive deadline, set when the request
+has been sent, and with several in flight again after each final response. Async
+responses to NEGOTIATE, SESSION_SETUP and TREE_CONNECT, compound requests and
+cancel are out of scope.
 
 "Pure Ada" means that the implementation is written in Ada and links no C
 crypto library or `libsmbclient`; it does not refer to the Ada package
@@ -190,17 +203,22 @@ uses are in the SPARK core. The proofs are not about a separate model. What is
 proved is the absence of run-time errors and the stated boundary and state
 contracts.
 
-The real `SMB.Client` paths for CREATE/CLOSE and READ/WRITE go through the
+The real `SMB.Client` paths for CREATE and CLOSE go through the
 typed coordinator in `SMB.Core_Client`. The core builds complete packets from
 the Engine's request expectations, signs those that will not be encrypted, and
-accepts a response only after the send has been confirmed. The transfer state
-holds up to 1 MiB, and
-each READ or WRITE request is at most 960 KiB. The engine counts the credits
-each response grants and each request spends, and a READ or WRITE asks for
-no more than the credits on hand pay for. WRITE copies its input once into a
-private snapshot at the start, and a partial write advances only by the
-verified count. READ accumulates verified data in the state and extracts the
-final result with a bounded copy in the core. On an uncertain send or receive
+accepts a response only after the send has been confirmed.
+For `Read` and `Write`, `SMB.Core_Window` keeps the parts of a call and says
+what comes next, and `SMB.Core_Transfer` builds the request for a part and
+takes its answer. What is proved there: every part lies inside the call's data,
+and no two in flight overlap. A WRITE carries its part's bytes of the caller's
+array. An answer is taken only for a request in flight, only once, and for its
+own part. A READ's bytes go from the verified packet to that part's place and
+change no other byte of the caller's array. A `Write` ends without an error
+only after the server has confirmed every byte. A `Read` has every byte before
+its result's end, and the procedure ends early only where the file does. The
+engine counts the credits each response grants and each request spends, and
+begins no request that the credits on hand do not pay for.
+On an uncertain send or receive
 or an invalid response, the Engine is invalidated without a retry and the
 facade closes the Channel. Socket I/O, transfer of the returned slices,
 allocation, exception handling and container lifetime are trust boundaries.
@@ -275,6 +293,7 @@ make prove                  # needs GNATprove + cvc5/z3/alt-ergo; fails on any u
 make prove PROOF_CACHE=dir  # the same, taking unchanged proof goals' results from dir
 make prove PROOF_REPORT=statistics  # each check's provers, time and steps (tests/proof_steps.py sums them up)
 make transport-test         # TCP fragmentation, send/receive timeouts, disconnects, recovery
+make transfer-test          # Read and Write over sockets, with a server in Python
 make integration            # opt-in test that explicitly starts a local Samba
 make mutation               # mutation testing of the tests over all of src/*.adb (needs AdaMutant)
 make mutation-diff          # the same, only for lines changed since origin/main
@@ -326,10 +345,10 @@ Before the mutants, AdaMutant proves the units to mutate once more with
 GNATprove's proof warnings, and lists where the proof proves anything (a
 precondition that is always False, code that is never reached).
 `src/smb-client.adb` and `src/smb-transport.adb` are left out:
-they need a live server or peer, so only the integration, transport and
-Kerberos client tests exercise them, and those are too slow to run once per mutant. The settings are
-in [`adamutant.toml`](adamutant.toml), and the HTML and JSON reports go to
-`.adamutant/reports`. [`tests/mutation_survivors.py`](tests/mutation_survivors.py)
+they need a live server or peer, so only the integration tests and those with
+a server in Python exercise them, and those are too slow to run once per
+mutant. The settings are in [`adamutant.toml`](adamutant.toml), and the HTML
+and JSON reports go to `.adamutant/reports`. [`tests/mutation_survivors.py`](tests/mutation_survivors.py)
 lists, for a person to judge, the mutants that neither the tests nor the proof
 detected, and those that only the proof detected (candidates for a missing
 test), in AdaMutant's groups: confirmed by a counterexample run with the real
@@ -460,6 +479,14 @@ server or the network can fail, with the message that the caller gets.
 compares the client's whole answer to its challenge with Python's, including
 the name of the server that the logon is meant for. It also refuses logons.
 
+`make transfer-test`
+([`tests/transfer_integration.py`](tests/transfer_integration.py)) calls
+`Read` and `Write` in the same way, signed and encrypted. The server holds its
+answers back until the client has sent what it should, and never more. Then it
+answers in another order, brings fewer bytes, refuses a part, says first that
+an answer will take time, grants few credits, lets the file grow or hangs up.
+It also sends answers that do not belong there.
+
 The example takes the host, share and path as arguments, but not the
 password. It reads the `SMB_USER`, `SMB_DOMAIN` and `SMB_PASSWORD` environment
 variables. With `SMB_REALM`, the DNS name of an Active Directory domain, it logs
@@ -546,8 +573,9 @@ cached).
   documentation-only changes)
   * Linux: `make check` (including `stack-check`), `make test`, the comparison
     tests, `make transport-test`, `make ntlm-client-test`,
-    `make kerberos-client-test`, and on the disposable VM the Samba integration
-    test and the Kerberos logons to a Samba domain controller
+    `make kerberos-client-test`, `make transfer-test`, and on the disposable VM
+    the Samba integration test and the Kerberos logons to a Samba domain
+    controller
   * Windows: build with warnings as errors, source and stack checks, unit
     tests, the integration client against the runner's own SMB server
     (SMB 3.1.1 with a cipher negotiated, the same with AES-GMAC signing
@@ -556,7 +584,8 @@ cached).
     allowed; the server is set to require NTLM signing and SMB signing in all
     but the first), the same server checking for which server a logon is
     meant, and with Kerberos tickets that the test makes, the comparison
-    tests, the TCP transport test and the NTLM and Kerberos client tests
+    tests, the TCP transport test, the NTLM and Kerberos client tests and
+    `make transfer-test`'s test of `Read` and `Write`
   * macOS (ARM64): build with warnings as errors
   * Pull requests only: the full proof into the proof cache, which must pass,
     then mutation testing of the `src/*.adb` lines the pull request changes,

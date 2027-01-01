@@ -30,6 +30,8 @@ procedure SMB_Example is
    Password : constant String := Environment ("SMB_PASSWORD");
    --  With a realm, the logon is with Kerberos.
    Realm : constant String := Environment ("SMB_REALM");
+
+   type Bytes_Access is access SMB.Bytes;
 begin
    if User'Length = 0 or else Password'Length = 0 then
       raise Program_Error with "SMB_USER and SMB_PASSWORD must be set";
@@ -49,19 +51,20 @@ begin
       declare
          File : SMB.Client.Handle :=
            SMB.Client.Open_File (Client, Path, SMB.Client.Read_Only);
+         --  A call for 8 MiB is fast, because it has several requests in
+         --  flight. So much data belongs on the heap.
+         Data : constant Bytes_Access :=
+           new SMB.Bytes (0 .. 8 * 1_024 * 1_024 - 1);
          Offset : SMB.QWord := 0;
+         Count : Natural;
       begin
          loop
-            declare
-               Data : constant SMB.Bytes :=
-                 SMB.Client.Read (Client, File, Offset, 65_536);
-            begin
-               exit when Data'Length = 0;
-               for Byte of Data loop
-                  Ada.Text_IO.Put (Character'Val (Integer (Byte)));
-               end loop;
-               Offset := Offset + SMB.QWord (Data'Length);
-            end;
+            SMB.Client.Read (Client, File, Offset, Data.all, Count);
+            for Byte of Data (0 .. Count - 1) loop
+               Ada.Text_IO.Put (Character'Val (Integer (Byte)));
+            end loop;
+            exit when Count < Data'Length;  --  the end of the file
+            Offset := Offset + SMB.QWord (Count);
          end loop;
          SMB.Client.Close (Client, File);
       end;

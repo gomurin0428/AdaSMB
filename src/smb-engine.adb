@@ -1445,26 +1445,8 @@ is
      (State.Large_MTU);
    function Current_Credits (State : Engine_State) return Natural is
      (State.Credits);
-   function Current_Read_Chunk (State : Engine_State) return Natural is
-     (Natural'Min
-        (Natural'Min (State.Max_Read, SMB.Core_Protocol.Maximum_Read_Chunk),
-         (if State.Large_MTU
-          then Natural'Max
-                 (1,
-                  Natural'Min
-                    (State.Credits, SMB.Core_Protocol.Maximum_Credit_Charge))
-          else 1) * SMB.Core_Protocol.Maximum_IO_Chunk));
    function Current_Max_Write (State : Engine_State) return Natural is
      (State.Max_Write);
-   function Current_Write_Chunk (State : Engine_State) return Natural is
-     (Natural'Min
-        (Natural'Min (State.Max_Write, SMB.Core_Protocol.Maximum_Write_Chunk),
-         (if State.Large_MTU
-          then Natural'Max
-                 (1,
-                  Natural'Min
-                    (State.Credits, SMB.Core_Protocol.Maximum_Credit_Charge))
-          else 1) * SMB.Core_Protocol.Maximum_IO_Chunk));
    function Current_Async_Id (State : Engine_State) return SMB.QWord is
      (State.Pending_Async_Id);
    function Current_Signing_Key (State : Engine_State) return SMB.Bytes is

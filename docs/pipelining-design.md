@@ -362,18 +362,19 @@ procedure Write
 * **Unit tests** of the engine and the window: every order of the answers to
   four parts, with the end of the file, short answers and errors at every
   place, and the credits.
-* **The adversarial proxy**, over SMB 2.1 and 3.1.1, signed and encrypted:
-  responses in reverse order; one twice; one for a MessageId that is not in
-  flight; two with their MessageIds exchanged; interim responses to all
-  requests and the final ones in another order, or with another AsyncId; an
-  error in the middle, also one behind a short READ; short READs and WRITEs in
-  the middle and at the end; two responses in one frame; responses without
+* **A made-up server** behind a socket, over SMB 2.1 and 3.1.1, signed and
+  encrypted. It holds its answers back until the client has sent as much as it
+  should. Then come responses in reverse order; one twice; one for a MessageId
+  that is not in flight; two with their MessageIds exchanged; interim responses
+  to all requests and the final ones in another order, or with another AsyncId;
+  an error in the middle, also one behind a short READ; short READs and WRITEs
+  in the middle and at the end; two responses in one frame; responses without
   credits, and a client left without any; a connection that breaks in the
   middle, also after an error; a file that grows during the call; a request
   that is never answered; a task that is aborted. After each the test checks
   what the call returned or raised, `Last_NT_Status` and whether the connection
   still works.
-* The proxy also counts: eight requests are in flight at some point, but never
+* This server also counts: eight requests are in flight at some point, but never
   more than 32, than 7.5 MiB or than the credits pay for.
 * **Samba**: what the prototype did, and lengths of 0, 1, 960 KiB, 7.5 MiB,
   each of the two also with one byte more and less, and 64 MiB.
@@ -390,8 +391,8 @@ Each phase is one or more pull requests, each with its proofs passing.
 3. The engine: requests parked and recalled.
 4. The window, `SMB.Core_Window`, and single READs and WRITEs from and into the
    caller's data, `SMB.Core_Transfer`.
-5. `Read` and `Write` in `SMB.Client`, tested with Samba and the proxy, with
-   the rest of those documents.
+5. `Read` and `Write` in `SMB.Client`, tested with Samba and the made-up server,
+   with the rest of those documents.
 6. Windows Server, and the speed measured again.
 
 Programs see nothing of phases 2 to 4, so a release is possible at any time. It

@@ -4917,6 +4917,29 @@ credits and with interim and short answers, signed as in SMB 2.1, with AES-CMAC
 and with AES-GMAC, and encrypted, answers that must end the connection, and
 requests that are not the call's own.
 
+## `Read` and `Write` with several requests in flight
+
+`SMB.Client.Read` and `Write` use the units of the last two sections now. So what
+is proved there holds of them, as long as the loop in `SMB.Client`, which is not
+proved, sends what it gets from `SMB.Core_Transfer` and passes on what arrives.
+
+* The transfer state of `SMB.Core_Client` is gone with its buffer. What was
+  proved of it holds of the new units: the request's fields and a WRITE's data, a
+  READ's bytes in their place, and a count that grows by what an answer
+  confirms. Results in this report that name `Prepare_Next`, `Complete_Read` or
+  `Complete_Write` are about the library before this change.
+* Also gone are `Current_Read_Chunk` and `Current_Write_Chunk` of the engine and
+  `Advance_Transfer`, `Select_Transfer_Amount` and `Check_Transfer_Range` of
+  `SMB.Core_Protocol`, which only that state used. The rest of these units has
+  not changed.
+
+`tests/transfer_integration.py` calls `Read` and `Write` against a server in
+Python, over SMB 2.1 and 3.1.1, signed and encrypted: 97 cases, of which
+each says how many requests the client has in flight, what the server answers,
+which requests follow, what the call returns or raises, `Last_NT_Status`, and
+whether the connection still works. They include answers that must not be
+accepted, an answer that never comes, and a task that is aborted.
+
 ## GNATprove 16.1.0
 
 The proof moves from gnatprove 14.1.1 (with GNAT 14.2.1 and gprbuild 25.0.1)

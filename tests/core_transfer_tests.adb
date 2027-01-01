@@ -244,6 +244,12 @@ package body Core_Transfer_Tests is
         (Packet.all, 64, (if Nt_Status = SMB.Success then 17 else 9));
       if Nt_Status = SMB.Success then
          SMB.Wire.Put_U32 (Packet.all, 68, SMB.DWord (Count));
+         if To.Message_Id mod 2 = 1 then
+            --  Values in the fields that nobody uses: DataRemaining and the
+            --  reserved ones, and a WRITE's Channel fields
+            Packet (67) := 16#FF#;
+            Packet (72 .. 79) := (others => 16#FF#);
+         end if;
          if Is_Read (Item) then
             Packet (66) := SMB.Byte (Place);
             for Index in 1 .. Count loop

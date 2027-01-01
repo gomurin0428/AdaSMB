@@ -122,11 +122,26 @@ package SMB.Client is
       Path : String;
       Mode : Access_Mode := Read_Only;
       Disposition : Create_Disposition := Open_Existing) return Handle;
+   --  Reads up to Length bytes, 1 MiB at most. The result can be shorter than
+   --  that before the end of the file, and is empty only there.
    function Read
      (Client : in out Connection;
       File : Handle;
       Offset : SMB.QWord;
       Length : Positive) return SMB.Bytes;
+
+   --  Reads Data'Length bytes from Offset on into Data. Count is how many it
+   --  has read: fewer only where the file ends. The rest of Data has no
+   --  meaning, and after an exception none of it has.
+   procedure Read
+     (Client : in out Connection;
+      File : Handle;
+      Offset : SMB.QWord;
+      Data : out SMB.Bytes;
+      Count : out Natural);
+
+   --  Writes Data at Offset. After an exception any part of it may be in the
+   --  file: start again at Offset.
    procedure Write
      (Client : in out Connection;
       File : Handle;

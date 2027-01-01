@@ -4,6 +4,7 @@ with Ada.Calendar;
 with Ada.Environment_Variables;
 with Ada.Strings.Unbounded;
 with Ada.Text_IO;
+with Ada.Unchecked_Deallocation;
 with Authentication_Test_Support;
 with SMB;
 with SMB.Client;
@@ -163,6 +164,75 @@ begin
          Reject (String'(1 => Character'Val (16#FF#)));
          Reject (String'(1 .. 256 => 'a'));
       end Check_Invalid_Shares;
+
+      --  Calls that take several requests. With SMB2_GLOBAL_CAP_LARGE_MTU
+      --  one brings up to 960 KiB, and eight of them are in flight.
+      procedure Check_Long_Transfers is
+         type Bytes_Access is access SMB.Bytes;
+         procedure Free is new Ada.Unchecked_Deallocation
+           (SMB.Bytes, Bytes_Access);
+         Part : constant := 960 * 1_024;
+         type Length_List is array (Positive range <>) of Positive;
+         Lengths : constant Length_List :=
+           (1, Part - 1, Part, Part + 1, SMB.Maximum_Frame_Size,
+            8 * Part - 1, 8 * Part, 8 * Part + 1, 64 * 1_024 * 1_024);
+         Name : constant String := "adasmb-large.bin";
+         --  Where in the file the data begins, and where in the arrays
+         Offset : constant := 3;
+         First : constant := 5;
+         Beyond : constant := 10;
+      begin
+         for Length of Lengths loop
+            declare
+               Label : constant String := Integer'Image (Length) & " bytes";
+               Last : constant Positive := First + Length - 1;
+               Data : Bytes_Access := new SMB.Bytes (First .. Last);
+               Back : Bytes_Access :=
+                 new SMB.Bytes'(First .. Last + Beyond => 0);
+               Count : Natural;
+               Large : SMB.Client.Handle :=
+                 SMB.Client.Open_File
+                   (Client, Name, SMB.Client.Read_Write,
+                    SMB.Client.Create_New);
+            begin
+               for Index in Data'Range loop
+                  Data (Index) := SMB.Byte ((Index * 7) mod 253);
+               end loop;
+               SMB.Client.Write (Client, Large, Offset, Data.all);
+               Assert
+                 (SMB.Client.Query_Information (Client, Large).Size =
+                    SMB.QWord (Offset + Length),
+                  "size after a WRITE of" & Label);
+               SMB.Client.Read
+                 (Client, Large, Offset, Back (First .. Last), Count);
+               Assert
+                 (Count = Length
+                  and then Back (First .. Last) = Data.all
+                  and then SMB.Client.Last_NT_Status (Client) = SMB.Success,
+                  "another READ than WRITE of" & Label);
+               --  The same across the file's end
+               Back.all := (others => 0);
+               SMB.Client.Read (Client, Large, Offset, Back.all, Count);
+               Assert
+                 (Count = Length and then Back (First .. Last) = Data.all
+                  and then SMB.Client.Last_NT_Status (Client) =
+                    SMB.Status_End_Of_File,
+                  "another READ across the file's end than WRITE of"
+                  & Label);
+               if Length <= SMB.Maximum_Frame_Size then
+                  Assert
+                    (SMB.Client.Read (Client, Large, Offset, Length) =
+                       Data.all,
+                     "another result of the function Read than WRITE of"
+                     & Label);
+               end if;
+               SMB.Client.Close (Client, Large);
+               SMB.Client.Remove_File (Client, Name);
+               Free (Data);
+               Free (Back);
+            end;
+         end loop;
+      end Check_Long_Transfers;
 
       procedure Check_Handle_Capacity (Depth : Positive) is
          File : SMB.Client.Handle :=
@@ -426,8 +496,9 @@ begin
 
          procedure Check_Local_Transfer_Errors is
             type Rejected_Transfer is
-              (Oversized_Read, Oversized_Write, Overflowing_Read,
-               Overflowing_Write, Read_Write_Only, Write_Read_Only);
+              (Oversized_Read, Overflowing_Read, Overflowing_Read_Into,
+               Overflowing_Write, Read_Write_Only, Read_Into_Write_Only,
+               Write_Read_Only);
             Reader : SMB.Client.Handle :=
               SMB.Client.Open_File (Client, Unicode_Name, SMB.Client.Read_Only);
             Writer : SMB.Client.Handle :=
@@ -444,6 +515,17 @@ begin
                  "invalid READ returned" & Natural'Image (Unexpected'Length)
                  & " bytes";
             end Reject_Read;
+
+            --  A call without data is checked too.
+            procedure Read_Nothing
+              (Source : SMB.Client.Handle; Offset : SMB.QWord)
+            is
+               Nothing : SMB.Bytes (1 .. 0);
+               Count : Natural;
+            begin
+               SMB.Client.Read (Client, Source, Offset, Nothing, Count);
+               Assert (Count = 0, "a READ without room brought bytes");
+            end Read_Nothing;
          begin
             for Kind in Rejected_Transfer loop
                begin
@@ -472,21 +554,24 @@ begin
                         when Oversized_Read =>
                            Reject_Read
                              (File, 0, SMB.Maximum_Frame_Size + 1);
-                        when Oversized_Write =>
-                           declare
-                              Excess : constant SMB.Bytes
-                                (0 .. SMB.Maximum_Frame_Size) :=
-                                  (others => 16#A5#);
-                           begin
-                              SMB.Client.Write (Client, File, 0, Excess);
-                           end;
                         when Overflowing_Read =>
                            Reject_Read (File, SMB.QWord'Last, 1);
+                        when Overflowing_Read_Into =>
+                           declare
+                              Into : SMB.Bytes (0 .. 1);
+                              Count : Natural;
+                           begin
+                              SMB.Client.Read
+                                (Client, File, SMB.QWord'Last - 1, Into,
+                                 Count);
+                           end;
                         when Overflowing_Write =>
                            SMB.Client.Write
                              (Client, File, SMB.QWord'Last, Data (0 .. 0));
                         when Read_Write_Only =>
                            Reject_Read (Writer, 0, 1);
+                        when Read_Into_Write_Only =>
+                           Read_Nothing (Writer, 0);
                         when Write_Read_Only =>
                            SMB.Client.Write (Client, Reader, 0, Data (0 .. 0));
                      end case;
@@ -501,7 +586,7 @@ begin
                            & Rejected_Transfer'Image (Kind));
                      when SMB.Invalid_State =>
                         Assert
-                          (Kind in Read_Write_Only | Write_Read_Only,
+                          (Kind in Read_Write_Only .. Write_Read_Only,
                            "wrong transfer error kind: "
                            & Rejected_Transfer'Image (Kind));
                   end;
@@ -514,6 +599,7 @@ begin
                      "local transfer error changed last NTSTATUS: "
                      & Rejected_Transfer'Image (Kind));
                end;
+               Read_Nothing (Reader, SMB.QWord'Last);
                SMB.Client.Write (Client, Writer, 0, Data (0 .. 0));
                Assert
                  (SMB.Client.Read (Client, Reader, 0, 1) = Data (0 .. 0)
@@ -676,31 +762,7 @@ begin
                  "a stale-handle query disconnected");
       end;
 
-      --  A 1 MiB file, read back in one call: with SMB2_GLOBAL_CAP_LARGE_MTU
-      --  that is a READ of up to fifteen credits and the rest.
-      declare
-         type Bytes_Access is access SMB.Bytes;
-         Total : constant := 1_048_576;
-         Data : constant Bytes_Access := new SMB.Bytes (0 .. Total - 1);
-         Large : SMB.Client.Handle :=
-           SMB.Client.Open_File
-             (Client, "adasmb-large.bin", SMB.Client.Read_Write,
-              SMB.Client.Create_New);
-      begin
-         for Index in Data'Range loop
-            Data (Index) := SMB.Byte ((Index * 7) mod 253);
-         end loop;
-         SMB.Client.Write (Client, Large, 0, Data.all);
-         declare
-            Back : constant SMB.Bytes :=
-              SMB.Client.Read (Client, Large, 0, Total);
-         begin
-            Assert (Back'Length = Total and then Back = Data.all,
-                    "1 MiB read back differs");
-         end;
-         SMB.Client.Close (Client, Large);
-         SMB.Client.Remove_File (Client, "adasmb-large.bin");
-      end;
+      Check_Long_Transfers;
       SMB.Client.Rename (Client, Unicode_Name, Renamed_Name);
       --  A one-character target: FILE_RENAME_INFORMATION is then padded to
       --  24 bytes (MS-FSCC 2.4.42.2), which a server must otherwise refuse.

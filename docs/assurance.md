@@ -40,12 +40,12 @@ run-time errors like the rest.
 | `SMB.Core_Negotiate` | The SMB 3.1.1 NEGOTIATE request body with its preauth integrity, signing and encryption contexts, and the checks on a 3.1.1 response's negotiate contexts; the request every byte against `SMB.Spec.SMB2.Negotiation`, and for the checks run-time safety, a cipher of `No_Cipher` and AES-CMAC signing on failure, and AES-GMAC signing only when the request offered it |
 | `SMB.Core_Preauth` | The SMB 3.1.1 preauth integrity hash step: the new value is SHA-512 (`SMB.Spec.SHA2`) of the previous value and the message |
 | `SMB.Core_Transform` | The SMB 3.x transform header: sealing a message with AES-CCM or AES-GCM under a 16-byte (AES-128) or 32-byte (AES-256) key of the cipher's length, and checking and opening a received one; the header fields and nonce field written (against `SMB.Spec.SMB2.Transform`) and the trailing zeros, the header and inner SMB2 header checks that hold on success (the tag itself is tested, not stated), and no message bytes left after any failure |
-| `SMB.Core_Protocol` | Operation request builders and response-body parsers, directory entry/UTF validation, exact directory-link progress and termination, transfer arithmetic and pagination limits |
-| `SMB.Core_Client` | Typed SESSION_SETUP authentication lifecycle, with the SMB 3.1.1 preauth integrity hash over its messages and the signing key derived from it; CREATE/CLOSE lifecycle; bounded READ/WRITE transfer state; bounded directory-query lifecycle, owned page snapshot, pagination and entry progress; bounded SET_INFO disposition/rename lifecycle; packet construction/signing, send acknowledgement, validated completion and handle identity/receipt updates |
+| `SMB.Core_Protocol` | Operation request builders and response-body parsers, directory entry/UTF validation, exact directory-link progress and termination, pagination limits |
+| `SMB.Core_Client` | Typed SESSION_SETUP authentication lifecycle, with the SMB 3.1.1 preauth integrity hash over its messages and the signing key derived from it; CREATE/CLOSE lifecycle; bounded directory-query lifecycle, owned page snapshot, pagination and entry progress; bounded SET_INFO disposition/rename lifecycle; packet construction/signing, send acknowledgement, validated completion and handle identity/receipt updates |
 | `SMB.Core_Query` | QUERY_INFO lifecycle for FileNetworkOpenInformation on an open handle: request construction/signing for a live handle only, send acknowledgement, response acceptance, a 56-byte information structure read from inside the packet on success, an error NTSTATUS returned with the connection kept; otherwise `Complete` either changes nothing (`Invalid_State_Status`) or fails the operation and invalidates the connection, as an abort does |
 | `SMB.Core_Resize` | SET_INFO FileEndOfFileInformation lifecycle on an open handle that may write: a size no larger than 2**63 - 1, request construction/signing for a live writable handle only, send acknowledgement and response acceptance; as for `SMB.Core_Query`, `Complete` either succeeds, changes nothing (`Invalid_State_Status`), or fails the operation and invalidates the connection |
-| `SMB.Core_Window` | The parts of one `Read` or `Write` that are in flight, the lowest place where an answer fell short, and what comes next: every part inside the call's data, no two in flight overlapping, "wait" only while one is in flight, "finish" only when none is, and then every byte before the call's end has come or been confirmed. `SMB.Client` does not use it yet |
-| `SMB.Core_Transfer` | The READ or WRITE for the next part and the answer to one, between `SMB.Core_Window`, `SMB.Engine` and the packets: each request names its part's offset and length, a WRITE carries that part's bytes of the caller's array, an answer is taken for the part whose request it answers, a READ's bytes go to that part's place and no other byte of the array changes, and after an answer that is not accepted nothing is pending or in flight. `SMB.Client` does not use it yet |
+| `SMB.Core_Window` | The parts of one `Read` or `Write` that are in flight, the lowest place where an answer fell short, and what comes next: every part inside the call's data, no two in flight overlapping, "wait" only while one is in flight, "finish" only when none is, and then every byte before the call's end has come or been confirmed |
+| `SMB.Core_Transfer` | The READ or WRITE for the next part and the answer to one, between `SMB.Core_Window`, `SMB.Engine` and the packets: each request names its part's offset and length, a WRITE carries that part's bytes of the caller's array, an answer is taken for the part whose request it answers, a READ's bytes go to that part's place and no other byte of the array changes, and after an answer that is not accepted nothing is pending or in flight |
 | `SMB.Core_Request` | The header and signature of a request whose body is in place, shared by `SMB.Core_Query`, `SMB.Core_Resize` and `SMB.Core_Transfer`: the header fields written from the engine's expectation, only the signature field changed by signing, and zeros there when the request is not signed |
 | `SMB.Core_Connection` | Bounded NEGOTIATE, TREE_CONNECT, TREE_DISCONNECT, and LOGOFF lifecycle; request construction/signing, send acknowledgement, response correlation, receipt consumption, and phase-specific transitions; an SMB 3.1.1 NEGOTIATE with negotiate contexts, a negotiated dialect of 3.1.1, or 2.1 only when it was offered, and AES-GMAC signing only when it was offered |
 | `SMB.Engine` | Phases, pending requests, signed final-response acceptance (HMAC-SHA256 for SMB 2.1, AES-128-CMAC or AES-128-GMAC, as negotiated, with the derived key for 3.1.1), the response to a logon in one round (Kerberos), read first and accepted when its signature is right under the key its own token brought, the negotiated dialect, cipher, signing algorithm and preauth hash, 3.1.1 encryption (cipher keys, a nonce counter that advances once per sealed request and never wraps, and acceptance of decrypted responses only), SMB 2.x async-interim correlation, single-use response receipts and handle identity/lifetime; the credit count (one on connection, each request's charge spent, each response's grant added up to 8,192), a READ's charge of one credit per 64 KiB, only with SMB2_GLOBAL_CAP_LARGE_MTU, no request that the credits on hand do not pay for, some left after every accepted response but a LOGOFF's, unless another request is in flight, and message ids that advance by the charge; up to 32 READs and WRITEs in flight, parked when they have been sent and recalled by the MessageId of a response: their MessageIds all differ, only a READ or WRITE begins beside them, and an answer is taken only for a request in flight, and only once |
@@ -62,20 +62,27 @@ updates are coupled to the matching receipt; malformed responses invalidate the
 engine and its handles. Core procedures return
 status values for malformed input. Inputs must meet documented **resource/array
 bounds**, not an assumption that a peer packet is well formed. The transport caps
-received allocations before invoking the core. Public CREATE/CLOSE and READ/WRITE
-paths use `SMB.Core_Client` for packet construction, signing and request
-lifecycles. Authentication sequencing, challenge-token ownership, session-key
-installation, and completion based on the Engine's signed response receipt are
-in the proved core. The facade supplies entropy and clock input, pumps socket
-frames, translates exceptions, and closes the transport when the engine is
-invalidated. The bounded transfer state owns progress, the immutable WRITE
-snapshot, and accumulated READ bytes; each READ or WRITE chunk is at most
-960 KiB (and no more than the credits on hand pay for, as
-`Engine.Current_Read_Chunk` and `Current_Write_Chunk` state), and a transfer
-at most 1 MiB. READ short/zero responses finish normally, while positive
-partial WRITE counts advance only by the validated response count. Reserved
-fields in NEGOTIATE, TREE_CONNECT, READ, ERROR, CLOSE, TREE_DISCONNECT and LOGOFF
-are ignored as required for SMB 2.1. Except for the unsigned NEGOTIATE
+received allocations before invoking the core. Public CREATE/CLOSE paths use
+`SMB.Core_Client` for packet construction, signing and request lifecycles, and
+`Read` and `Write` use `SMB.Core_Window` and `SMB.Core_Transfer`.
+Authentication sequencing, challenge-token ownership, session-key installation,
+and completion based on the Engine's signed response receipt are in the proved
+core. The facade supplies entropy and clock input, pumps socket frames,
+translates exceptions, and closes the transport when the engine is invalidated.
+
+`SMB.Core_Window` owns the progress of one `Read` or `Write`. There is no copy
+of the data: a WRITE's bytes go from the caller's array into the request, and a
+READ's from the verified packet to their place in the caller's array. Each part
+has at most 960 KiB, and the credits on hand pay for it. After a short or an
+empty answer the call goes on from the first missing byte, unless the file ends
+there; the function `Read` ends there in any case. What the parts behind that
+place bring does not count. The facade is trusted to send each request before it
+parks it, to pass on each packet as it came, to set the receive deadline again
+after each final response, and to end the connection when a call is left with a
+request under way, for example because its task is aborted (`Transfer_Guard`).
+
+Reserved fields in NEGOTIATE, TREE_CONNECT, READ, ERROR, CLOSE, TREE_DISCONNECT
+and LOGOFF are ignored as required for SMB 2.1. Except for the unsigned NEGOTIATE
 response, their bytes remain covered by response MAC verification. No zero-value
 property is claimed for these ignored fields. Nonzero ERROR context counts and
 unsupported CLOSE flags remain rejected. An uncertain
@@ -231,23 +238,21 @@ request/session correlation, or invalid final signature fails closed and
 invalidates local handles. This behavior does not authenticate an unsigned
 interim.
 
-The facade remains synchronous and keeps one outstanding request. One absolute
-receive deadline covers all interim frames and the final response; an interim
-does not renew it. The engine counts credits: one on connection, each
-request's charge spent, each response's grant added (an interim's too), up to
-8,192. It begins a request only if the count covers the charge, which is one
-credit, or up to fifteen for a READ or WRITE with SMB2_GLOBAL_CAP_LARGE_MTU. A
-response, interim or final, may grant none while some are left. One that
-leaves none ends the connection, because nothing could be sent after it. So
-the count is positive after every response that the engine accepts, except a
-LOGOFF's. (Only with another request in flight may a response leave none. If
-the answers then bring no credit either, the last of them ends the connection.
-The engine can keep up to 32 READs and WRITEs that wait for their answers, but
-the facade does not use that yet.) An async final must grant none. Grants in
-responses that are not authenticated (an interim under signing alone, the
-unsigned NEGOTIATE and first SESSION_SETUP responses of SMB 2.1) are counted as
-they are, so an on-path attacker could inflate the count and get the connection
-dropped: a denial of service, which it could cause anyway.
+The facade remains synchronous. `Read` and `Write` have up to 32 requests in
+flight, every other operation has one. One absolute receive deadline covers all
+interim frames and the next final response; an interim does not renew it. The
+engine counts credits: one on connection, each request's charge spent, each
+response's grant added (an interim's too), up to 8,192. It begins a request
+only if the count covers the charge, which is one credit, or up to fifteen for
+a READ or WRITE with SMB2_GLOBAL_CAP_LARGE_MTU. A response, interim or final,
+may grant none while some are left or another request is in flight. Otherwise it
+ends the connection, because nothing could be sent after it. So the count is
+positive after every response that the engine accepts, except a LOGOFF's and
+those before the last one of a `Read` or `Write`. An async final must grant
+none. Grants in responses that are not authenticated (an interim under signing
+alone, the unsigned NEGOTIATE and first SESSION_SETUP responses of SMB 2.1) are
+counted as they are, so an on-path attacker could inflate the count and get the
+connection dropped: a denial of service, which it could cause anyway.
 Async NEGOTIATE, SESSION_SETUP, and TREE_CONNECT, compounds, cancellation and
 transport timing guarantees are outside this proof boundary.
 Normative references and observed validation results are listed in the
@@ -275,12 +280,10 @@ assumption or check-suppression pragma is introduced. The library build checks
 the core's preconditions and the assertions in its code at run time, but not
 its postconditions (from 0.5.0 on) and type invariants, which GNATprove proves
 ([`contracts.adc`](../contracts.adc)), nor the assertions that read a whole
-text (`Core_Text`) or all
-of a transfer's data (`Core_Client`) or belong to a hash's specification
-(`Crypto`), which are proved and never run in any build; the test programs
-compile the same sources with every contract
-checked, but for two groups of postconditions, which are proved and never
-run. The specifications of the first recurse: the whole-input
+text (`Core_Text`) or belong to a hash's specification (`Crypto`), which are
+proved and never run in any build; the test programs compile the same sources
+with every contract checked, but for two groups of postconditions, which are
+proved and never run. The specifications of the first recurse: the whole-input
 postconditions of `Core_Text`'s two converters (`test_suite` checks them on
 every short input instead), and those of the `Crypto` body from
 `SHA256_Compress` on, of `Crypto`'s hash declarations and of
@@ -370,7 +373,7 @@ Where each unit stands, from the survey at 0.4.0 and the phases since:
 
 * **Complete already:** `Core_Framing`, `Core_Transport`, `Core_Clock`; the
   path and share validators of `Core_Text`; the integer readers and
-  writers of `Core_Wire`; the transfer arithmetic of `Core_Protocol`.
+  writers of `Core_Wire`.
 * **Complete against a specification:** `Core_Text.UTF8_To_UTF16` and
   `UTF16_To_UTF8` (exact status, the first failure of a scan from the
   front; on success the whole output against `SMB.Spec.Unicode`, on
@@ -393,7 +396,8 @@ Where each unit stands, from the survey at 0.4.0 and the phases since:
   writes (every byte but the Signature, against `SMB.Spec.SMB2.Transform`;
   the Signature and the encrypted message are phase 6's); the requests
   of `Core_Query.Prepare` and `Core_Resize.Prepare` (every byte but the
-  Signature).
+  Signature), and the READ and WRITE of `Core_Transfer.Prepare_Read` and
+  `Prepare_Write` (the same, with the WRITE's data from the caller's array).
 * **Fields stated, gaps left:** `Core_Wire.Validate_Header` (phase 7), the
   header copies and packet matchers in `Core_Client` and
   `Core_Connection` (phase 9), `Parse_Response` of `Core_Protocol`, the
@@ -451,14 +455,14 @@ remain trusted.
 | `SMB.NTLM` | `Negotiate_Token`, `Authenticate` | Allocation, `Core_Auth` dispatch and exceptions |
 | `SMB.Text` | `Check`, `Output_Capacity`, `To_UTF16LE`, `From_UTF16LE`, `NTLM_Username` | Public input-limit checks before multiplication/allocation, allocation/exception adapters to `Core_Text` |
 | `SMB.Wire` | `Check`, `U16`, `U32`, `U64`, `Put_U16`, `Put_U32`, `Put_U64`, `Initialize_Header`, `Validate_Header`, `Sign`, `Verify_Signature` | Public exception adapters to `Core_Wire` |
-| `SMB.Client` | `Slice`, `Encode_Name`, `Decode_Name`, `Read.Checked_Length`, `Write.Checked_Length` | Allocation, checked copying/slicing and text-container conversion |
+| `SMB.Client` | `Slice`, `Encode_Name`, `Decode_Name` | Allocation, checked copying/slicing and text-container conversion |
 | `SMB.Client` | `Last_NT_Status`, `Last_Unverified_Authentication_Status`, `Last_Kerberos_Error`, `Is_Connected` | Accessors to engine state or facade diagnostics |
 | `SMB.Entropy`, `SMB.Client` | `Generate`, `Get_Entropy` | Unix `GNAT.OS_Lib` or Windows BCryptGenRandom OS binding, ABI and OS CSPRNG or caller-provided callback; no deterministic fallback |
 | `SMB.Client` | `Clear_State`, `Clear_State_Preserving_Status`, `Require_Status`, `Require_Transfer_Status`, `Require_Authentication_Status`, `Cleanup_Close`, `Finalize` | Cleanup and exception/NTSTATUS translation; finalization cannot report exceptions |
 | `SMB.Client` | `Check_Handle`, `Validated_Path`, `Require_Relative_Share` | Core dispatch for handle/path validation and error translation |
 | `SMB.Client` | `Disposition_Value` | Public enum mapping |
 | `SMB.Client` | `Create_Internal`, `Close_Internal` | Socket send/receive orchestration around the typed coordinator, exact returned packet slicing, status/exception translation and abort cleanup |
-| `SMB.Client` | `Read`, `Write` | I/O pump around the typed coordinator, exact returned packet forwarding, allocation, exception/NTSTATUS translation, and cleanup of invalidated transports |
+| `SMB.Client` | `Read`, `Write`, `Read_Data`, `Start_Transfer`, `Run_Transfer`, `Transfer_Guard`'s `Finalize` | The loop around `SMB.Core_Transfer`: it sends each request before it parks it and passes on each packet as it came; allocation, the receive deadline, exception/NTSTATUS translation, and the end of the connection when a call is left with a request under way |
 | `SMB.Client` | `Authenticate` | I/O pump for `SMB.Core_Client` authentication steps; caller/OS entropy, clock input, exception/NTSTATUS translation and transport cleanup |
 | `SMB.Client` | `Authenticate_Kerberos`, `Ask_KDC`, `Require_Progress`, `Meaning`, `Another_Realm` | I/O pump for `SMB.Core_KDC` and `SMB.Core_Logon`: a connection to the KDC for each request, under the connection's timeout; caller/OS entropy, clock input, the message for each failure, exception translation and transport cleanup |
 | `SMB.Client` | `List_Directory` | Trusted folder lifetime and cleanup, UTF-16 decoding, dot-entry filtering, vector allocation/insertion, exception translation and socket pumping around the typed directory coordinator. |
@@ -514,12 +518,15 @@ does not make the above bodies formally verified.
   `Core_Auth.Authenticate`, `Process_Target_Info` and `Build_Type3` to stay
   fixed-size, because the peer chooses those lengths (for responses, before the
   signature is known to be valid).
-* An entire read/write API operation is capped at 1 MiB, each wire READ or
-  WRITE at 960 KiB, the credits counted at 8,192, encoded names at 65,534 bytes, open handles at 256, directory pages at
-  4,096 and directory entries at 100,000. Exhaustion is reported, not wrapped.
+* The function `Read` is capped at 1 MiB, `Write` and the procedure `Read` at
+  2**31 - 1 bytes, what they have in flight at 32 requests and 7.5 MiB, each wire
+  READ or WRITE at 960 KiB, the credits counted at 8,192, encoded names at
+  65,534 bytes, open handles at 256, directory pages at 4,096 and directory
+  entries at 100,000. Exhaustion is reported, not wrapped.
 * For each request, one absolute receive deadline covers interim frames and the
-  final response; multi-request API operations keep their existing per-frame
-  budget. Timeout/backpressure behavior is tested, not proved.
+  final response. `Read` and `Write` have one for the next final response to any
+  of their requests in flight. Timeout/backpressure behavior is tested, not
+  proved.
 * Cryptographic hardness, generated machine code's timing/side-channel resistance,
   secure key erasure, FIPS certification, complete SMB conformance, all servers
   and all Windows versions/configurations are not established. Where the code
