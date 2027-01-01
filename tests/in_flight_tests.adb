@@ -681,7 +681,7 @@ package body In_Flight_Tests is
                 "a decrypted response: " & SMB.Core_Status'Image (Status));
       end Arrive;
    begin
-      Setup_Encrypted_Share (State, Cipher, Credits => 8);
+      Setup_SMB3_Share (State, Cipher, Credits => 8);
       for Item of Items loop
          Send (State, Item);
       end loop;

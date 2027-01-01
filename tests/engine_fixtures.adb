@@ -1,8 +1,18 @@
+with SMB.AES;
+with SMB.Core_Transform;
 with SMB.Core_Wire;
 with SMB.KDF;
 
 package body Engine_Fixtures is
    use type SMB.DWord;
+   use type SMB.Core_Negotiate.Cipher_Id;
+   use type SMB.Core_Negotiate.Signing_Id;
+
+   --  The preauth integrity hash of the SMB 3.1.1 sessions, and the key that
+   --  they sign with
+   Preauth : constant SMB.Core_Preauth.Hash_Value := (others => 16#77#);
+   SMB3_Key : constant SMB.AES.Key_128 :=
+     SMB.KDF.Derive (Key, SMB.KDF.Signing, Preauth);
 
    procedure Assert (Condition : Boolean; Message : String) is
    begin
@@ -141,7 +151,9 @@ package body Engine_Fixtures is
       Dialect : SMB.Word;
       Cipher : SMB.Core_Negotiate.Cipher_Id;
       Signing : SMB.Core_Negotiate.SMB3_Signing_Id;
-      Preauth : SMB.Core_Preauth.Hash_Value)
+      Preauth : SMB.Core_Preauth.Hash_Value;
+      Maximum_Read, Maximum_Write : Natural := 65_536;
+      Large_MTU : Boolean := False)
    is
       Packet : SMB.Bytes (0 .. 127) := (others => 0);
       Message_Id : SMB.QWord;
@@ -159,12 +171,14 @@ package body Engine_Fixtures is
       Packet (64) := 65;
       Packet (66) := 1;
       SMB.Wire.Put_U16 (Packet, 68, Dialect);
-      Packet (98) := 1;
-      Packet (102) := 1;
+      SMB.Wire.Put_U32 (Packet, 88, (if Large_MTU then 4 else 0));
+      SMB.Wire.Put_U32 (Packet, 96, SMB.DWord (Maximum_Read));
+      SMB.Wire.Put_U32 (Packet, 100, SMB.DWord (Maximum_Write));
       SMB.Engine.Accept_Response (State, Packet, Nt_Status, Status);
       Assert (Status = SMB.Ok, "fixture negotiate response");
       SMB.Engine.Mark_Negotiated
-        (State, 65_536, 65_536, Cipher, Signing, Preauth, Status);
+        (State, Maximum_Read, Maximum_Write, Cipher, Signing, Preauth,
+         Status);
       Assert (Status = SMB.Ok, "fixture negotiated");
    end Negotiate;
 
@@ -192,8 +206,40 @@ package body Engine_Fixtures is
       return Frame;
    end Sealed;
 
-   --  Accepts Packet, a signed response, in an encrypted session as the
-   --  server would send it there.
+   procedure Sign_Response
+     (State : SMB.Engine.Engine_State; Packet : in out SMB.Bytes)
+   is
+      Status : SMB.Core_Status;
+   begin
+      SMB.Wire.Put_U32 (Packet, 16, SMB.Wire.U32 (Packet, 16) or 9);
+      if SMB.Engine.Current_Signing (State) = SMB.Core_Negotiate.HMAC_SHA256
+      then
+         SMB.Wire.Sign (Packet, Key);
+      else
+         SMB.Core_Wire.Sign_SMB3
+           (Packet, SMB3_Key, SMB.Engine.Current_Signing (State), Status);
+         Assert (Status = SMB.Ok, "fixture signed response");
+      end if;
+   end Sign_Response;
+
+   function Has_Right_Signature
+     (State : SMB.Engine.Engine_State; Packet : SMB.Bytes) return Boolean
+   is
+      Is_Valid : Boolean;
+      Status : SMB.Core_Status;
+   begin
+      if SMB.Engine.Current_Signing (State) = SMB.Core_Negotiate.HMAC_SHA256
+      then
+         return SMB.Wire.Verify_Signature (Packet, Key);
+      end if;
+      SMB.Core_Wire.Verify_Signature_SMB3
+        (Packet, SMB3_Key, SMB.Engine.Current_Signing (State), Is_Valid,
+         Status);
+      return Status = SMB.Ok and then Is_Valid;
+   end Has_Right_Signature;
+
+   --  Accepts Packet, a response signed for SMB 2.1, as the server of the
+   --  session would send it.
    procedure Accept_Answer
      (State : in out SMB.Engine.Engine_State; Packet : SMB.Bytes)
    is
@@ -216,25 +262,33 @@ package body Engine_Fixtures is
                Nt_Status, Status);
          end;
       else
-         SMB.Engine.Accept_Response (State, Packet, Nt_Status, Status);
+         declare
+            Signed : SMB.Bytes (0 .. Packet'Length - 1) := Packet;
+         begin
+            Sign_Response (State, Signed);
+            SMB.Engine.Accept_Response (State, Signed, Nt_Status, Status);
+         end;
       end if;
       Assert (Status = SMB.Ok,
               "fixture response: " & SMB.Core_Status'Image (Status));
    end Accept_Answer;
 
-   procedure Setup_Encrypted_Share
+   procedure Setup_SMB3_Share
      (State : in out SMB.Engine.Engine_State;
-      Cipher : SMB.Core_Transform.AEAD_Cipher;
+      Cipher : SMB.Core_Negotiate.Cipher_Id;
       Stop_At : Fixture_Stage := Shared;
-      Credits : SMB.Word := 1)
+      Credits : SMB.Word := 1;
+      Signing : SMB.Core_Negotiate.SMB3_Signing_Id :=
+        SMB.Core_Negotiate.AES_CMAC;
+      Maximum_Read, Maximum_Write : Natural := 65_536;
+      Large_MTU : Boolean := False)
    is
-      Preauth : constant SMB.Core_Preauth.Hash_Value := (others => 16#77#);
       Message_Id : SMB.QWord;
       Expected : SMB.Engine.Request_Expectation;
       Status : SMB.Core_Status;
    begin
-      Negotiate (State, SMB.SMB2_Dialect_0311, Cipher,
-                 SMB.Core_Negotiate.AES_CMAC, Preauth);
+      Negotiate (State, SMB.SMB2_Dialect_0311, Cipher, Signing, Preauth,
+                 Maximum_Read, Maximum_Write, Large_MTU);
       SMB.Engine.Begin_Request
         (State, 1, False, False, Message_Id, Expected, Status);
       Assert (Status = SMB.Ok, "fixture logon request");
@@ -248,19 +302,20 @@ package body Engine_Fixtures is
          Packet (68) := 72;
          Packet (70) := 3;
          Packet (72 .. 74) := (1, 2, 3);
-         SMB.Core_Wire.Sign_SMB3
-           (Packet, SMB.KDF.Derive (Key, SMB.KDF.Signing, Preauth),
-            SMB.Core_Negotiate.AES_CMAC, Status);
+         SMB.Core_Wire.Sign_SMB3 (Packet, SMB3_Key, Signing, Status);
          SMB.Engine.Accept_Logon (State, Packet, Key, Preauth, Status);
       end;
-      Assert (Status = SMB.Ok and then SMB.Engine.Is_Encrypting (State),
-              "fixture encrypted session");
+      Assert
+        (Status = SMB.Ok
+         and then SMB.Engine.Is_Encrypting (State) =
+           (Cipher /= SMB.Core_Negotiate.No_Cipher),
+         "fixture SMB 3.1.1 session");
       if Stop_At /= Shared then
          return;
       end if;
       SMB.Engine.Begin_Request
         (State, 3, True, True, Message_Id, Expected, Status);
-      Assert (Status = SMB.Ok, "fixture encrypted tree request");
+      Assert (Status = SMB.Ok, "fixture SMB 3.1.1 tree request");
       declare
          Packet : SMB.Bytes (0 .. 79) := (others => 0);
       begin
@@ -271,8 +326,8 @@ package body Engine_Fixtures is
          Accept_Answer (State, Packet);
       end;
       SMB.Engine.Mark_Share_Connected (State, Tree_Id, Status);
-      Assert (Status = SMB.Ok, "fixture encrypted share");
-   end Setup_Encrypted_Share;
+      Assert (Status = SMB.Ok, "fixture SMB 3.1.1 share");
+   end Setup_SMB3_Share;
 
    function Signed_Response
      (Command : SMB.Wire.Command_Code;

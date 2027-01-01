@@ -45,6 +45,7 @@ with Async_Engine_Tests;
 with Core_Client_Tests;
 with Core_Query_Tests;
 with Core_Resize_Tests;
+with Core_Transfer_Tests;
 with Credit_Tests;
 with In_Flight_Tests;
 with Kerberos_Crypto_Tests;
@@ -52,6 +53,7 @@ with Kerberos_Exchange_Tests;
 with Kerberos_Logon_Tests;
 with Kerberos_Message_Tests;
 with Engine_Fixtures;
+with Window_Tests;
 with SMB.Heap_Owner_Tests;
 
 procedure Test_Suite is
@@ -12824,12 +12826,14 @@ begin
                  and then Ada.Command_Line.Argument (1) /= "core-client"
                  and then Ada.Command_Line.Argument (1) /= "core-query"
                  and then Ada.Command_Line.Argument (1) /= "core-resize"
+                 and then Ada.Command_Line.Argument (1) /= "core-transfer"
                  and then Ada.Command_Line.Argument (1) /= "credits"
                  and then Ada.Command_Line.Argument (1) /= "in-flight"
                  and then Ada.Command_Line.Argument (1) /= "kerberos-crypto"
                  and then Ada.Command_Line.Argument (1) /= "kerberos-exchange"
                  and then Ada.Command_Line.Argument (1) /= "kerberos-logon"
-                 and then Ada.Command_Line.Argument (1) /= "kerberos-messages")
+                 and then Ada.Command_Line.Argument (1) /= "kerberos-messages"
+                 and then Ada.Command_Line.Argument (1) /= "window")
       then
          raise Program_Error with "unknown unit-test selection";
       end if;
@@ -12845,10 +12849,14 @@ begin
          Core_Query_Tests.Run;
       elsif Ada.Command_Line.Argument (1) = "core-resize" then
          Core_Resize_Tests.Run;
+      elsif Ada.Command_Line.Argument (1) = "core-transfer" then
+         Core_Transfer_Tests.Run;
       elsif Ada.Command_Line.Argument (1) = "credits" then
          Credit_Tests.Run;
       elsif Ada.Command_Line.Argument (1) = "in-flight" then
          In_Flight_Tests.Run;
+      elsif Ada.Command_Line.Argument (1) = "window" then
+         Window_Tests.Run;
       elsif Ada.Command_Line.Argument (1) = "kerberos-crypto" then
          Kerberos_Crypto_Tests.Run;
       elsif Ada.Command_Line.Argument (1) = "kerberos-exchange" then
@@ -12973,6 +12981,8 @@ begin
    Core_Resize_Tests.Run;
    Credit_Tests.Run;
    In_Flight_Tests.Run;
+   Window_Tests.Run;
+   Core_Transfer_Tests.Run;
    Kerberos_Crypto_Tests.Run;
    Kerberos_Message_Tests.Run;
    Kerberos_Exchange_Tests.Run;

@@ -1,7 +1,6 @@
 with SMB;
 with SMB.Core_Negotiate;
 with SMB.Core_Preauth;
-with SMB.Core_Transform;
 with SMB.Engine;
 with SMB.Wire;
 
@@ -10,7 +9,7 @@ with SMB.Wire;
 package Engine_Fixtures is
    use type SMB.Core_Status;
 
-   Session_Id : constant SMB.QWord := 16#1234#;
+   Session_Id : constant SMB.QWord := 16#8123_4567_89AB_CDEF#;
    Tree_Id : constant SMB.DWord := 16#1020_3040#;
    Key : constant SMB.Bytes (0 .. 15) :=
      (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
@@ -50,20 +49,36 @@ package Engine_Fixtures is
       Dialect : SMB.Word;
       Cipher : SMB.Core_Negotiate.Cipher_Id;
       Signing : SMB.Core_Negotiate.SMB3_Signing_Id;
-      Preauth : SMB.Core_Preauth.Hash_Value);
+      Preauth : SMB.Core_Preauth.Hash_Value;
+      Maximum_Read, Maximum_Write : Natural := 65_536;
+      Large_MTU : Boolean := False);
 
-   --  An SMB 3.1.1 session that encrypts, after a logon in one round. It
-   --  stops at Authenticated or Shared. The responses to the logon and to
-   --  TREE_CONNECT grant Credits each.
-   procedure Setup_Encrypted_Share
+   --  An SMB 3.1.1 session after a logon in one round. It encrypts, or with
+   --  No_Cipher it only signs. It stops at Authenticated or Shared. The
+   --  responses to the logon and to TREE_CONNECT grant Credits each.
+   procedure Setup_SMB3_Share
      (State : in out SMB.Engine.Engine_State;
-      Cipher : SMB.Core_Transform.AEAD_Cipher;
+      Cipher : SMB.Core_Negotiate.Cipher_Id;
       Stop_At : Fixture_Stage := Shared;
-      Credits : SMB.Word := 1);
+      Credits : SMB.Word := 1;
+      Signing : SMB.Core_Negotiate.SMB3_Signing_Id :=
+        SMB.Core_Negotiate.AES_CMAC;
+      Maximum_Read, Maximum_Write : Natural := 65_536;
+      Large_MTU : Boolean := False);
 
-   --  Plain, an unsigned response, as the server of such a session sends it
+   --  Plain, an unsigned response, as the server of a session that encrypts
+   --  sends it
    function Sealed
      (State : SMB.Engine.Engine_State; Plain : SMB.Bytes) return SMB.Bytes;
+
+   --  Signs Packet, a response, as the server of the session does.
+   procedure Sign_Response
+     (State : SMB.Engine.Engine_State; Packet : in out SMB.Bytes);
+
+   --  Whether Packet, a request, has the signature that the server of the
+   --  session wants
+   function Has_Right_Signature
+     (State : SMB.Engine.Engine_State; Packet : SMB.Bytes) return Boolean;
 
    --  A signed response to the pending request: header, structure size, and
    --  Body_Bytes written from offset 66.
@@ -75,7 +90,7 @@ package Engine_Fixtures is
       Body_Bytes : SMB.Bytes := (1 .. 0 => 0);
       Session : SMB.QWord := Session_Id) return SMB.Bytes;
 
-   --  CREATE File_Id and register it, also in an encrypted session.
+   --  CREATE File_Id and register it, in any of these sessions.
    procedure Open_Handle
      (State : in out SMB.Engine.Engine_State;
       Token : out SMB.Engine.Handle_Token;
