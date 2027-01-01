@@ -249,7 +249,7 @@ The calls raise `SMB.NT_Status_Error`, and the other shares go on.
 | The server refuses a share | nothing ends | the same |
 | The share cannot be used: a printer, a named pipe, or encryption required in a session without | the connection ends | the share is disconnected again |
 | The server answers a call with an error and details in the form of SMB 3.1.1, as for a symbolic link | the connection ends | the call raises `SMB.NT_Status_Error` |
-| The server says that it has followed a junction or another reparse point at the end of the path | the connection ends | the call goes on |
+| The server says that it has followed a junction or another reparse point at the end of the path | the connection ends | `Open_File` and `List_Directory` go on. For the calls that remove and rename the connection still ends |
 | A listing has a name that is not UTF-16, or more than 100,000 entries or 4,096 pages | the connection ends | the call closes the directory and raises `SMB.Protocol_Error` |
 | `List_Directory` or another call with a path fails after it has opened its file, and the server refuses the CLOSE, too | the connection ends | the call raises its error. The file keeps its place among the 256 until its share is disconnected, unless the answer to the CLOSE says that it is closed already |
 | An invalid response, a broken connection, the time limit, a task that is aborted in `Read` or `Write`, or the end of the session on the server | the connection ends | the same |
@@ -350,6 +350,9 @@ circles. Python's `rmtree` went through junctions, too,
 * On Samba a program cannot see a link, today as later: it looks like what is
   behind it. There the deletion of a tree deletes the files behind a link in
   the share with today's library, too.
+* `Is_Link` does not help against somebody who puts a junction in the place of
+  a directory after the listing. Every call finds its file by the path. So a
+  program should not delete trees in which others can do that at the same time.
 
 ### Security
 
@@ -505,7 +508,9 @@ Existing programs behave as before, with these exceptions:
   themselves, as the two tables [above](#what-ends-the-connection) say.
 * So a program that connects again after an error has to call `Disconnect`
   first. Otherwise `Connect` raises `SMB.Invalid_State` if the error has not
-  ended the connection. If it has, `Disconnect` does nothing.
+  ended the connection. If it has, `Disconnect` sends nothing and raises
+  nothing. Either way it replaces `Last_NT_Status`, so a program that needs the
+  status reads it before.
 * A program that deletes or copies whole trees has to look at `Is_Link`.
 * `Disconnect` closes files that the program has left open. That costs a round
   trip for each, and if the server reports an error there, `Disconnect` raises
