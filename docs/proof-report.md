@@ -1194,7 +1194,8 @@ operations, handle close, request reservation, and receipt discard preserve
 the counter. Interim-response inspection preserves it on success and resets
 it on failure. `Accept_Response` preserves it except when validation failure
 invalidates the state or a successful LOGOFF resets the Engine. In particular,
-a successful TREE_DISCONNECT clears the handle table but retains the ticket.
+a TREE_DISCONNECT removes its share's files from the handle table but retains
+the ticket.
 The CREATE reservation contract also specifies the exact counter-exhaustion
 condition without a test-only setter.
 
@@ -3344,10 +3345,11 @@ GUID and path-byte preservation, signing requirements, and no state damage on
 invalid input, insufficient output capacity or pre-reservation counter
 exhaustion. Completion requires send acknowledgement and consumes a validated
 receipt once. Negotiated read/write limits and the assigned Tree ID are bound
-to the response bytes. Successful TREE_DISCONNECT clears handles and the Tree
-ID while retaining the session/key; successful LOGOFF invalidates local state
-and zeros the signing-key representation. Valid NTSTATUS errors preserve the
-connection context; malformed or uncertain responses require reconnect.
+to the response bytes. TREE_DISCONNECT ends its share with the files on it,
+also if the server refuses it, while retaining the session/key; successful
+LOGOFF invalidates local state and zeros the signing-key representation. Other
+valid NTSTATUS errors preserve the connection context; malformed or uncertain
+responses require reconnect.
 
 The `SMB.Core_Transport` proof covers the actual native stream arrays used
 by `SMB.Transport`: exact TCP-prefix and payload construction, exact accepted
@@ -4865,6 +4867,67 @@ responses to all requests, twice; answers that leave no credits; 32 requests and
 a 33rd; each other command that a connected share has, beside requests in
 flight; and encrypted sessions with each cipher.
 
+## Several shares (`SMB.Engine`)
+
+The engine keeps up to 64 shares of its session, and the share of each open
+file. One of the shares at most is the current one. This is proved:
+
+* **No two shares have the same TreeId or the same ticket**, and every open
+  file is on one of the shares. This is part of the type invariant of
+  `Engine_State`, so it holds after every operation of the engine.
+* **Requests are for the current share.** The pending request, if it is for a
+  share, has that share's TreeId, and so has every request in flight.
+* **A request for an open file goes out only while the file's share is the
+  current one**, and it has that share's TreeId. The file is open on the
+  current share before and after the request begins (`Handle_Matches` and
+  `Handle_Matches_In_States`, which imply `Is_Open_On`). The packet has the
+  TreeId of the pending request (`Pending_Request_Matches`), which is the
+  current share's (`Pending_Request`). That holds of CLOSE, of listings, of
+  the operations of `SMB.Core_Client`, `SMB.Core_Query` and `SMB.Core_Resize`,
+  and of each READ and WRITE of a call that has several in flight.
+* **Selecting a share changes nothing but which one is the current one.** It
+  succeeds if the share, or the file whose share it is, is there and nothing is
+  under way, and in no other case. It is the same with leaving the current
+  share.
+* **Connecting a share leaves the others and their files as they were**, except
+  one that had the new share's TreeId, which is gone with its files. The new
+  share is not one that was there before, has no files, and is the current
+  one. That it has none means that `Open_File_At` finds none. It finds every
+  file of the current share (`Lemma_File_Has_Slot`).
+* **A TREE_DISCONNECT ends the current share with its files**, whatever the
+  server answers. The others and their files are as they were.
+* **On a share that cannot be used no request for a file begins.** Files can be
+  opened if the server says that it is a share of files and, if it wants the
+  share encrypted, the session is encrypted.
+* A TREE_CONNECT begins only if there is room for its share.
+
+Two things are not proved, but follow by hand from the contracts:
+
+* The token of a share that has ended never means a later one. The ticket of a
+  new share is the MessageId of the next request, and the TREE_CONNECT of a
+  later share raises that. Another connection, or the same one after a new
+  `Connect`, has another owner or epoch.
+* No two open files have the same ticket, so "the file's share" is always one
+  share. `Register_Handle` gives each new file a higher ticket than all before
+  it (`Last_Allocated_Handle_Ticket`).
+
+`SMB.Client` has to select the right share before it sends something. That is
+not proved either. Today it has only one.
+
+GNATprove 16.1.0 proves all of this with nothing justified and no `pragma
+Assume`, and with the level and the limits of before.
+
+`Share_Tests` (294,593 checks) opens files on two shares and looks at every
+request for them: its TreeId, and that it does not begin while the other share
+is the current one, also between two parts of a `Read` and of a `Write` and
+between two pages of a listing. It also tries a TreeId that comes again; 64
+shares and 256 files, and one more of each; the tokens of shares and files that
+are closed, ended, or of another connection; shares of other kinds and one that
+the server wants encrypted; selecting, leaving and connecting while something
+is under way; and 2,400 random steps against a simple model. The requests, the
+kinds of share, the TreeIds and what is refused while something is under way
+are tried signed as in SMB 2.1, signed with AES-CMAC, and encrypted.
+
 ## The parts of a call (`SMB.Core_Window`, `SMB.Core_Transfer`)
 
 `SMB.Core_Window` keeps the parts of one `Read` or `Write`, and
@@ -4876,7 +4939,9 @@ proved:
 * **Each request names its part.** A READ or WRITE has the offset in the file
   that belongs to the part's place, and the part's length, and a WRITE carries
   that part's bytes of the caller's array (against `SMB.Spec.SMB2`). Its header
-  is the one that the engine expects an answer to.
+  is the one that the engine expects an answer to. Its FileId is that of the
+  call's file, which is open on the current share, and the TreeId is that
+  share's.
 * **An answer is taken for the part whose request it answers**, and only for a
   request that the engine has in flight. After an interim answer the request is
   still in flight, and the call is as before. After the final one a READ's
@@ -5482,9 +5547,9 @@ nothing unproved.
 * refused seals, which leave the state and the output untouched;
 * short frames that end at `Natural'Last`.
 
-Without a cipher, the session and share flags are refused, and an unsigned
-response that claims a signature fails. `Parse_Response` accepts only
-SessionFlags 0 and 4, and reports the share flag.
+Without a cipher, the session flag is refused, and until #208 the share flag
+was, too. An unsigned response that claims a signature fails. `Parse_Response`
+accepts only SessionFlags 0 and 4, and reports the share flag.
 
 CI's Linux job runs Samba four times: 2.1 with the proxy tests, and 3.1.1
 with `server smb encrypt` set to `off`, `default` and `required`. The

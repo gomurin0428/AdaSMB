@@ -994,7 +994,7 @@ is
          Status := Accept_Status;
          return;
       end if;
-      if Nt_Status /= SMB.Success then
+      if Nt_Status /= SMB.Success and then Value.Kind /= Tree_Disconnect then
          pragma Assert
            (SMB.Engine.Connection_Context_Equivalent (State_At_Entry, State));
          declare
@@ -1106,13 +1106,10 @@ is
             Fail_Connection (Value, State, Mark_Status, Status);
             return;
          end if;
+         SMB.Engine.Lemma_Share_Added (State_At_Entry, Before_Mark, State);
          pragma Assert (not SMB.Engine.Has_Validated_Response (State));
       else
          pragma Assert (not SMB.Engine.Has_Validated_Response (State));
-      end if;
-      if Value.Kind in Negotiate | Tree_Connect then
-         SMB.Engine.Lemma_Handle_Table_Transitive
-           (State_At_Entry, Before_Mark, State);
       end if;
       Value.Stage := Finished;
       Status := SMB.Ok;

@@ -148,18 +148,46 @@ class Script(Server):
         self.send(self.packet(request, step.status, step.answer(self.session, file_id)))
 
 
-def play(session: Session, name: str, calls: list) -> None:
-    server = Script(session, name, calls)
+class NoFiles(Server):
+    """No files can be opened on its share (MS-SMB2 2.2.10): it is one of named pipes (2) or a
+    printer (3), or it must be encrypted (0x8000), and the session is not."""
+
+    def __init__(self, session: Session, kind: int, flags: int):
+        super().__init__(session, Case(f"a share of kind {kind}, flags {flags:#x}", "", [], []))
+        self.share = struct.pack("<HBBIII", 16, kind, 0, flags, 0, 0x1F01FF)
+
+    def handle(self, request: Request) -> None:
+        if request.command != TREE_CONNECT:
+            raise RuntimeError(f"command {request.command} after the TREE_CONNECT")
+        self.send(self.packet(request, SUCCESS, self.share))
+
+
+def run(server: Server, arguments: list[str]) -> tuple[Port, subprocess.CompletedProcess]:
     port = Port(server.serve)
-    arguments = [argument for call, _, _ in calls for argument in call.split(" ", 1)]
     client = subprocess.run(
         [CLIENT, *arguments], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
         timeout=60, env=client_environment(
             HOST=HOST, PORT=str(port.number), SHARE="share", USER="User", PASSWORD="Password",
-            DOMAIN="Domain", DIALECTS="311" if session.dialect == SMB_311 else "any"))
+            DOMAIN="Domain", DIALECTS="311" if server.session.dialect == SMB_311 else "any"))
     deadline = time.monotonic() + 20
     while port.busy and time.monotonic() < deadline:
         time.sleep(0.005)
+    return port, client
+
+
+def refuse(server: NoFiles) -> None:
+    """Connect_Share ends the connection."""
+    port, client = run(server, ["open", "file"])
+    if port.errors or port.busy or not client.returncode or (
+            "SMB.PROTOCOL_ERROR : SMB connection response was rejected" not in client.stdout):
+        raise RuntimeError(f"{server.session.name}: {server.case.name}: {port.errors}: "
+                           f"{client.stdout}")
+
+
+def play(session: Session, name: str, calls: list) -> None:
+    server = Script(session, name, calls)
+    port, client = run(
+        server, [argument for call, _, _ in calls for argument in call.split(" ", 1)])
     where, found = f"{session.name}: {name}", client.stdout.splitlines()
     if port.errors or port.busy or server.steps:
         raise RuntimeError(f"{where}: {port.errors or 'requests are missing'}: {found[-3:]}")
@@ -353,12 +381,15 @@ def main() -> None:
     with concurrent.futures.ThreadPoolExecutor(8) as pool:
         runs = [pool.submit(play, session, name, calls) for session in sessions
                 for name, calls in CASES.items()]
+        runs += [pool.submit(refuse, NoFiles(session, kind, flags)) for session in sessions
+                 for kind, flags in ((2, 0), (3, 0), (1, 0x8000))
+                 if not (session.cipher and flags)]
         concurrent.futures.wait(runs)
         failures = [str(run.exception()) for run in runs if run.exception()]
         if failures:
             raise RuntimeError("\n".join(failures))
-    print(f"PASS: {len(CASES)} cases of links, listings and files that do not close, "
-          f"{len(runs)} runs")
+    print(f"PASS: {len(CASES)} cases of links, listings and files that do not close, and "
+          f"shares without files, {len(runs)} runs")
 
 
 if __name__ == "__main__":

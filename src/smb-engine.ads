@@ -23,6 +23,8 @@ is
    pragma Unevaluated_Use_Of_Old (Allow);
 
    Maximum_Handles : constant := 256;
+   --  The most shares connected at a time.
+   Maximum_Shares : constant := 64;
    --  The most requests in flight, with the pending one.
    Maximum_In_Flight : constant := 32;
    --  The most credits counted as on hand, and up to how many a request asks
@@ -31,12 +33,23 @@ is
    Maximum_Credits : constant := 8_192;
    Credit_Target : constant := 128;
 
+   --  Share_Connected: one of the connected shares is the current one. In
+   --  the phase Authenticated none is, but some can be connected.
    type Phase is
      (Disconnected, Transport_Connected, Negotiated, Authenticated,
       Share_Connected);
    type Access_Kind is (Read_Only, Write_Only, Read_Write);
 
+   subtype Handle_Slot is Natural range 0 .. Maximum_Handles - 1;
    type Handle_Token is record
+      Owner : SMB.QWord := 0;
+      Epoch : SMB.QWord := 0;
+      Ticket : SMB.QWord := 0;
+   end record;
+
+   --  A share from its TREE_CONNECT to its TREE_DISCONNECT. No other share
+   --  ever gets the same token.
+   type Share_Token is record
       Owner : SMB.QWord := 0;
       Epoch : SMB.QWord := 0;
       Ticket : SMB.QWord := 0;
@@ -84,25 +97,93 @@ is
 
    type Engine_State is private;
 
+   --  The same files are open and the same shares are connected. If both
+   --  states have a current share, it is the same one.
    function Handle_Table_Equivalent
      (Left, Right : Engine_State) return Boolean
    with Ghost;
 
+   --  The same, but for the file with Except_Ticket and files that Right has
+   --  in addition.
    function Other_Handles_Preserved
      (Left, Right : Engine_State;
       Except_Ticket : SMB.QWord := 0) return Boolean
    with Ghost;
 
-   procedure Lemma_Handle_Table_Transitive
-     (First, Middle, Last : Engine_State)
-   with Ghost,
-     Pre => Handle_Table_Equivalent (First, Middle)
-       and then Handle_Table_Equivalent (Middle, Last),
-     Post => Handle_Table_Equivalent (First, Last);
+   --  The same shares are connected, and the same files are open on them.
+   --  This leaves out the share with the TreeId Except and its files, and
+   --  which share is the current one.
+   function Other_Shares_Preserved
+     (Left, Right : Engine_State; Except : SMB.DWord) return Boolean
+   with Ghost;
 
    function Current_Phase (State : Engine_State) return Phase;
    function Current_Session_Id (State : Engine_State) return SMB.QWord;
-   function Current_Tree_Id (State : Engine_State) return SMB.DWord;
+
+   --  Requests are for the current share. It stays the current one as long
+   --  as one of them waits for its response, or a response for its use. A
+   --  file belongs to the share that was the current one when it was opened,
+   --  and no request for it goes out while another share is the current one.
+   function Current_Share (State : Engine_State) return Share_Token
+   with Post =>
+     (if Current_Phase (State) = Share_Connected
+      then Is_Connected (State, Current_Share'Result)
+      else Current_Share'Result = Share_Token'(others => 0));
+   --  The TreeId of the current share. No two connected shares have the
+   --  same.
+   function Current_Tree_Id (State : Engine_State) return SMB.DWord
+   with Post =>
+     (if Current_Phase (State) = Share_Connected
+      then Current_Tree_Id'Result /= 0
+        and then Has_Tree_Id (State, Current_Tree_Id'Result)
+      else Current_Tree_Id'Result = 0);
+   function Is_Connected
+     (State : Engine_State; Share : Share_Token) return Boolean;
+   --  Whether a connected share has this TreeId.
+   function Has_Tree_Id
+     (State : Engine_State; Tree_Id : SMB.DWord) return Boolean
+   with Ghost;
+   --  Whether files can be opened on the current share: it is not one of
+   --  named pipes or a printer, and if the server wants it encrypted, the
+   --  session is. Otherwise only a TREE_DISCONNECT or a LOGOFF can begin.
+   function Can_Open_Files (State : Engine_State) return Boolean;
+   --  The file in this slot, if it belongs to the current share, or zeros.
+   function Open_File_At
+     (State : Engine_State; Slot : Handle_Slot) return Handle_Token
+   with
+     Post =>
+       (if Open_File_At'Result.Ticket /= 0
+        then Valid_Handle (State, Open_File_At'Result, False, False)
+        else Open_File_At'Result = Handle_Token'(others => 0));
+   function Is_Share_Empty (State : Engine_State) return Boolean is
+     (for all Slot in Handle_Slot => Open_File_At (State, Slot).Ticket = 0)
+   with Ghost;
+   --  Each open file of the current share has a slot. So the share has no
+   --  files if Is_Share_Empty.
+   procedure Lemma_File_Has_Slot
+     (State : Engine_State; Token : Handle_Token)
+   with Ghost,
+     Pre => Valid_Handle (State, Token, False, False),
+     Post =>
+       (for some Slot in Handle_Slot => Open_File_At (State, Slot) = Token)
+       and then not Is_Share_Empty (State);
+   --  The current share of After is new and has no files. The others are as
+   --  before, but for one that had its TreeId, which is gone.
+   function Is_Share_Added (Before, After : Engine_State) return Boolean is
+     (Current_Phase (After) = Share_Connected
+      and then not Is_Connected (Before, Current_Share (After))
+      and then Is_Share_Empty (After)
+      and then Other_Shares_Preserved
+        (Before, After, Except => Current_Tree_Id (After)))
+   with Ghost;
+   --  The current share of Before is gone with its files. The others are as
+   --  before.
+   function Is_Share_Removed (Before, After : Engine_State) return Boolean is
+     (not Has_Tree_Id (After, Current_Tree_Id (Before))
+      and then Other_Shares_Preserved
+        (Before, After, Except => Current_Tree_Id (Before)))
+   with Ghost;
+
    function Current_Max_Read (State : Engine_State) return Natural;
    function Current_Max_Write (State : Engine_State) return Natural;
    --  Whether negotiation granted SMB2_GLOBAL_CAP_LARGE_MTU, and the
@@ -136,7 +217,8 @@ is
    with Ghost,
      Post =>
        (if Request_In_Flight_Matches'Result
-        then Is_In_Flight (State, Expected.Message_Id));
+        then Is_In_Flight (State, Expected.Message_Id)
+          and then Expected.Tree_Id = Current_Tree_Id (State));
    function Requests_In_Flight_Equivalent
      (Left, Right : Engine_State) return Boolean
    with Ghost;
@@ -242,19 +324,42 @@ is
      Pre => Connection_Context_Equivalent (First, Middle)
        and then Connection_Context_Equivalent (Middle, Last),
      Post => Connection_Context_Equivalent (First, Last);
+   procedure Lemma_Share_Added (First, Middle, Last : Engine_State)
+   with Ghost,
+     Pre => Connection_Context_Equivalent (First, Middle)
+       and then Is_Share_Added (Middle, Last),
+     Post => Is_Share_Added (First, Last);
 
+   --  Whether the file is open, on whichever share.
+   function Is_Open
+     (State : Engine_State; Token : Handle_Token) return Boolean
+   with Ghost;
+   --  Whether the file is open on this share.
+   function Is_Open_On
+     (State : Engine_State;
+      Token : Handle_Token;
+      Share : Share_Token) return Boolean
+   with Ghost;
+   --  Whether the file is open on the current share, for the access that is
+   --  needed. Only then a request for it can go out.
    function Valid_Handle
      (State : Engine_State;
       Token : Handle_Token;
       Need_Read, Need_Write : Boolean) return Boolean
-   with Ghost;
+   with Ghost,
+     Post =>
+       (if Valid_Handle'Result
+        then Is_Open_On (State, Token, Current_Share (State)));
    function Handle_Matches
      (State : Engine_State;
       Token : Handle_Token;
       File_Id : SMB.Bytes;
       Access_Mode : Access_Kind;
       Is_Directory : Boolean) return Boolean
-   with Ghost;
+   with Ghost,
+     Post =>
+       (if Handle_Matches'Result
+        then Is_Open_On (State, Token, Current_Share (State)));
    function Handle_Matches_In_States
      (Before, After : Engine_State;
       Token : Handle_Token;
@@ -298,13 +403,25 @@ is
        Handle_Matches
          (State, Token, Right_File_Id, Access_Mode, Is_Directory);
    function Has_Validated_Response (State : Engine_State) return Boolean;
+   --  Whether a request waits for its response, or a response for its use.
+   function Is_Busy (State : Engine_State) return Boolean is
+     (Has_Pending_Request (State)
+      or else Has_Requests_In_Flight (State)
+      or else Has_Validated_Response (State));
    function Response_Receipt_Matches
      (State : Engine_State;
       Command : SMB.Core_Wire.Command_Code;
       Nt_Status : SMB.DWord;
       Signed, MIC_Valid : Boolean) return Boolean;
+   --  A request for a share, which is every one from TREE_DISCONNECT on, is
+   --  for the current one.
    function Pending_Request (State : Engine_State) return Request_Expectation
-   with Ghost;
+   with Ghost,
+     Post =>
+       (if Has_Pending_Request (State)
+          and then Pending_Request'Result.Command >= 4
+        then Current_Phase (State) = Share_Connected
+          and then Pending_Request'Result.Tree_Id = Current_Tree_Id (State));
    function Pending_Command
      (State : Engine_State) return SMB.Core_Wire.Command_Code
    with Ghost;
@@ -320,7 +437,9 @@ is
       Expected : Request_Expectation) return Boolean
    with Post =>
      (if Pending_Request_Matches'Result then
-        Pending_Command (State) = Expected.Command
+        Has_Pending_Request (State)
+        and then Pending_Request (State) = Expected
+        and then Pending_Command (State) = Expected.Command
         and then Pending_Response_Is_Signed (State) = Expected.Signed);
    function Create_Receipt_Matches_File_Id
      (State : Engine_State;
@@ -620,6 +739,11 @@ is
           and Is_Encrypting (State) = Has_Cipher_Keys (State)'Old
         else State = State'Old and Status = SMB.Invalid_State_Status);
 
+   --  The share that a TREE_CONNECT brought is connected from now on, and it
+   --  is the current one. If it has got the TreeId of another share, the
+   --  server has ended that one, which is then gone with its files. The
+   --  ticket is the MessageId of the next request, so a later share gets a
+   --  higher one.
    procedure Mark_Share_Connected
      (State : in out Engine_State;
       Tree_Id : SMB.DWord;
@@ -653,12 +777,74 @@ is
           and Current_Session_Id (State) = Current_Session_Id (State)'Old
           and Current_Signing_Key (State) = Current_Signing_Key (State)'Old
           and Has_Signing_Key (State) = Has_Signing_Key (State)'Old
-          and Handle_Table_Equivalent (State'Old, State)
+          and Is_Encrypting (State) = Is_Encrypting (State)'Old
           and Current_Tree_Id (State) = Tree_Id
+          and Current_Share (State).Ticket = Next_Request_Id (State)
+          and Is_Share_Added (State'Old, State)
+          and Can_Open_Files (State) =
+            (Current_Response_Info (State)'Old.Is_Disk
+             and then
+               (if Current_Response_Info (State)'Old.Encrypt_Data
+                then Is_Encrypting (State)))
           and Current_Max_Read (State) = Current_Max_Read (State)'Old
           and Current_Max_Write (State) = Current_Max_Write (State)'Old
           and not Has_Validated_Response (State)
           and not Has_Pending_Request (State)
+        else State = State'Old);
+
+   --  After differs from Before at most in which share is the current one.
+   function Only_Share_Selected (Before, After : Engine_State) return Boolean
+   with Ghost;
+
+   --  Makes Share the current one.
+   procedure Select_Share
+     (State : in out Engine_State;
+      Share : Share_Token;
+      Status : out SMB.Core_Status)
+   with
+     Post =>
+       Status =
+         (if not Is_Busy (State)'Old and then Is_Connected (State'Old, Share)
+          then SMB.Ok else SMB.Invalid_State_Status)
+       and then
+       (if Status = SMB.Ok then
+          Current_Phase (State) = Share_Connected
+          and then Current_Share (State) = Share
+          and then Only_Share_Selected (State'Old, State)
+        else State = State'Old);
+
+   --  Makes the share of this file the current one.
+   procedure Select_Share_Of
+     (State : in out Engine_State;
+      Token : Handle_Token;
+      Status : out SMB.Core_Status)
+   with
+     Post =>
+       Status =
+         (if Is_Busy (State)'Old then SMB.Invalid_State_Status
+          elsif Is_Open (State'Old, Token) then SMB.Ok
+          else SMB.Invalid_Handle_Status)
+       and then
+       (if Status = SMB.Ok then
+          Valid_Handle (State, Token, False, False)
+          and then Only_Share_Selected (State'Old, State)
+        else State = State'Old);
+
+   --  Makes no share the current one, as a TREE_CONNECT needs it.
+   procedure Leave_Share
+     (State : in out Engine_State;
+      Status : out SMB.Core_Status)
+   with
+     Post =>
+       Status =
+         (if not Is_Busy (State)'Old
+            and then Current_Phase (State)'Old in
+              Authenticated | Share_Connected
+          then SMB.Ok else SMB.Invalid_State_Status)
+       and then
+       (if Status = SMB.Ok then
+          Current_Phase (State) = Authenticated
+          and then Only_Share_Selected (State'Old, State)
         else State = State'Old);
 
    --  Request_Signed is True for the commands of a session. The request is
@@ -667,7 +853,8 @@ is
    --  as in the Linux and Samba clients. Expected.Request_Signed says which.
    --  A request that is not signed for that reason must go out through
    --  Seal_Request. While requests are in flight, only a READ or WRITE can
-   --  begin, and only if there is room to park it.
+   --  begin, and only if there is room to park it. A TREE_CONNECT can begin
+   --  only if there is room for another share.
    procedure Begin_Request
      (State : in out Engine_State;
       Command : SMB.Core_Wire.Command_Code;
@@ -703,6 +890,9 @@ is
           Has_Pending_Request (State)
           and (if Has_Requests_In_Flight (State)
                then Command = 8 or else Command = 9)
+          and (if Command > 4 then Can_Open_Files (State))
+          and (if Command = 6
+               then Valid_Handle (State, Close_Token, False, False))
           and not Holds_Decrypted_Response (State)
           and Next_Request_Id (State)'Old < SMB.QWord'Last
           and Expected.Credit_Charge =
@@ -1054,14 +1244,14 @@ is
           not Has_Pending_Request (State)
           and then Current_Async_Id (State) = 0
           and then
+            --  Whatever the server answers to a TREE_DISCONNECT, the share is
+            --  gone with its files.
             (if Pending_Command (State)'Old = 4
-               and then Nt_Status = SMB.Success
              then Current_Phase (State) = Authenticated
-               and Current_Tree_Id (State) = 0
                and Current_Session_Id (State) = Current_Session_Id (State)'Old
                and Current_Signing_Key (State) = Current_Signing_Key (State)'Old
                and Has_Signing_Key (State) = Has_Signing_Key (State)'Old
-               and not Has_Open_Handles (State)
+               and Is_Share_Removed (State'Old, State)
                and not Has_Validated_Response (State)
              elsif Pending_Command (State)'Old = 2
                and then Nt_Status = SMB.Success
@@ -1116,7 +1306,13 @@ is
                   then Packet'Length >= 80
                     and then Current_Response_Info (State).Tree_Id /= 0
                     and then Current_Response_Info (State).Tree_Id =
-                      SMB.Core_Wire.Encoded_U32 (Packet, 36))
+                      SMB.Core_Wire.Encoded_U32 (Packet, 36)
+                    and then Current_Response_Info (State).Is_Disk =
+                      (Packet (Packet'First + 66) =
+                         SMB.Core_Protocol.Disk_Share)
+                    and then Current_Response_Info (State).Encrypt_Data =
+                      ((SMB.Core_Wire.Encoded_U32 (Packet, 68)
+                          and SMB.Core_Protocol.Share_Encrypt_Data) /= 0))
                and then
                  (if Pending_Command (State)'Old = 1
                     and then Nt_Status =
@@ -1480,15 +1676,25 @@ is
 
 private
 
+   type Share_Record is record
+      Active : Boolean := False;
+      Can_Open_Files : Boolean := False;
+      Tree_Id : SMB.DWord := 0;
+      Ticket : SMB.QWord := 0;
+   end record;
+
+   subtype Share_Slot is Natural range 0 .. Maximum_Shares - 1;
+   type Share_Table is array (Share_Slot) of Share_Record;
+
    type Handle_Record is record
       Active : Boolean := False;
+      Share : Share_Slot := 0;
       Ticket : SMB.QWord := 0;
       File_Id : SMB.Bytes (0 .. 15) := (others => 0);
       Access_Mode : Access_Kind := Read_Only;
       Is_Directory : Boolean := False;
    end record;
 
-   subtype Handle_Slot is Natural range 0 .. Maximum_Handles - 1;
    type Handle_Table is array (Handle_Slot)
       of Handle_Record;
 
@@ -1508,7 +1714,9 @@ private
       Next_Message_Id : SMB.QWord := 0;
       Next_Ticket : SMB.QWord := 0;
       Session_Id : SMB.QWord := 0;
-      Tree_Id : SMB.DWord := 0;
+      --  In the phase Share_Connected, the slot of the current share.
+      Share : Share_Slot := 0;
+      Shares : Share_Table;
       Max_Read : Natural := 0;
       Max_Write : Natural := 0;
       --  Credits granted and not yet spent, and SMB2_GLOBAL_CAP_LARGE_MTU.
@@ -1544,22 +1752,36 @@ private
       Receipt_Info : SMB.Core_Protocol.Response_Info;
       Handles : Handle_Table;
    end record
-   with Type_Invariant => Requests_Are_Valid (Engine_State);
+   with Type_Invariant =>
+     Requests_Are_Valid (Engine_State)
+     and then Shares_Are_Valid (Engine_State);
 
    function Has_Room (State : Engine_State) return Boolean is
      (for some Item of State.In_Flight => not Item.Active);
 
    --  The pending request can be parked. Those in flight are READs and
-   --  WRITEs. Every request has a MessageId of its own, and the next one's
-   --  is higher than all of them.
+   --  WRITEs, and no other request is pending beside them. Every request has
+   --  a MessageId of its own, and the next one's is higher than all of them.
+   --  A request for a share is for the current one.
    function Requests_Are_Valid (State : Engine_State) return Boolean is
      ((if State.Pending
        then Has_Room (State)
-         and then State.Pending_Expected.Message_Id < State.Next_Message_Id)
+         and then State.Pending_Expected.Message_Id < State.Next_Message_Id
+         and then
+           (if State.Pending_Expected.Command >= 4
+            then State.Current = Share_Connected
+              and then State.Pending_Expected.Tree_Id =
+                State.Shares (State.Share).Tree_Id)
+         and then
+           (if State.Pending_Expected.Command not in 8 | 9
+            then (for all Item of State.In_Flight => not Item.Active)))
       and then
         (for all Slot in Request_Slot =>
            (if State.In_Flight (Slot).Active then
-              State.In_Flight (Slot).Expected.Command in 8 | 9
+              State.Current = Share_Connected
+              and then State.In_Flight (Slot).Expected.Tree_Id =
+                State.Shares (State.Share).Tree_Id
+              and then State.In_Flight (Slot).Expected.Command in 8 | 9
               and then State.In_Flight (Slot).Expected.Message_Id <
                 State.Next_Message_Id
               and then
@@ -1572,6 +1794,48 @@ private
                     then State.In_Flight (Other).Expected.Message_Id /=
                       State.In_Flight (Slot).Expected.Message_Id)))));
 
+   function Has_Room_For_Share (State : Engine_State) return Boolean is
+     (for some Item of State.Shares => not Item.Active);
+
+   --  A TREE_CONNECT has begun, and its share is not in the table yet.
+   function Is_Connecting_Share (State : Engine_State) return Boolean is
+     ((State.Pending and then State.Pending_Expected.Command = 3)
+      or else (State.Receipt_Valid and then State.Receipt_Command = 3));
+
+   --  There are shares only in a session. Each has a TreeId and a ticket of
+   --  its own. The ticket is where Next_Message_Id stood when the share came
+   --  into the table. Its TREE_CONNECT had raised that, so no share has got
+   --  this ticket before. For a share to come there is a free slot. Every
+   --  open file is on one of the shares.
+   function Shares_Are_Valid (State : Engine_State) return Boolean is
+     ((if State.Current = Share_Connected
+       then State.Shares (State.Share).Active)
+      and then
+        (if Is_Connecting_Share (State)
+         then Has_Room_For_Share (State) and then State.Next_Message_Id > 0)
+      and then
+        (for all Slot in Share_Slot =>
+           (if State.Shares (Slot).Active then
+              State.Current in Authenticated | Share_Connected
+              and then State.Shares (Slot).Tree_Id /= 0
+              and then State.Shares (Slot).Ticket in
+                1 .. State.Next_Message_Id
+              and then
+                (if Is_Connecting_Share (State)
+                 then State.Shares (Slot).Ticket < State.Next_Message_Id)
+              and then
+                (for all Other in Share_Slot =>
+                   (if Other /= Slot and then State.Shares (Other).Active
+                    then State.Shares (Other).Tree_Id /=
+                        State.Shares (Slot).Tree_Id
+                      and then State.Shares (Other).Ticket /=
+                        State.Shares (Slot).Ticket))))
+      and then
+        (for all Item of State.Handles =>
+           (if Item.Active
+            then Item.Ticket /= 0
+              and then State.Shares (Item.Share).Active)));
+
    function Only_SMB3_Keys_Changed (Before, After : Engine_State) return Boolean
    is (After.Current = Before.Current
        and then After.Owner_Id = Before.Owner_Id
@@ -1579,7 +1843,8 @@ private
        and then After.Next_Message_Id = Before.Next_Message_Id
        and then After.Next_Ticket = Before.Next_Ticket
        and then After.Session_Id = Before.Session_Id
-       and then After.Tree_Id = Before.Tree_Id
+       and then After.Share = Before.Share
+       and then After.Shares = Before.Shares
        and then After.Max_Read = Before.Max_Read
        and then After.Max_Write = Before.Max_Write
        and then After.Credits = Before.Credits
@@ -1605,6 +1870,45 @@ private
        and then After.Encrypting = Before.Encrypting
        and then After.Decrypted = Before.Decrypted);
 
+   --  Every field but those that say which share is the current one.
+   function Only_Share_Selected (Before, After : Engine_State) return Boolean
+   is (After.Owner_Id = Before.Owner_Id
+       and then After.Epoch = Before.Epoch
+       and then After.Next_Message_Id = Before.Next_Message_Id
+       and then After.Next_Ticket = Before.Next_Ticket
+       and then After.Session_Id = Before.Session_Id
+       and then After.Shares = Before.Shares
+       and then After.Max_Read = Before.Max_Read
+       and then After.Max_Write = Before.Max_Write
+       and then After.Credits = Before.Credits
+       and then After.Large_MTU = Before.Large_MTU
+       and then After.Signing_Key = Before.Signing_Key
+       and then After.Has_Key = Before.Has_Key
+       and then After.SMB3_Key = Before.SMB3_Key
+       and then After.Has_SMB3_Key = Before.Has_SMB3_Key
+       and then After.Encryption_Key = Before.Encryption_Key
+       and then After.Decryption_Key = Before.Decryption_Key
+       and then After.Has_Cipher_Keys = Before.Has_Cipher_Keys
+       and then After.Encrypting = Before.Encrypting
+       and then After.Decrypted = Before.Decrypted
+       and then After.Nonce_Counter = Before.Nonce_Counter
+       and then After.Dialect = Before.Dialect
+       and then After.Cipher = Before.Cipher
+       and then After.Signing = Before.Signing
+       and then After.Preauth = Before.Preauth
+       and then After.Pending = Before.Pending
+       and then After.Pending_Async_Id = Before.Pending_Async_Id
+       and then After.Pending_Expected = Before.Pending_Expected
+       and then After.In_Flight = Before.In_Flight
+       and then After.Receipt_Valid = Before.Receipt_Valid
+       and then After.Receipt_Command = Before.Receipt_Command
+       and then After.Receipt_Status = Before.Receipt_Status
+       and then After.Receipt_Signed = Before.Receipt_Signed
+       and then After.Receipt_MIC_Valid = Before.Receipt_MIC_Valid
+       and then After.Receipt_Close_Token = Before.Receipt_Close_Token
+       and then SMB.Core_Protocol."=" (After.Receipt_Info, Before.Receipt_Info)
+       and then After.Handles = Before.Handles);
+
    --  Every field but the nonce counter.
    function Only_Nonce_Advanced (Before, After : Engine_State) return Boolean
    is (After.Current = Before.Current
@@ -1613,7 +1917,8 @@ private
        and then After.Next_Message_Id = Before.Next_Message_Id
        and then After.Next_Ticket = Before.Next_Ticket
        and then After.Session_Id = Before.Session_Id
-       and then After.Tree_Id = Before.Tree_Id
+       and then After.Share = Before.Share
+       and then After.Shares = Before.Shares
        and then After.Max_Read = Before.Max_Read
        and then After.Max_Write = Before.Max_Write
        and then After.Credits = Before.Credits
@@ -1653,7 +1958,8 @@ private
        and then After.Next_Message_Id = Before.Next_Message_Id
        and then After.Next_Ticket = Before.Next_Ticket
        and then After.Session_Id = Before.Session_Id
-       and then After.Tree_Id = Before.Tree_Id
+       and then After.Share = Before.Share
+       and then After.Shares = Before.Shares
        and then After.Max_Read = Before.Max_Read
        and then After.Max_Write = Before.Max_Write
        and then After.Credits = Before.Credits
@@ -1692,7 +1998,8 @@ private
        and then After.Next_Message_Id = Before.Next_Message_Id
        and then After.Next_Ticket = Before.Next_Ticket
        and then After.Session_Id = Before.Session_Id
-       and then After.Tree_Id = Before.Tree_Id
+       and then After.Share = Before.Share
+       and then After.Shares = Before.Shares
        and then After.Max_Read = Before.Max_Read
        and then After.Max_Write = Before.Max_Write
        and then After.Credits = Before.Credits

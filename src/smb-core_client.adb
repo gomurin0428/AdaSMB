@@ -2111,6 +2111,7 @@ is
       Field_Status : SMB.Core_Status;
       Key : SMB.Bytes (0 .. 15);
       Required : constant Natural := Header_Length + 24;
+      Before_Begin : constant SMB.Engine.Engine_State := State with Ghost;
    begin
       Clear_Output (Output);
       Used := 0;
@@ -2144,6 +2145,9 @@ is
            (Value, State, SMB.Invalid_State_Status, Status);
          return;
       end if;
+      pragma Assert
+        (SMB.Engine.Handle_Matches_In_States
+           (Before_Begin, State, Token, File_Id, Access_Mode, Is_Directory));
       Value.Kind := Close_Operation;
       Value.Stage := Prepared;
       Value.Owner := SMB.Engine.Current_Owner_Id (State);

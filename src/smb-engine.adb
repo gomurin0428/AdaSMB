@@ -4,6 +4,11 @@ package body SMB.Engine
 is
    use type SMB.Core_Protocol.Response_Info;
 
+   --  The loops here look for a place in a table, and their invariants are
+   --  for the proof. At run time each step would go through the table again.
+   --  With 256 files that was nearly all the work of a CLOSE.
+   pragma Assertion_Policy (Loop_Invariant => Ignore);
+
    Next_Owner_Id : SMB.QWord := 0;
 
    function Last_Allocated_Owner_Id return SMB.QWord is (Next_Owner_Id);
@@ -109,7 +114,8 @@ is
       State.Next_Message_Id := 0;
       State.Next_Ticket := 0;
       State.Session_Id := 0;
-      State.Tree_Id := 0;
+      State.Share := 0;
+      State.Shares := (others => <>);
       State.Max_Read := 0;
       State.Max_Write := 0;
       State.Credits := 0;
@@ -285,10 +291,60 @@ is
       Status := SMB.Ok;
    end Mark_Authenticated;
 
+   --  Removes the share with Tree_Id, if there is one, and its files.
+   procedure Drop_Share
+     (Shares : in out Share_Table;
+      Files : in out Handle_Table;
+      Tree_Id : SMB.DWord)
+   with
+     Pre =>
+       (for all File of Files =>
+          (if File.Active then Shares (File.Share).Active)),
+     Post =>
+       (for all Slot in Share_Slot =>
+          (if Shares'Old (Slot).Active
+             and then Shares'Old (Slot).Tree_Id /= Tree_Id
+           then Shares (Slot) = Shares'Old (Slot)
+           else not Shares (Slot).Active))
+       and then
+         (for all Slot in Handle_Slot =>
+            (if Files'Old (Slot).Active
+               and then Shares'Old (Files'Old (Slot).Share).Tree_Id /= Tree_Id
+             then Files (Slot) = Files'Old (Slot)
+             else not Files (Slot).Active))
+   is
+   begin
+      for Slot in Handle_Slot loop
+         if Shares (Files (Slot).Share).Tree_Id = Tree_Id then
+            Files (Slot) := (others => <>);
+         end if;
+         pragma Loop_Invariant
+           (for all Seen in Handle_Slot =>
+              (if Seen <= Slot
+                 and then Shares (Files'Loop_Entry (Seen).Share).Tree_Id =
+                   Tree_Id
+               then not Files (Seen).Active
+               else Files (Seen) = Files'Loop_Entry (Seen)));
+      end loop;
+      for Slot in Share_Slot loop
+         if Shares (Slot).Tree_Id = Tree_Id then
+            Shares (Slot) := (others => <>);
+         end if;
+         pragma Loop_Invariant
+           (for all Seen in Share_Slot =>
+              (if Seen <= Slot
+                 and then Shares'Loop_Entry (Seen).Tree_Id = Tree_Id
+               then not Shares (Seen).Active
+               else Shares (Seen) = Shares'Loop_Entry (Seen)));
+      end loop;
+   end Drop_Share;
+
    procedure Mark_Share_Connected
      (State : in out Engine_State;
       Tree_Id : SMB.DWord;
-      Status : out SMB.Core_Status) is
+      Status : out SMB.Core_Status)
+   is
+      Slot : Share_Slot := Share_Slot'First;
    begin
       --  A receipt of another command or phase fails the command and status
       --  checks as well.
@@ -304,11 +360,97 @@ is
          Status := SMB.Invalid_State_Status;
          return;
       end if;
-      State.Tree_Id := Tree_Id;
+      Drop_Share (State.Shares, State.Handles, Tree_Id);
+      --  Begin_Request has made sure that there is a free slot.
+      while State.Shares (Slot).Active loop
+         pragma Loop_Invariant
+           (for all Taken in Share_Slot'First .. Slot =>
+              State.Shares (Taken).Active);
+         pragma Loop_Variant (Increases => Slot);
+         Slot := Slot + 1;
+      end loop;
+      State.Shares (Slot) :=
+        (Active => True,
+         Can_Open_Files =>
+           State.Receipt_Info.Is_Disk
+           and then
+             (State.Encrypting or else not State.Receipt_Info.Encrypt_Data),
+         Tree_Id => Tree_Id,
+         Ticket => State.Next_Message_Id);
+      State.Share := Slot;
       State.Current := Share_Connected;
       State.Receipt_Valid := False;
       Status := SMB.Ok;
    end Mark_Share_Connected;
+
+   procedure Select_Share
+     (State : in out Engine_State;
+      Share : Share_Token;
+      Status : out SMB.Core_Status) is
+   begin
+      if not Is_Busy (State)
+        and then Share.Owner = State.Owner_Id
+        and then Share.Epoch = State.Epoch
+      then
+         for Slot in Share_Slot loop
+            if State.Shares (Slot).Active
+              and then State.Shares (Slot).Ticket = Share.Ticket
+            then
+               State.Share := Slot;
+               State.Current := Share_Connected;
+               Status := SMB.Ok;
+               return;
+            end if;
+            pragma Loop_Invariant
+              (for all Seen in Share_Slot'First .. Slot =>
+                 not State.Shares (Seen).Active
+                 or else State.Shares (Seen).Ticket /= Share.Ticket);
+         end loop;
+      end if;
+      Status := SMB.Invalid_State_Status;
+   end Select_Share;
+
+   procedure Select_Share_Of
+     (State : in out Engine_State;
+      Token : Handle_Token;
+      Status : out SMB.Core_Status) is
+   begin
+      if Is_Busy (State) then
+         Status := SMB.Invalid_State_Status;
+         return;
+      end if;
+      if Token.Owner = State.Owner_Id and then Token.Epoch = State.Epoch then
+         for Slot in Handle_Slot loop
+            if State.Handles (Slot).Active
+              and then State.Handles (Slot).Ticket = Token.Ticket
+            then
+               State.Share := State.Handles (Slot).Share;
+               State.Current := Share_Connected;
+               Status := SMB.Ok;
+               return;
+            end if;
+            pragma Loop_Invariant
+              (for all Seen in Handle_Slot'First .. Slot =>
+                 not State.Handles (Seen).Active
+                 or else State.Handles (Seen).Ticket /= Token.Ticket);
+         end loop;
+      end if;
+      Status := SMB.Invalid_Handle_Status;
+   end Select_Share_Of;
+
+   procedure Leave_Share
+     (State : in out Engine_State;
+      Status : out SMB.Core_Status) is
+   begin
+      if Is_Busy (State)
+        or else State.Current not in Authenticated | Share_Connected
+      then
+         Status := SMB.Invalid_State_Status;
+      else
+         State.Current := Authenticated;
+         Status := SMB.Ok;
+      end if;
+   end Leave_Share;
 
    procedure Begin_Request
      (State : in out Engine_State;
@@ -355,6 +497,9 @@ is
          then
             Status := SMB.Invalid_State_Status;
             return;
+         elsif not Has_Room_For_Share (State) then
+            Status := SMB.Resource_Limit;
+            return;
          end if;
       elsif Command = 4 or else Command = 5 or else Command = 6
         or else Command = 8 or else Command = 9
@@ -362,6 +507,9 @@ is
       then
          if State.Current /= Share_Connected
            or else not Request_Signed or else not Response_Signed
+           or else
+             (Command /= 4
+              and then not State.Shares (State.Share).Can_Open_Files)
          then
             Status := SMB.Invalid_State_Status;
             return;
@@ -393,9 +541,15 @@ is
                return;
             end if;
             for Item of State.Handles loop
-               if Item.Active and then Item.Ticket = Close_Token.Ticket then
+               if Item.Active
+                 and then Item.Ticket = Close_Token.Ticket
+                 and then Item.Share = State.Share
+               then
                   Close_Found := True;
                end if;
+               pragma Loop_Invariant
+                 (if Close_Found
+                  then Valid_Handle (State, Close_Token, False, False));
             end loop;
             if not Close_Found then
                Status := SMB.Invalid_Handle_Status;
@@ -460,9 +614,7 @@ is
       Expected :=
         (Command => Command,
          Message_Id => Message_Id,
-         Tree_Id =>
-           (if Command = 0 or else Command = 2 or else Command = 3
-            then 0 else State.Tree_Id),
+         Tree_Id => (if Command = 2 then 0 else Current_Tree_Id (State)),
          Session_Id => State.Session_Id,
          Match_Tree => Tree_Match,
          Match_Session => Session_Match,
@@ -563,7 +715,8 @@ is
       State.Pending_Async_Id := 0;
       State.In_Flight := (others => <>);
       State.Session_Id := 0;
-      State.Tree_Id := 0;
+      State.Share := 0;
+      State.Shares := (others => <>);
       State.Signing_Key := (others => 0);
       State.Has_Key := False;
       State.SMB3_Key := (others => 0);
@@ -889,11 +1042,13 @@ is
          Status := Parse_Status;
          return;
       end if;
-      --  A session or share that the server encrypts needs a cipher; with
-      --  one, every request after authentication is encrypted anyway.
-      --  Windows sets the session flag in the challenge response already,
-      --  before the keys exist, so the test is on the cipher, not the keys.
-      if Parsed.Encrypt_Data
+      --  A session that the server encrypts needs a cipher; with one, every
+      --  request after authentication is encrypted anyway. Windows sets the
+      --  session flag in the challenge response already, before the keys
+      --  exist, so the test is on the cipher, not the keys. A share that it
+      --  encrypts is for Mark_Share_Connected to judge.
+      if State.Pending_Expected.Command = 1
+        and then Parsed.Encrypt_Data
         and then State.Cipher = SMB.Core_Negotiate.No_Cipher
       then
          Invalidate (State, Ignore_Status);
@@ -1021,12 +1176,10 @@ is
              (Packet, State.Receipt_Info,
               SMB.Core_NTLM.Mechanism_List_MIC
                 (SMB.Crypto.Digest_128 (State.Signing_Key), True)));
-      if Nt_Status = SMB.Success
-        and then State.Receipt_Command = 4
-      then
+      if State.Receipt_Command = 4 then
          pragma Assert (Initial_Command /= 1);
-         State.Handles := (others => <>);
-         State.Tree_Id := 0;
+         Drop_Share
+           (State.Shares, State.Handles, State.Shares (State.Share).Tree_Id);
          State.Current := Authenticated;
          State.Receipt_Valid := False;
          --  Nothing reads the receipt fields once Receipt_Valid is False.
@@ -1277,6 +1430,7 @@ is
       end if;
       State.Next_Ticket := State.Next_Ticket + 1;
       State.Handles (Slot).Active := True;
+      State.Handles (Slot).Share := State.Share;
       State.Handles (Slot).Ticket := State.Next_Ticket;
       for Index in 0 .. 15 loop
          State.Handles (Slot).File_Id (Index) := File_Id (File_Id'First + Index);
@@ -1318,6 +1472,7 @@ is
       for Index in State.Handles'Range loop
          if State.Handles (Index).Active
            and then State.Handles (Index).Ticket = Token.Ticket
+           and then State.Handles (Index).Share = State.Share
          then
             if (Need_Read
                 and then State.Handles (Index).Access_Mode = Write_Only)
@@ -1337,6 +1492,7 @@ is
            (for all J in State.Handles'First .. Index =>
               not (State.Handles (J).Active
                    and then State.Handles (J).Ticket = Token.Ticket
+                   and then State.Handles (J).Share = State.Share
                    and then (not Need_Read
                              or else State.Handles (J).Access_Mode /=
                                Write_Only)
@@ -1379,6 +1535,7 @@ is
       for Index in State.Handles'Range loop
          if State.Handles (Index).Active
            and then State.Handles (Index).Ticket = Token.Ticket
+           and then State.Handles (Index).Share = State.Share
          then
             Found := True;
          end if;
@@ -1401,6 +1558,11 @@ is
          pragma Loop_Invariant (Found);
          pragma Loop_Invariant
            (Other_Handles_Preserved (State'Loop_Entry, State, Token.Ticket));
+         pragma Loop_Invariant
+           (for all File of State.Handles =>
+              (if File.Active
+               then File.Ticket /= 0
+                 and then State.Shares (File.Share).Active));
          pragma Loop_Invariant
            (for all J in State.Handles'First .. Index =>
              not State.Handles (J).Active
@@ -1437,8 +1599,38 @@ is
      (State.Current);
    function Current_Session_Id (State : Engine_State) return SMB.QWord is
      (State.Session_Id);
+   function Current_Share (State : Engine_State) return Share_Token is
+     (if State.Current = Share_Connected
+      then (Owner => State.Owner_Id,
+            Epoch => State.Epoch,
+            Ticket => State.Shares (State.Share).Ticket)
+      else (others => 0));
    function Current_Tree_Id (State : Engine_State) return SMB.DWord is
-     (State.Tree_Id);
+     (if State.Current = Share_Connected
+      then State.Shares (State.Share).Tree_Id else 0);
+   function Is_Connected
+     (State : Engine_State; Share : Share_Token) return Boolean is
+     (Share.Owner = State.Owner_Id
+      and then Share.Epoch = State.Epoch
+      and then
+        (for some Item of State.Shares =>
+           Item.Active and then Item.Ticket = Share.Ticket));
+   function Has_Tree_Id
+     (State : Engine_State; Tree_Id : SMB.DWord) return Boolean is
+     (for some Item of State.Shares =>
+        Item.Active and then Item.Tree_Id = Tree_Id);
+   function Can_Open_Files (State : Engine_State) return Boolean is
+     (State.Current = Share_Connected
+      and then State.Shares (State.Share).Can_Open_Files);
+   function Open_File_At
+     (State : Engine_State; Slot : Handle_Slot) return Handle_Token is
+     (if State.Current = Share_Connected
+        and then State.Handles (Slot).Active
+        and then State.Handles (Slot).Share = State.Share
+      then (Owner => State.Owner_Id,
+            Epoch => State.Epoch,
+            Ticket => State.Handles (Slot).Ticket)
+      else (others => 0));
    function Current_Max_Read (State : Engine_State) return Natural is
      (State.Max_Read);
    function Has_Large_MTU (State : Engine_State) return Boolean is
@@ -1538,6 +1730,28 @@ is
    function Current_Epoch (State : Engine_State) return SMB.QWord is
      (State.Epoch);
 
+   function Is_Open
+     (State : Engine_State; Token : Handle_Token) return Boolean is
+     (Token.Owner = State.Owner_Id
+      and then Token.Epoch = State.Epoch
+      and then
+        (for some File of State.Handles =>
+           File.Active and then File.Ticket = Token.Ticket));
+
+   function Is_Open_On
+     (State : Engine_State;
+      Token : Handle_Token;
+      Share : Share_Token) return Boolean is
+     (Token.Owner = State.Owner_Id
+      and then Token.Epoch = State.Epoch
+      and then Share.Owner = State.Owner_Id
+      and then Share.Epoch = State.Epoch
+      and then
+        (for some File of State.Handles =>
+           File.Active
+           and then File.Ticket = Token.Ticket
+           and then State.Shares (File.Share).Ticket = Share.Ticket));
+
    function Valid_Handle
      (State : Engine_State;
       Token : Handle_Token;
@@ -1550,6 +1764,7 @@ is
       and then (for some Index in State.Handles'Range =>
         State.Handles (Index).Active
         and then State.Handles (Index).Ticket = Token.Ticket
+        and then State.Handles (Index).Share = State.Share
         and then (not Need_Read
                   or else State.Handles (Index).Access_Mode /= Write_Only)
         and then (not Need_Write
@@ -1569,6 +1784,7 @@ is
       and then (for some Index in State.Handles'Range =>
         State.Handles (Index).Active
         and then State.Handles (Index).Ticket = Token.Ticket
+        and then State.Handles (Index).Share = State.Share
         and then State.Handles (Index).Access_Mode = Access_Mode
         and then State.Handles (Index).Is_Directory = Is_Directory
         and then (for all Byte_Index in 0 .. 15 =>
@@ -1577,7 +1793,9 @@ is
 
    function Handle_Table_Equivalent
      (Left, Right : Engine_State) return Boolean is
-     (Left.Handles = Right.Handles);
+     (Left.Share = Right.Share
+      and then Left.Shares = Right.Shares
+      and then Left.Handles = Right.Handles);
 
    function Is_In_Flight
      (State : Engine_State; Message_Id : SMB.QWord) return Boolean is
@@ -1613,16 +1831,54 @@ is
      (Left.Current = Right.Current
       and then Left.Owner_Id = Right.Owner_Id
       and then Left.Epoch = Right.Epoch
+      and then Left.Share = Right.Share
+      and then Left.Shares = Right.Shares
       and then (for all Index in Left.Handles'Range =>
         (if Left.Handles (Index).Active
            and then Left.Handles (Index).Ticket /= Except_Ticket
          then Left.Handles (Index) = Right.Handles (Index))));
 
-   procedure Lemma_Handle_Table_Transitive
-     (First, Middle, Last : Engine_State) is
+   function Other_Shares_Preserved
+     (Left, Right : Engine_State; Except : SMB.DWord) return Boolean is
+     (Left.Owner_Id = Right.Owner_Id
+      and then Left.Epoch = Right.Epoch
+      and then
+        (for all Slot in Share_Slot =>
+           (if (Left.Shares (Slot).Active
+                and then Left.Shares (Slot).Tree_Id /= Except)
+              or else
+                (Right.Shares (Slot).Active
+                 and then Right.Shares (Slot).Tree_Id /= Except)
+            then Left.Shares (Slot) = Right.Shares (Slot)))
+      and then
+        (for all Slot in Handle_Slot =>
+           (if (Left.Handles (Slot).Active
+                and then Left.Shares (Left.Handles (Slot).Share).Tree_Id /=
+                  Except)
+              or else
+                (Right.Handles (Slot).Active
+                 and then Right.Shares (Right.Handles (Slot).Share).Tree_Id /=
+                   Except)
+            then Left.Handles (Slot) = Right.Handles (Slot))));
+
+   procedure Lemma_File_Has_Slot
+     (State : Engine_State; Token : Handle_Token) is
    begin
-      null;
-   end Lemma_Handle_Table_Transitive;
+      for Slot in Handle_Slot loop
+         if State.Handles (Slot).Active
+           and then State.Handles (Slot).Ticket = Token.Ticket
+           and then State.Handles (Slot).Share = State.Share
+         then
+            pragma Assert (Open_File_At (State, Slot) = Token);
+            return;
+         end if;
+         pragma Loop_Invariant
+           (for all Seen in Handle_Slot'First .. Slot =>
+              not (State.Handles (Seen).Active
+                   and then State.Handles (Seen).Ticket = Token.Ticket
+                   and then State.Handles (Seen).Share = State.Share));
+      end loop;
+   end Lemma_File_Has_Slot;
 
    function Connection_Context_Equivalent
      (Left, Right : Engine_State) return Boolean is
@@ -1630,7 +1886,8 @@ is
       and then Left.Owner_Id = Right.Owner_Id
       and then Left.Epoch = Right.Epoch
       and then Left.Session_Id = Right.Session_Id
-      and then Left.Tree_Id = Right.Tree_Id
+      and then Left.Share = Right.Share
+      and then Left.Shares = Right.Shares
       and then Left.Max_Read = Right.Max_Read
       and then Left.Max_Write = Right.Max_Write
       and then Left.Has_Key = Right.Has_Key
@@ -1646,7 +1903,8 @@ is
       and then Left.Next_Message_Id = Right.Next_Message_Id
       and then Left.Next_Ticket = Right.Next_Ticket
       and then Left.Session_Id = Right.Session_Id
-      and then Left.Tree_Id = Right.Tree_Id
+      and then Left.Share = Right.Share
+      and then Left.Shares = Right.Shares
       and then Left.Max_Read = Right.Max_Read
       and then Left.Max_Write = Right.Max_Write
       and then Left.Signing_Key = Right.Signing_Key
@@ -1668,6 +1926,11 @@ is
    begin
       null;
    end Lemma_Connection_Context_Transitive;
+
+   procedure Lemma_Share_Added (First, Middle, Last : Engine_State) is
+   begin
+      null;
+   end Lemma_Share_Added;
 
    function Handle_Matches_In_States
      (Before, After : Engine_State;

@@ -88,14 +88,18 @@ package Engine_Fixtures is
       Last : Natural;
       Structure : SMB.Word;
       Body_Bytes : SMB.Bytes := (1 .. 0 => 0);
-      Session : SMB.QWord := Session_Id) return SMB.Bytes;
+      Session : SMB.QWord := Session_Id;
+      Tree : SMB.DWord := Tree_Id) return SMB.Bytes;
 
-   --  CREATE File_Id and register it, in any of these sessions.
+   --  CREATE a file with this FileId and register it, in any of these
+   --  sessions, on the current share.
    procedure Open_Handle
      (State : in out SMB.Engine.Engine_State;
       Token : out SMB.Engine.Handle_Token;
       Access_Mode : SMB.Engine.Access_Kind := SMB.Engine.Read_Only;
-      Directory : Boolean := False);
+      Directory : Boolean := False;
+      Id : SMB.Bytes := File_Id)
+   with Pre => Id'Length = 16;
 
    procedure Close_Open_Handle
      (State : in out SMB.Engine.Engine_State;
