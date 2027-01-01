@@ -113,7 +113,7 @@ sessions, file I/O and directory operations.
 * `Read` and `Write` send up to 7.5 MiB, in at most 32 requests, before the
   first answer has come. That makes large transfers faster, most of all over a
   line with a long round trip, but only if a call has enough to send: give it
-  about 8 MiB at a time. `Write` and the procedure `Read` take data of any
+  8 MiB or more at a time. `Write` and the procedure `Read` take data of any
   length, the function `Read` at most 1 MiB.
 * A `Write` that fails may have written any part of its data, also parts that
   lie behind a missing one. To go on after an error, start again at the

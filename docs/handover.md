@@ -921,13 +921,54 @@ Phase 6 of [pipelining-design.md](pipelining-design.md), the last one.
 * In CI the client has 16 credits in these two runs and 551 in all others,
   where the server has its defaults, 512 to 8,192. With Samba 4.19.5 it has
   577. That is more than 128 because each request in flight asks for what is
-  lacking when it is sent, as if it were the only one.
+       lacking when it is sent, as if it were the only one.
 * Of the real servers only Samba is tried with SMB 3.1.1 without encryption.
   With its default settings a Windows server chooses a cipher whenever the
   client offers one.
 * Tried by hand with Samba 4.19.5, as with the prototype: at most 40 and 16
   credits, requests of 64 KiB (`smb2 max read` and `smb2 max write`), and no
   multi-credit requests (port 139).
+* The speed in MB/s, of 0.6.0 with calls of 960 KiB and of the library now with
+  calls of 8 MiB:
+
+  | Line | Session | WRITE, 0.6.0 | WRITE, now | READ, 0.6.0 | READ, now |
+  | --- | --- | --- | --- | --- | --- |
+  | none, the server in the same container | encrypted | 95 | 113 | 112 | 116 |
+  | none, the server in the same container | signed | 47 | 51 | 49 | 52 |
+  | 1 Gbit/s, round trip 0.5 ms | encrypted | 52 | 95 | 55 | 99 |
+  | 1 Gbit/s, round trip 0.5 ms | signed | 33 | 48 | 34 | 47 |
+  | 1 Gbit/s, round trip 20 ms | encrypted | 24 | 67 | 25 | 68 |
+  | 1 Gbit/s, round trip 20 ms | signed | 19 | 41 | 19 | 40 |
+  | 100 Mbit/s, round trip 10 ms | encrypted | 9 | 11 | 9 | 11 |
+  | 100 Mbit/s, round trip 10 ms | signed | 8 | 11 | 9 | 11 |
+  | Wi-Fi, from a Mac mini (M4) | encrypted | 23 | 44.5 | 16 | 25 |
+  | Wi-Fi, from a Mac mini (M4) | signed | 18 | 35 | 13 | 24 |
+
+  The server was Samba 4.19.5 in a container on a PC (Core i7-13700K). All runs
+  but those over Wi-Fi were in that container, over lines simulated between two
+  network namespaces or none at all, and GNAT Commons 27.0 had built both
+  versions there as `smb.gpr` does. Those numbers are medians of five, without
+  a line of three. Each pair ran in turn while the PC was less than 60 % busy.
+  On the Mac GNAT 16.1 had built both, and the numbers are medians of five or
+  six. The Wi-Fi went through an SSH tunnel, which carries 47 MB/s to the PC
+  and 25 MB/s from it without SMB.
+* So an encrypted transfer takes more than 80 % of what a line of 1 Gbit/s
+  carries (117 MB/s) if the round trip is short, nearly 60 % with one of 20 ms,
+  and almost all that the tunnel lets through. In a signed session AES-CMAC
+  sets the limit, about 50 MB/s on the PC.
+* A longer call gets closer to the line, because each call waits for its last
+  answers before the next one begins. An encrypted session over the line with
+  20 ms, in MB/s:
+
+  | Call | 1 MiB | 2 MiB | 4 MiB | 8 MiB | 16 MiB | 32 MiB | 64 MiB |
+  | --- | --- | --- | --- | --- | --- | --- | --- |
+  | WRITE | 26 | 41 | 56 | 74 | 85 | 90 | 95 |
+  | READ | 26 | 41 | 57 | 76 | 88 | 97 | 100 |
+
+* Runs through the tunnel can stop. Three of 30 did, each in the READs of the
+  library now, and each time the tunnel's own TCP connection was dead. The
+  library is not the cause: plain data without SMB, 64 MiB to the PC and then
+  64 MiB from it over the same connection, stopped in three of 30 runs.
 
 ## SMB 3.1.1 negotiate contexts (#120)
 

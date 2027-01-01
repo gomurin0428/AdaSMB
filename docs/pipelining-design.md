@@ -133,7 +133,8 @@ call hung.
   between 46 and 97 MB/s there. These are single measurements.
 * Two of 16 runs through the SSH tunnel stopped, one with the prototype and one
   with the released code. In the first the data was stuck inside the tunnel.
-  The second was not examined.
+  The second was not examined. Later the tunnel also stopped without SMB, see
+  [handover.md](handover.md).
 * **Not checked**: SMB 3.1.1 without encryption on Windows, Windows Server,
   other vendors' servers, a real line of 1 Gbit/s or more.
 
