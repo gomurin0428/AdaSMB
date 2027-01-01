@@ -442,7 +442,7 @@ remain trusted.
 | Package | Subprograms | Trusted responsibility |
 | --- | --- | --- |
 | `SMB.Transport` | `Wait_For`, `Read_Exact`, `Write_Exact`, `Connect`, `Send_Frame`, `Receive_Frame`, `Close`, `Is_Open` | GNAT sockets/selectors, nonblocking I/O, deadlines, allocation/initialization, slice dispatch, retry and exception cleanup. Native frame copying and progress use `Core_Transport`; frame type/length use `Core_Framing`. DNS resolution is outside the deadline. |
-| `SMB.Heap_Owner` | `Release`, `Finalize` | Frees the heap buffers and coordinators of `SMB.Client` and `SMB.Transport` when their subprogram is left, also by an exception, and erases authentication requests and the state of a Kerberos logon first. Frees the engine's state with its `Connection`, whose `Finalize` has ended the session by then. Ada finalization and deallocation are trusted. |
+| `SMB.Heap_Owner` | `Release`, `Finalize` | Frees the heap buffers and coordinators of `SMB.Client` and `SMB.Transport` when their subprogram is left, also by an exception, and the engine's state with its `Connection`. Erases authentication requests, the state of a Kerberos logon and the engine's state first. Ada finalization and deallocation are trusted. |
 | `SMB.Clock` | `Current_Filetime` | OS calendar retrieval/UTC splitting, core dispatch and exception translation; date/seconds/subseconds arithmetic uses `Core_Clock` |
 | `SMB.NTLM` | `Negotiate_Token`, `Authenticate` | Allocation, `Core_Auth` dispatch and exceptions |
 | `SMB.Text` | `Check`, `Output_Capacity`, `To_UTF16LE`, `From_UTF16LE`, `NTLM_Username` | Public input-limit checks before multiplication/allocation, allocation/exception adapters to `Core_Text` |

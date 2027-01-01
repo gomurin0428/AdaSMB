@@ -155,7 +155,7 @@ PROVED_SOURCES = set(re.findall(
     re.search(r"for Source_Files use\s*\((.*?)\);", PROOF_PROJECT, re.S).group(1)))
 for path in SOURCES:
     if path.name not in PROVED_SOURCES and re.search(
-            r"\b(Post(?:'Class)?\s*=>|Refined_Post|Contract_Cases|Type_Invariant"
+            r"\b(Post(?:'Class)?\s*=>|Refined_Post|Contract_Cases|(?:Type_)?Invariant"
             r"|pragma\s+Postcondition)",
             without_comments(path.read_text(encoding="utf-8")), re.IGNORECASE):
         raise SystemExit("postcondition or type invariant in a unit GNATprove "

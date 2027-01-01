@@ -783,8 +783,9 @@ request asks for.
 ## Requests in flight in the engine (#202)
 
 Phase 3 of [pipelining-design.md](pipelining-design.md). `SMB.Engine` can keep
-several requests that wait for their answers. Nothing uses it yet, so programs
-see no difference.
+several requests that wait for their answers. Nothing uses it yet. One thing is
+different for programs: a `Connection` now takes about 13 KiB from the heap when
+it is created.
 
 * The engine still has its one pending request, and a new table for up to 32
   that have been sent. `Park_Request` moves the pending READ or WRITE there.
@@ -819,6 +820,15 @@ see no difference.
   the engine's state on the heap now, held by an `SMB.Heap_Owner`.
   `make stack-check` compiles a program that keeps such results
   (`tests/result_caller.adb`) and accepts only frames of a fixed size.
+* If the heap has no room for that state, creating the `Connection` raises
+  `Storage_Error`. GNAT may still finalize the object then, so the state is the
+  last component, and `Initialize` allocates it. With an allocator in the
+  component's default expression, `Finalize` freed a pointer that had never been
+  set.
+* After its own finalization a `Connection` has no state any more. An object
+  that is finalized later may still call `Disconnect` and the functions that only
+  ask something of the connection, such as `Is_Connected`. Everything else raises
+  `Constraint_Error` then.
 * Tests: `tests/in_flight_tests.adb` (`test_suite in-flight`).
 
 ## SMB 3.1.1 negotiate contexts (#120)

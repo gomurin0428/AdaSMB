@@ -4854,7 +4854,7 @@ that calls what changed, with nothing justified and no `pragma Assume`: the
 `SMB.Core_Logon`, `SMB.Core_Request`, `SMB.Core_Query`, `SMB.Core_Resize` and
 `SMB.Core_Client`.
 
-`In_Flight_Tests` (1,990 checks) answers four READs and WRITEs in every
+`In_Flight_Tests` (5,835 checks) answers four READs and WRITEs in every
 order, with a second answer to each. It also tries answers with another
 request's MessageId or AsyncId, or with one that nobody waits for; interim
 responses to all requests, twice; answers that leave no credits; 32 requests and

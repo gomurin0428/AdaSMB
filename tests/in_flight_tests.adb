@@ -614,11 +614,15 @@ package body In_Flight_Tests is
          end;
       end loop;
       --  One that waits alone is in flight, wherever the table has it.
-      State := Full;
-      for Index in Items'First .. Items'Last - 1 loop
-         Take_Answer (State, Items (Index));
+      for Alone in Items'Range loop
+         State := Full;
+         for Index in Items'Range loop
+            if Index /= Alone then
+               Take_Answer (State, Items (Index));
+            end if;
+         end loop;
          Check (SMB.Engine.Has_Requests_In_Flight (State),
-                "requests that still wait after answer" & Index'Image);
+                "only request" & Alone'Image & " waits");
       end loop;
       --  When all have been answered, everything else can begin again.
       State := Full;

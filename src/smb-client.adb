@@ -61,6 +61,19 @@ package body SMB.Client is
       pragma Inspection_Point (Item);  --  or -O2 may drop the wipe
    end Erase;
 
+   procedure Erase (State : in out SMB.Engine.Engine_State) is
+      Ignore_Status : SMB.Core_Status;
+   begin
+      SMB.Engine.Invalidate (State, Ignore_Status);
+   end Erase;
+
+   --  Not a default expression of Item: if that fails, GNAT may finalize an
+   --  owner whose Item has never been set.
+   overriding procedure Initialize (Self : in out Engine_Owner) is
+   begin
+      Self.Item := new SMB.Engine.Engine_State;
+   end Initialize;
+
    --  Authentication requests carry the NTLM token, so they are erased first.
    package Erased_Bytes_Owners is new SMB.Heap_Owner
      (SMB.Bytes, Bytes_Access, Erase);
@@ -1792,6 +1805,11 @@ package body SMB.Client is
          raise;
    end Rename;
 
+   --  Not after Client's finalization. An object that is finalized after it
+   --  may still ask whether it is connected, and disconnect it.
+   function Has_Engine (Client : Connection) return Boolean is
+     (Client.Core.Item /= null);
+
    procedure Disconnect (Client : in out Connection) is
       Packet : SMB.Bytes (0 .. 67) := (others => 0);
       Used : Natural;
@@ -1810,6 +1828,9 @@ package body SMB.Client is
          end if;
       end Require_End;
    begin
+      if not Has_Engine (Client) then
+         return;
+      end if;
       if SMB.Engine.Current_Phase (Client.Core.Item.all) = Share_Connected then
          begin
             SMB.Core_Connection.Prepare_Tree_Disconnect
@@ -1893,21 +1914,29 @@ package body SMB.Client is
      (Client.Last_Status);
 
    function Is_Connected (Client : Connection) return Boolean is
-     (SMB.Engine.Current_Phase (Client.Core.Item.all) /= Disconnected);
+     (Has_Engine (Client)
+      and then
+        SMB.Engine.Current_Phase (Client.Core.Item.all) /= Disconnected);
 
    function Is_Encrypted (Client : Connection) return Boolean is
-     (SMB.Engine.Is_Encrypting (Client.Core.Item.all));
+     (Has_Engine (Client)
+      and then SMB.Engine.Is_Encrypting (Client.Core.Item.all));
 
    function Negotiated_Dialect (Client : Connection) return SMB.Word is
-     (SMB.Engine.Current_Dialect (Client.Core.Item.all));
+     (if Has_Engine (Client)
+      then SMB.Engine.Current_Dialect (Client.Core.Item.all) else 0);
 
    function Negotiated_Cipher
      (Client : Connection) return SMB.Core_Negotiate.Cipher_Id is
-     (SMB.Engine.Current_Cipher (Client.Core.Item.all));
+     (if Has_Engine (Client)
+      then SMB.Engine.Current_Cipher (Client.Core.Item.all)
+      else SMB.Core_Negotiate.No_Cipher);
 
    function Negotiated_Signing
      (Client : Connection) return SMB.Core_Negotiate.Signing_Id is
-     (SMB.Engine.Current_Signing (Client.Core.Item.all));
+     (if Has_Engine (Client)
+      then SMB.Engine.Current_Signing (Client.Core.Item.all)
+      else SMB.Core_Negotiate.HMAC_SHA256);
 
    overriding procedure Finalize (Client : in out Connection) is
    begin

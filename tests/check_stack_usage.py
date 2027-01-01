@@ -28,6 +28,8 @@ CALLER = "--caller" in sys.argv[1:]
 OBJ = Path(ARGUMENTS[0]) if ARGUMENTS else ROOT / "build/obj/stack-usage"
 # Static stack budget per public call.
 STATIC_BUDGET = 256 * 1024
+# What one subprogram of tests/result_caller.adb may need: some 100 bytes.
+CALLER_BUDGET = 4 * 1024
 IO_UNITS = {"smb-client.adb", "smb-transport.adb"}
 # Runtime-sized frames allowed in the non-SPARK I/O layer. Each one is sized by
 # a host, path or name string or by an exception message, never by a frame,
@@ -149,14 +151,16 @@ if CALLER:
     # What a function of SMB.Client returns may have megabytes, so it must not
     # be in the frame of its caller. GNAT put it there when Connection had a
     # component whose type has an invariant.
-    kept = {frame["name"].upper(): frame["kind"] for frame in frames.values()
-            if frame["file"] == "result_caller.adb"}
-    if missing := {"KEPT_DATA", "CHANGED_DATA", "KEPT_LIST", "PASSED_ON"} - set(kept):
+    callers = [frame for frame in frames.values() if frame["file"] == "result_caller.adb"]
+    names = {frame["name"].split(".")[0].upper() for frame in callers}
+    if missing := {"KEPT_DATA", "CHANGED_DATA", "KEPT_LIST", "PASSED_ON"} - names:
         raise SystemExit("not in the call graph: " + ", ".join(sorted(missing)))
-    if sized := sorted(name for name, kind in kept.items() if runtime_sized(kind)):
+    if sized := sorted(frame["name"] for frame in callers if runtime_sized(frame["kind"])
+                       or int(frame["size"]) > CALLER_BUDGET):
         raise SystemExit("the result of a function of SMB.Client is in the "
                          "caller's own frame: " + ", ".join(sized))
-    print(f"fixed-size frames in all {len(kept)} subprograms of result_caller.adb")
+    print(f"fixed-size frames of at most {CALLER_BUDGET:,} bytes in all {len(callers)} "
+          "subprograms of result_caller.adb")
     raise SystemExit(0)
 
 worst = {}
