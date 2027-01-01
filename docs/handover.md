@@ -916,6 +916,10 @@ Phase 6 of [pipelining-design.md](pipelining-design.md), the last one.
   client checks that it has no more than it should (`SMB_TEST_MAX_CREDITS`).
   Programs cannot ask for that number. `SMB.Client.Current_Credits` in `tests/`
   is for the client only.
+* In all other runs the server has its defaults, 512 to 8,192, and the client
+  has 551 credits after its long transfers. With Samba 4.19.5 it has 577. That
+  is more than the 128 it aims at, because each request in flight asks for what
+  is lacking when it is sent, as if it were the only one.
 * SMB 3.1.1 without encryption is still tried only with Samba, because a
   Windows server always chooses a cipher if the client offers one.
 
