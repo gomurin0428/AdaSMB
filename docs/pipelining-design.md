@@ -380,7 +380,8 @@ procedure Write
   each of the two also with one byte more and less, and 64 MiB.
 * **Windows Server on the Windows runner**: the same with every cipher, over SMB
   2.1, and with few credits (`Smb2CreditsMax`). Not over SMB 3.1.1 without
-  encryption: a Windows server always chooses a cipher if the client offers one.
+  encryption: with its default settings a Windows server chooses a cipher
+  whenever the client offers one.
 * The speed is measured by hand, not in CI.
 
 ## Phases

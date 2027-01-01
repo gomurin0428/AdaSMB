@@ -910,18 +910,24 @@ Phase 6 of [pipelining-design.md](pipelining-design.md), the last one.
 
 * `tests/windows_integration.py` lets the server of the CI runner (Windows
   Server 2025) grant a client at most 16 credits (`Smb2CreditsMax`) for two
-  runs, one over SMB 2.1 and one encrypted over 3.1.1. A request of 960 KiB
-  costs 15 credits, so only one of them can be under way then. The server
-  follows a change of its limits only after a restart, so the integration
-  client checks that it has no more than it should (`SMB_TEST_MAX_CREDITS`).
-  Programs cannot ask for that number. `SMB.Client.Current_Credits` in `tests/`
-  is for the client only.
-* In all other runs the server has its defaults, 512 to 8,192, and the client
-  has 551 credits after its long transfers. With Samba 4.19.5 it has 577. That
-  is more than the 128 it aims at, because each request in flight asks for what
-  is lacking when it is sent, as if it were the only one.
-* SMB 3.1.1 without encryption is still tried only with Samba, because a
-  Windows server always chooses a cipher if the client offers one.
+  more runs, one over SMB 2.1 and one encrypted over 3.1.1. A request of 960
+  KiB costs 15 credits, so only one of them can be under way then.
+* A Windows server follows a change of these limits only after a restart. That
+  was seen with Windows 11. So the integration client looks at its credits when
+  nothing is in flight. With a limit (`SMB_TEST_MAX_CREDITS`) they must pay for
+  a request of 960 KiB and stay within the limit. Without one they must be at
+  least the 128 that the client aims at. Programs cannot ask for the number:
+  `SMB.Client.Current_Credits` is in `tests/`.
+* In CI the client has 16 credits in these two runs and 551 in all others,
+  where the server has its defaults, 512 to 8,192. With Samba 4.19.5 it has
+  577. That is more than 128 because each request in flight asks for what is
+  lacking when it is sent, as if it were the only one.
+* Of the real servers only Samba is tried with SMB 3.1.1 without encryption.
+  With its default settings a Windows server chooses a cipher whenever the
+  client offers one.
+* Tried by hand with Samba 4.19.5, as with the prototype: at most 40 and 16
+  credits, requests of 64 KiB (`smb2 max read` and `smb2 max write`), and no
+  multi-credit requests (port 139).
 
 ## SMB 3.1.1 negotiate contexts (#120)
 

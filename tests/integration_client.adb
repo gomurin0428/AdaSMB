@@ -11,6 +11,7 @@ with SMB.Client;
 with SMB.Client.Current_Credits;
 with SMB.Core_Auth;
 with SMB.Core_Negotiate;
+with SMB.Core_Protocol;
 with SMB.Engine;
 
 procedure Integration_Client is
@@ -234,17 +235,26 @@ begin
             end;
          end loop;
          --  No request is in flight now, so these are all that the client has.
-         --  SMB_TEST_MAX_CREDITS is the limit of a server that grants few.
+         --  SMB_TEST_MAX_CREDITS is the limit of a server that grants few, but
+         --  enough for a request of 960 KiB. Others grant what they are asked
+         --  for.
          declare
+            Has_Limit : constant Boolean :=
+              Ada.Environment_Variables.Exists ("SMB_TEST_MAX_CREDITS");
+            Fewest : constant Natural :=
+              (if Has_Limit then SMB.Core_Protocol.Maximum_Credit_Charge
+               else SMB.Engine.Credit_Target);
+            Most : constant Natural :=
+              (if Has_Limit then Natural'Value (Env ("SMB_TEST_MAX_CREDITS"))
+               else SMB.Engine.Maximum_Credits);
             Credits : constant Natural := SMB.Client.Current_Credits (Client);
          begin
             Ada.Text_IO.Put_Line
               ("Credits after the long transfers:" & Natural'Image (Credits));
-            if Ada.Environment_Variables.Exists ("SMB_TEST_MAX_CREDITS") then
-               Assert
-                 (Credits <= Natural'Value (Env ("SMB_TEST_MAX_CREDITS")),
-                  "the server has granted more credits than its limit");
-            end if;
+            Assert
+              (Credits in Fewest .. Most,
+               "the client should have" & Natural'Image (Fewest) & " to"
+               & Natural'Image (Most) & " credits");
          end;
       end Check_Long_Transfers;
 

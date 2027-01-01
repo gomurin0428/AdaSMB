@@ -10,8 +10,8 @@ AES-GMAC signing allowed, then with the server requiring encryption and
 allowing only one cipher, AES-128-GCM, AES-128-CCM, AES-256-GCM and
 AES-256-CCM in turn, where the client must report that cipher. Every run
 that does not allow AES-GMAC must report AES-CMAC signing. One more run is
-over SMB 2.1. Two runs, over SMB 2.1 and encrypted over 3.1.1, are with a server
-that lets a client have 16 credits at most. For all but the first the server is
+over SMB 2.1. Two more, over SMB 2.1 and encrypted over 3.1.1, are with a server
+that lets a client have at most 16 credits. For all but the first the server is
 set to require NTLM signing, as Windows servers will by default from May 2027
 (KB5135557), and SMB signing, whatever its default is. It has to take encrypted
 requests, which are not signed as well, all the same.
@@ -83,7 +83,7 @@ def diagnostics() -> None:
         ["powershell", "-NoProfile", "-NonInteractive", "-Command",
          "Get-SmbServerConfiguration | Format-List EnableSMB2Protocol,"
          " EncryptData, EncryptionCiphers, RejectUnencryptedAccess,"
-         " RequireSecuritySignature;"
+         " RequireSecuritySignature, Smb2DialectMax;"
          " Get-SmbShare | Format-Table -AutoSize;"
          " Get-WinEvent -LogName Microsoft-Windows-SMBServer/Operational"
          " -MaxEvents 20 -ErrorAction SilentlyContinue | Format-List"
@@ -125,6 +125,7 @@ def run_client(password: str, encryption: str, label: str,
         SMB_TEST_ENCRYPTION=encryption,
     )
     env.pop("SMB_TEST_CIPHER", None)
+    env.pop("SMB_TEST_MAX_CREDITS", None)
     # What signs the final SESSION_SETUP response; encryption covers
     # everything after it. Windows supports both algorithms, so it signs
     # with AES-CMAC here because the client offers nothing else. With both
@@ -258,6 +259,7 @@ def limit_credits(low: int, high: int) -> None:
     restart_server()
     if credit_limits() != (low, high):
         raise RuntimeError(f"the server's limits for credits are {credit_limits()}")
+    print(f"credits: {low} to {high}", flush=True)
 
 
 def cleanup(steps: list[str]) -> None:
@@ -344,14 +346,16 @@ def main() -> int:
                            allow_gmac=True)
                 configure("-Smb2DialectMax SMB210")
                 run_client(password, "off", "SMB 2.1", DIALECTS="any", SIGNING="HMAC_SHA256")
-                limit_credits(1, 16)
-                run_client(password, "off", "SMB 2.1, at most 16 credits",
-                           DIALECTS="any", SIGNING="HMAC_SHA256", MAX_CREDITS="16")
-                # "None" would refuse SMB 3.1.1 too.
-                configure("-Smb2DialectMax SMB311 -EncryptData $true")
-                run_client(password, "required", "SMB 3.1.1, encrypted, at most 16 credits",
-                           MAX_CREDITS="16")
-                limit_credits(*credits)
+                try:
+                    limit_credits(1, 16)
+                    run_client(password, "off", "SMB 2.1, at most 16 credits",
+                               DIALECTS="any", SIGNING="HMAC_SHA256", MAX_CREDITS="16")
+                    # "None" would refuse SMB 3.1.1 too.
+                    configure("-Smb2DialectMax SMB311 -EncryptData $true")
+                    run_client(password, "required", "SMB 3.1.1, encrypted, at most 16 credits",
+                               MAX_CREDITS="16")
+                finally:
+                    limit_credits(*credits)
                 # With one cipher allowed, the client must negotiate it.
                 for cipher in CIPHERS:
                     configure(f"-EncryptionCiphers '{cipher}'")
@@ -381,8 +385,7 @@ def main() -> int:
                     f"Remove-ItemProperty '{NTLM_SETTINGS}' ServerRequireNtlmSign",
                     f"Set-SmbServerConfiguration -EncryptData ${encrypt_data}"
                     f" -EncryptionCiphers '{ciphers}' -RequireSecuritySignature ${signing}"
-                    f" -SmbServerNameHardeningLevel {name_check}"
-                    f" -Smb2CreditsMin {credits[0]} -Smb2CreditsMax {credits[1]} -Force",
+                    f" -SmbServerNameHardeningLevel {name_check} -Force",
                     "Reset-SmbServerConfiguration -Smb2DialectMax -Force | Out-Null",
                     f"Remove-SmbShare -Name {SHARE} -Force",
                 ])
