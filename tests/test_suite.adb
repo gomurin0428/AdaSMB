@@ -15,6 +15,7 @@ with SMB.Core_Negotiate;
 with SMB.Core_Preauth;
 with SMB.Core_Query;
 with SMB.Core_Resize;
+with SMB.Core_Transfer;
 with SMB.Core_Transform;
 with SMB.Core_NTLM;
 with SMB.Core_Protocol;
@@ -61,7 +62,6 @@ procedure Test_Suite is
    use type SMB.Core_Wire.Command_Code;
    use type SMB.Engine.Access_Kind;
    use type SMB.Engine.Phase;
-   use type SMB.Core_Client.Transfer_Stage;
    use type SMB.Core_Client.Authentication_Stage;
    use type SMB.Core_Connection.Connection_State_Snapshot;
    use type SMB.Core_Connection.Connection_Stage;
@@ -4126,40 +4126,37 @@ procedure Test_Suite is
                      16#2A#,
                    "QUERY_INFO response signed");
          end;
-         --  A WRITE and a READ, which Prepare_Next signs in place.
+         --  A WRITE and a READ through Core_Transfer
          declare
+            use SMB.Core_Transfer;
             Data : constant SMB.Bytes (0 .. 99) := (others => 16#5A#);
-            Write : SMB.Core_Client.Transfer (100);
-            Read : SMB.Core_Client.Transfer (100);
+            Write, Read : Transfer;
             Write_Response : SMB.Bytes (0 .. 79);
             Read_Response : SMB.Bytes (0 .. 179);
-            Result : SMB.Bytes (0 .. 99);
-            Result_Used : Natural;
+            Result : SMB.Bytes (0 .. 99) := (others => 0);
+            Is_Final : Boolean;
          begin
-            SMB.Core_Client.Start_Write (Write, State, Token, 0, Data, Status);
-            SMB.Core_Client.Prepare_Next (Write, State, Request, Used, Status);
-            Check (Status = SMB.Ok and then Used = 212
+            Start (Write, State, Write_Transfer, Token, 0, 100, True, Status);
+            Prepare_Write
+              (Write, State, Data, 100, Request (0 .. 211), Status);
+            Check (Status = SMB.Ok
                    and then Request (112 .. 211) = Data
-                   and then MAC_Signed (Request (0 .. Used - 1)),
+                   and then MAC_Signed (Request (0 .. 211)),
                    "WRITE signed");
-            SMB.Core_Client.Transfer_Send_Succeeded (Write, State, Status);
+            SMB.Engine.Park_Request (State, Status);
             Prepare_Reply
               (Write_Response, 9, SMB.Wire.U64 (Request, 24), Tree_Id);
             Write_Response (64) := 17;
             Write_Response (68) := 100;
             Sign_Reply (Write_Response, MAC);
-            SMB.Core_Client.Complete_Write
-              (Write, State, Write_Response, Nt_Status, Status);
+            Take_Write_Answer (Write, State, Write_Response, Is_Final, Status);
+            Check (Status = SMB.Ok and then Is_Final, "WRITE response signed");
+            Start (Read, State, Read_Transfer, Token, 0, 100, True, Status);
+            Prepare_Read (Read, State, 100, Request (0 .. 112), Status);
             Check (Status = SMB.Ok
-                   and then SMB.Core_Client.Transfer_Stage_Of (Write) =
-                     SMB.Core_Client.Transfer_Finished,
-                   "WRITE response signed");
-            SMB.Core_Client.Start_Read (Read, State, Token, 0, 100, Status);
-            SMB.Core_Client.Prepare_Next (Read, State, Request, Used, Status);
-            Check (Status = SMB.Ok and then Used = 113
-                   and then MAC_Signed (Request (0 .. Used - 1)),
+                   and then MAC_Signed (Request (0 .. 112)),
                    "READ signed");
-            SMB.Core_Client.Transfer_Send_Succeeded (Read, State, Status);
+            SMB.Engine.Park_Request (State, Status);
             Prepare_Reply
               (Read_Response, 8, SMB.Wire.U64 (Request, 24), Tree_Id);
             Read_Response (64) := 17;
@@ -4167,12 +4164,9 @@ procedure Test_Suite is
             Read_Response (68) := 100;
             Read_Response (80 .. 179) := Data;
             Sign_Reply (Read_Response, MAC);
-            SMB.Core_Client.Complete_Read
-              (Read, State, Read_Response, Nt_Status, Status);
-            SMB.Core_Client.Copy_Read_Result
-              (Read, Result, Result_Used, Status);
-            Check (Status = SMB.Ok and then Result_Used = 100
-                   and then Result = Data,
+            Take_Read_Answer
+              (Read, State, Read_Response, Result, Is_Final, Status);
+            Check (Status = SMB.Ok and then Is_Final and then Result = Data,
                    "READ response signed");
          end;
          --  TREE_DISCONNECT and LOGOFF, each from the same state.
@@ -4486,41 +4480,44 @@ procedure Test_Suite is
                          Name & " SET_INFO of the disposition answered");
                end;
                declare
+                  use SMB.Core_Transfer;
                   Data : constant SMB.Bytes (0 .. 99) := (others => 16#5A#);
-                  Write, Read : SMB.Core_Client.Transfer (100);
-                  Result : SMB.Bytes (0 .. 99);
-                  Result_Used : Natural;
+                  Write, Read : Transfer;
+                  Result : SMB.Bytes (0 .. 99) := (others => 0);
+                  Is_Final : Boolean;
                begin
-                  SMB.Core_Client.Start_Write
-                    (Write, State, File, 0, Data, Status);
-                  SMB.Core_Client.Prepare_Next
-                    (Write, State, Request, Used, Status);
+                  Start
+                    (Write, State, Write_Transfer, File, 0, 100, True,
+                     Status);
+                  Used := 212;
+                  Prepare_Write
+                    (Write, State, Data, 100, Request (0 .. Used - 1),
+                     Status);
                   Seal_Prepared ("WRITE");
-                  SMB.Core_Client.Transfer_Send_Succeeded
-                    (Write, State, Status);
+                  SMB.Engine.Park_Request (State, Status);
                   Answer (9, 17);
                   Reply (68) := 100;
                   Arrive (80);
-                  SMB.Core_Client.Complete_Write
-                    (Write, State, Frame (52 .. Last), Nt_Status, Status);
-                  Check (Status = SMB.Ok, Name & " WRITE answered");
-                  SMB.Core_Client.Start_Read
-                    (Read, State, File, 0, 100, Status);
-                  SMB.Core_Client.Prepare_Next
-                    (Read, State, Request, Used, Status);
+                  Take_Write_Answer
+                    (Write, State, Frame (52 .. Last), Is_Final, Status);
+                  Check (Status = SMB.Ok and then Is_Final,
+                         Name & " WRITE answered");
+                  Start
+                    (Read, State, Read_Transfer, File, 0, 100, True, Status);
+                  Used := 113;
+                  Prepare_Read
+                    (Read, State, 100, Request (0 .. Used - 1), Status);
                   Seal_Prepared ("READ");
-                  SMB.Core_Client.Transfer_Send_Succeeded
-                    (Read, State, Status);
+                  SMB.Engine.Park_Request (State, Status);
                   Answer (8, 17);
                   Reply (66) := 80;
                   Reply (68) := 100;
                   Reply (80 .. 179) := Data;
                   Arrive (180);
-                  SMB.Core_Client.Complete_Read
-                    (Read, State, Frame (52 .. Last), Nt_Status, Status);
-                  SMB.Core_Client.Copy_Read_Result
-                    (Read, Result, Result_Used, Status);
-                  Check (Status = SMB.Ok and then Result_Used = 100
+                  Take_Read_Answer
+                    (Read, State, Frame (52 .. Last), Result, Is_Final,
+                     Status);
+                  Check (Status = SMB.Ok and then Is_Final
                          and then Result = Data,
                          Name & " READ answered");
                end;
@@ -7338,7 +7335,7 @@ procedure Test_Suite is
       Directory : SMB.Bytes (0 .. 105) := (others => 0);
       Cursor : Natural := 0;
       Directory_Info : SMB.Core_Protocol.Directory_Info;
-      Chunk, Pages, Entries : Natural;
+      Pages, Entries : Natural;
    begin
       SMB.Core_Protocol.Build_Read
         (File_Id, 16#0102_0304_0506_0708#, 16#1234#,
@@ -7488,17 +7485,6 @@ procedure Test_Suite is
         (Status = SMB.Resource_Limit
          and then Entries = SMB.Core_Protocol.Maximum_Directory_Entries,
          "directory entry cap exceeded");
-
-      SMB.Core_Protocol.Select_Transfer_Amount
-        (65_536, 4_096, Chunk, Status);
-      Assert
-        (Status = SMB.Ok and then Chunk = 4_096,
-         "bounded transfer chunk selection");
-      SMB.Core_Protocol.Select_Transfer_Amount
-        (1, 0, Chunk, Status);
-      Assert
-        (Status /= SMB.Ok and then Chunk = 0,
-         "zero transfer limit accepted");
    end Test_Core_Protocol;
 
    --  Every request body byte for byte, with values whose bytes all differ,
@@ -7876,85 +7862,6 @@ procedure Test_Suite is
       Ada.Text_IO.Put_Line
         ("AdaSMB directory counter tests passed:" & Cases'Image & " cases");
    end Test_Directory_Counters;
-
-   procedure Test_Transfer_Progress is
-      Lengths : constant array (Positive range <>) of Natural :=
-        (0, 1, 2, SMB.Core_Protocol.Maximum_IO_Chunk - 1,
-         SMB.Core_Protocol.Maximum_IO_Chunk,
-         SMB.Core_Protocol.Maximum_IO_Chunk + 1, SMB.Maximum_Frame_Size);
-      Amounts : constant array (Positive range <>) of Natural :=
-        (0, 1, 2, SMB.Core_Protocol.Maximum_IO_Chunk - 1,
-         SMB.Core_Protocol.Maximum_IO_Chunk);
-      Offsets : constant array (Positive range <>) of SMB.QWord :=
-        (0, 1,
-         SMB.QWord'Last - SMB.QWord (SMB.Maximum_Frame_Size),
-         SMB.QWord'Last - SMB.QWord (SMB.Maximum_Frame_Size) + 1,
-         SMB.QWord'Last - SMB.QWord (SMB.Core_Protocol.Maximum_IO_Chunk),
-         SMB.QWord'Last - SMB.QWord (SMB.Core_Protocol.Maximum_IO_Chunk) + 1,
-         SMB.QWord'Last - 1, SMB.QWord'Last);
-      Status, Expected : SMB.Core_Status;
-      Position : SMB.QWord;
-      Remaining, Amount : Natural;
-      Cases : Natural := 0;
-   begin
-      for Total of Lengths loop
-         for Limit of Amounts loop
-            SMB.Core_Protocol.Select_Transfer_Amount
-              (Total, Limit, Amount, Status);
-            Assert
-              (Status = (if Total > 0 and then Limit = 0
-                         then SMB.Invalid_Value else SMB.Ok)
-               and then Amount = Natural'Min (Total, Limit),
-               "exact transfer amount outcome");
-            Cases := Cases + 1;
-         end loop;
-         for Base of Offsets loop
-            SMB.Core_Protocol.Check_Transfer_Range (Base, Total, Status);
-            Assert
-              (Status = (if Base + SMB.QWord (Total) < Base
-                         then SMB.Invalid_Offset else SMB.Ok),
-               "exact transfer range outcome");
-            Cases := Cases + 1;
-            for Requested of Amounts loop
-               for Count of Amounts loop
-                  for Require_Progress in Boolean loop
-                     Position := Base;
-                     Remaining := Total;
-                     if Count > Natural'Min (Requested, Total)
-                       or else (Require_Progress and then Requested > 0
-                                and then Count = 0)
-                     then
-                        Expected := SMB.Invalid_Value;
-                     elsif Base + SMB.QWord (Count) < Base then
-                        Expected := SMB.Invalid_Offset;
-                     else
-                        Expected := SMB.Ok;
-                     end if;
-                     SMB.Core_Protocol.Advance_Transfer
-                       (Position, Remaining, Requested, Count, Status,
-                        Require_Progress);
-                     Assert (Status = Expected, "exact transfer progress outcome");
-                     if Status = SMB.Ok then
-                        Assert
-                          (Position = Base + SMB.QWord (Count)
-                           and then Position >= Base
-                           and then Remaining = Total - Count,
-                           "valid transfer advances without wrapping");
-                     else
-                        Assert
-                          (Position = Base and then Remaining = Total,
-                           "failed transfer preserves offset and remainder");
-                     end if;
-                     Cases := Cases + 1;
-                  end loop;
-               end loop;
-            end loop;
-         end loop;
-      end loop;
-      Assert (Cases = 2_891, "transfer boundary matrix coverage");
-      Ada.Text_IO.Put_Line
-        ("AdaSMB transfer progress tests passed:" & Cases'Image & " cases");
-   end Test_Transfer_Progress;
 
    procedure Test_Engine_Receipts is
       use type SMB.Core_Client.Directory_Stage;
@@ -10664,30 +10571,6 @@ procedure Test_Suite is
            "tampered directory response did not invalidate Engine");
       end Test_Directory_Coordinator;
 
-      procedure Create_Transfer_Handle is
-         Response : SMB.Bytes (0 .. 151) := (others => 0);
-      begin
-         SMB.Core_Client.Prepare_Create
-           (Coordinator, State, SMB.Bytes'(0, 0), SMB.Engine.Read_Write,
-            False, 1, False, Coordinator_Packet, Coordinator_Used, Status);
-         Assert (Status = SMB.Ok, "prepare transfer test handle");
-         SMB.Core_Client.Send_Succeeded (Coordinator, State, Status);
-         Assert (Status = SMB.Ok, "acknowledge transfer test CREATE");
-         Prepare_Response
-           (Response, SMB.Core_Wire.Command_Code (5),
-            SMB.Wire.U64 (Coordinator_Packet, 24),
-            Tree_Id, Session_Id, True);
-         Response (64) := 89;
-         Response (128 .. 143) := File_Id;
-         SMB.Wire.Sign (Response, Key);
-         SMB.Core_Client.Complete
-           (Coordinator, State, Response, Nt_Status,
-            Coordinator_Token, Status);
-         Assert
-           (Status = SMB.Ok and then Nt_Status = SMB.Success,
-            "complete transfer test CREATE");
-      end Create_Transfer_Handle;
-
       function Rejects_Negotiation return Boolean is
       begin
          SMB.Engine.Mark_Negotiated (State, 65_536, 65_536, SMB.Core_Negotiate.No_Cipher, SMB.Core_Negotiate.AES_CMAC, SMB.Core_Preauth.Initial, Status);
@@ -10919,391 +10802,6 @@ procedure Test_Suite is
             and then Validated_Access = SMB.Engine.Read_Write
             and then not Validated_Directory,
             "CREATE input metadata registered on returned handle");
-         declare
-            Original : constant SMB.Bytes (1 .. 5) :=
-              (16#11#, 16#22#, 16#33#, 16#44#, 16#55#);
-            Mutable_Data : SMB.Bytes (11 .. 15) := Original;
-            Write_Transfer : SMB.Core_Client.Transfer (5);
-            Read_Transfer : SMB.Core_Client.Transfer (5);
-            Boundary_Transfer : SMB.Core_Client.Transfer (1);
-            Empty_Transfer : SMB.Core_Client.Transfer (0);
-            Write_Packet : SMB.Bytes (0 .. 116) := (others => 0);
-            Read_Packet : SMB.Bytes (0 .. 112) := (others => 0);
-            Write_Response : SMB.Bytes (0 .. 79) := (others => 0);
-            Read_Response : SMB.Bytes (0 .. 84) := (others => 0);
-            Result : SMB.Bytes (Natural'Last - 4 .. Natural'Last) :=
-              (others => 0);
-            Invalid_Token : constant SMB.Engine.Handle_Token :=
-              (Owner => 0, Epoch => 0, Ticket => 0);
-            Used : Natural;
-         begin
-            SMB.Core_Client.Start_Read
-              (Boundary_Transfer, State, Invalid_Token, 0, 1, Status);
-            Assert
-              (Status = SMB.Invalid_Handle_Status
-               and then not SMB.Engine.Has_Pending_Request (State),
-               "invalid transfer token reserved a request");
-            SMB.Core_Client.Start_Write
-              (Boundary_Transfer, State, Coordinator_Token,
-               SMB.QWord'Last, SMB.Bytes'(1 => 16#AA#), Status);
-            Assert
-              (Status = SMB.Invalid_Offset
-               and then not SMB.Engine.Has_Pending_Request (State),
-               "overflowing transfer range reserved a request");
-
-            SMB.Core_Client.Start_Write
-              (Empty_Transfer, State, Coordinator_Token, 0,
-               SMB.Bytes'(1 .. 0 => 0), Status);
-            Assert
-              (Status = SMB.Ok
-               and then SMB.Core_Client.Transfer_Stage_Of (Empty_Transfer) =
-                 SMB.Core_Client.Transfer_Finished
-               and then SMB.Core_Client.Transfer_Completed_Of (Empty_Transfer) = 0
-               and then not SMB.Engine.Has_Pending_Request (State),
-               "empty WRITE must finish without reserving a request");
-
-            SMB.Core_Client.Start_Write
-              (Write_Transfer, State, Coordinator_Token, 100,
-               Mutable_Data, Status);
-            Assert (Status = SMB.Ok, "transfer WRITE start");
-            Mutable_Data := (others => 0);
-            SMB.Core_Client.Prepare_Next
-              (Write_Transfer, State, Write_Packet, Used, Status);
-            Assert
-              (Status = SMB.Ok and then Used = 117
-               and then Write_Packet (72 .. 79) =
-                 SMB.Bytes'(100, 0, 0, 0, 0, 0, 0, 0)
-               and then Write_Packet (112 .. 116) = Original,
-               "WRITE snapshot and encoded initial offset");
-            SMB.Core_Client.Transfer_Send_Succeeded
-              (Write_Transfer, State, Status);
-            Assert (Status = SMB.Ok, "transfer WRITE send acknowledgement");
-            Prepare_Response
-              (Write_Response, SMB.Core_Wire.Command_Code (9),
-               SMB.Wire.U64 (Write_Packet, 24), Tree_Id, Session_Id, True);
-            Write_Response (64) := 17;
-            SMB.Wire.Put_U16 (Write_Response, 66, 1);
-            SMB.Wire.Put_U32 (Write_Response, 68, 3);
-            SMB.Wire.Put_U32 (Write_Response, 72, 1);
-            SMB.Wire.Put_U16 (Write_Response, 76, 1);
-            SMB.Wire.Put_U16 (Write_Response, 78, 1);
-            SMB.Wire.Sign (Write_Response, Key);
-            SMB.Core_Client.Complete_Write
-              (Write_Transfer, State, Write_Response, Nt_Status, Status);
-            Assert
-              (Status = SMB.Ok and then Nt_Status = SMB.Success
-               and then SMB.Core_Client.Transfer_Completed_Of
-                 (Write_Transfer) = 3,
-               "reserved WRITE response fields were not ignored");
-            SMB.Core_Client.Complete_Write
-              (Write_Transfer, State, Write_Response, Nt_Status, Status);
-            Assert
-              (Status = SMB.Invalid_State_Status
-               and then SMB.Core_Client.Transfer_Completed_Of
-                 (Write_Transfer) = 3,
-               "duplicate WRITE completion advanced progress");
-            SMB.Core_Client.Prepare_Next
-              (Write_Transfer, State, Write_Packet, Used, Status);
-            Assert
-              (Status = SMB.Ok
-               and then SMB.Core_Wire.Encoded_U64 (Write_Packet, 72) = 103
-               and then Write_Packet (112 .. 113) =
-                 SMB.Bytes'(16#44#, 16#55#),
-               "partial WRITE continuation offset and original payload");
-            SMB.Core_Client.Transfer_Send_Succeeded
-              (Write_Transfer, State, Status);
-            Prepare_Response
-              (Write_Response, SMB.Core_Wire.Command_Code (9),
-               SMB.Wire.U64 (Write_Packet, 24), Tree_Id, Session_Id, True);
-            Write_Response (64) := 17;
-            SMB.Wire.Put_U32 (Write_Response, 68, 2);
-            SMB.Wire.Sign (Write_Response, Key);
-            SMB.Core_Client.Complete_Write
-              (Write_Transfer, State, Write_Response, Nt_Status, Status);
-            Assert
-              (Status = SMB.Ok
-               and then SMB.Core_Client.Transfer_Stage_Of (Write_Transfer) =
-                 SMB.Core_Client.Transfer_Finished,
-               "WRITE transfer completion");
-
-            SMB.Core_Client.Start_Write
-              (Write_Transfer, State, Coordinator_Token, 100, Original, Status);
-            SMB.Core_Client.Prepare_Next
-              (Write_Transfer, State, Write_Packet, Used, Status);
-            SMB.Core_Client.Transfer_Send_Succeeded
-              (Write_Transfer, State, Status);
-            Prepare_Response
-              (Write_Response, SMB.Core_Wire.Command_Code (9),
-               SMB.Wire.U64 (Write_Packet, 24), Tree_Id, Session_Id, True);
-            Write_Response (64) := 17;
-            SMB.Wire.Put_U32 (Write_Response, 68, 3);
-            SMB.Wire.Sign (Write_Response, Key);
-            SMB.Core_Client.Complete_Write
-              (Write_Transfer, State, Write_Response, Nt_Status, Status);
-            Assert (Status = SMB.Ok, "WRITE progress before NTSTATUS error");
-            SMB.Core_Client.Prepare_Next
-              (Write_Transfer, State, Write_Packet, Used, Status);
-            SMB.Core_Client.Transfer_Send_Succeeded
-              (Write_Transfer, State, Status);
-            Prepare_Response
-              (Write_Response, SMB.Core_Wire.Command_Code (9),
-               SMB.Wire.U64 (Write_Packet, 24), Tree_Id, Session_Id, True);
-            Write_Response (64) := 9;
-            SMB.Wire.Put_U32 (Write_Response, 8, SMB.Status_Access_Denied);
-            SMB.Wire.Sign (Write_Response, Key);
-            SMB.Core_Client.Complete_Write
-              (Write_Transfer, State, Write_Response, Nt_Status, Status);
-            Assert
-              (Status = SMB.Ok and then Nt_Status = SMB.Status_Access_Denied
-               and then SMB.Core_Client.Transfer_Completed_Of (Write_Transfer) = 3
-               and then SMB.Core_Client.Transfer_Remaining_Of (Write_Transfer) = 2
-               and then SMB.Core_Client.Transfer_Stage_Of (Write_Transfer) =
-                 SMB.Core_Client.Transfer_Finished
-               and then SMB.Engine.Current_Phase (State) =
-                 SMB.Engine.Share_Connected
-               and then not SMB.Engine.Has_Validated_Response (State)
-               and then not SMB.Engine.Has_Pending_Request (State),
-               "NTSTATUS after partial WRITE advanced progress or kept receipt");
-
-            SMB.Core_Client.Start_Read
-              (Read_Transfer, State, Coordinator_Token, 200, 5, Status);
-            Assert (Status = SMB.Ok, "transfer READ start");
-            SMB.Core_Client.Prepare_Next
-              (Read_Transfer, State, Read_Packet, Used, Status);
-            SMB.Core_Client.Transfer_Send_Succeeded
-              (Read_Transfer, State, Status);
-            Prepare_Response
-              (Read_Response, SMB.Core_Wire.Command_Code (8),
-               SMB.Wire.U64 (Read_Packet, 24), Tree_Id, Session_Id, True);
-            Read_Response (64) := 17;
-            Read_Response (66) := 80;
-            SMB.Wire.Put_U32 (Read_Response, 68, 5);
-            Read_Response (80 .. 84) := Original;
-            SMB.Wire.Sign (Read_Response, Key);
-            SMB.Core_Client.Complete_Read
-              (Read_Transfer, State, Read_Response, Nt_Status, Status);
-            SMB.Core_Client.Copy_Read_Result
-              (Read_Transfer, Result, Used, Status);
-            Assert
-              (Status = SMB.Ok and then Used = 5
-               and then Result = Original,
-               "validated READ bytes copied from transfer buffer");
-
-            SMB.Core_Client.Start_Read
-              (Read_Transfer, State, Coordinator_Token, 300, 5, Status);
-            SMB.Core_Client.Prepare_Next
-              (Read_Transfer, State, Read_Packet, Used, Status);
-            SMB.Core_Client.Transfer_Send_Succeeded
-              (Read_Transfer, State, Status);
-            Read_Response := (others => 0);
-            Prepare_Response
-              (Read_Response, SMB.Core_Wire.Command_Code (8),
-               SMB.Wire.U64 (Read_Packet, 24), Tree_Id, Session_Id, True);
-            Read_Response (64) := 17;
-            SMB.Wire.Put_U16 (Read_Response, 66, 80);
-            SMB.Wire.Put_U32 (Read_Response, 68, 2);
-            Read_Response (80 .. 81) := Original (1 .. 2);
-            SMB.Wire.Sign (Read_Response, Key);
-            SMB.Core_Client.Complete_Read
-              (Read_Transfer, State, Read_Response, Nt_Status, Status);
-            SMB.Core_Client.Copy_Read_Result
-              (Read_Transfer, Result, Used, Status);
-            Assert
-              (Status = SMB.Ok and then Used = 2
-               and then Result (Result'First .. Result'First + 1) =
-                 Original (1 .. 2)
-               and then
-                 (for all Index in Result'First + 2 .. Result'Last =>
-                    Result (Index) = 0)
-               and then SMB.Core_Client.Transfer_Stage_Of (Read_Transfer) =
-                 SMB.Core_Client.Transfer_Finished,
-               "short READ terminates with validated prefix");
-
-            SMB.Core_Client.Start_Read
-              (Read_Transfer, State, Coordinator_Token, 400, 5, Status);
-            SMB.Core_Client.Prepare_Next
-              (Read_Transfer, State, Read_Packet, Used, Status);
-            SMB.Core_Client.Transfer_Send_Succeeded
-              (Read_Transfer, State, Status);
-            Read_Response := (others => 0);
-            Prepare_Response
-              (Read_Response, SMB.Core_Wire.Command_Code (8),
-               SMB.Wire.U64 (Read_Packet, 24), Tree_Id, Session_Id, True);
-            Read_Response (64) := 17;
-            SMB.Wire.Put_U16 (Read_Response, 66, 80);
-            SMB.Wire.Sign (Read_Response, Key);
-            SMB.Core_Client.Complete_Read
-              (Read_Transfer, State, Read_Response, Nt_Status, Status);
-            SMB.Core_Client.Copy_Read_Result
-              (Read_Transfer, Result, Used, Status);
-            Assert
-              (Status = SMB.Ok and then Used = 0
-               and then SMB.Core_Client.Transfer_Stage_Of (Read_Transfer) =
-                 SMB.Core_Client.Transfer_Finished,
-               "zero-length READ terminates without retry");
-
-            SMB.Core_Client.Start_Read
-              (Read_Transfer, State, Coordinator_Token, 500, 5, Status);
-            SMB.Core_Client.Prepare_Next
-              (Read_Transfer, State, Read_Packet, Used, Status);
-            SMB.Core_Client.Transfer_Send_Succeeded
-              (Read_Transfer, State, Status);
-            Read_Response := (others => 0);
-            Prepare_Response
-              (Read_Response, SMB.Core_Wire.Command_Code (8),
-               SMB.Wire.U64 (Read_Packet, 24), Tree_Id, Session_Id, True);
-            SMB.Wire.Put_U32 (Read_Response, 8, SMB.Status_End_Of_File);
-            Read_Response (64) := 9;
-            SMB.Wire.Sign (Read_Response, Key);
-            SMB.Core_Client.Complete_Read
-              (Read_Transfer, State, Read_Response, Nt_Status, Status);
-            Assert
-              (Status = SMB.Ok and then Nt_Status = SMB.Status_End_Of_File
-               and then SMB.Core_Client.Transfer_Completed_Of (Read_Transfer)
-                 = 0
-               and then SMB.Core_Client.Transfer_Stage_Of (Read_Transfer) =
-                 SMB.Core_Client.Transfer_Finished
-               and then SMB.Engine.Current_Phase (State) =
-                 SMB.Engine.Share_Connected
-               and then not SMB.Engine.Has_Pending_Request (State),
-               "EOF READ finishes without progress or invalidation");
-
-            SMB.Core_Client.Start_Read
-              (Read_Transfer, State, Coordinator_Token, 550, 5, Status);
-            SMB.Core_Client.Prepare_Next
-              (Read_Transfer, State, Read_Packet, Used, Status);
-            SMB.Core_Client.Transfer_Send_Succeeded
-              (Read_Transfer, State, Status);
-            Read_Response := (others => 0);
-            Prepare_Response
-              (Read_Response, SMB.Core_Wire.Command_Code (8),
-               SMB.Wire.U64 (Read_Packet, 24), Tree_Id, Session_Id, True);
-            SMB.Wire.Put_U32 (Read_Response, 8, SMB.Status_Access_Denied);
-            Read_Response (64) := 9;
-            SMB.Wire.Sign (Read_Response, Key);
-            SMB.Core_Client.Complete_Read
-              (Read_Transfer, State, Read_Response, Nt_Status, Status);
-            Assert
-              (Status = SMB.Ok and then Nt_Status = SMB.Status_Access_Denied
-               and then SMB.Core_Client.Transfer_Completed_Of (Read_Transfer)
-                 = 0
-               and then SMB.Core_Client.Transfer_Stage_Of (Read_Transfer) =
-                 SMB.Core_Client.Transfer_Finished
-               and then SMB.Engine.Current_Phase (State) =
-                 SMB.Engine.Share_Connected
-               and then not SMB.Engine.Has_Pending_Request (State),
-               "signed NTSTATUS READ error advanced or invalidated state");
-
-            declare
-               Large_Transfer : SMB.Core_Client.Transfer
-                 (SMB.Core_Protocol.Maximum_IO_Chunk + 1);
-               Large_Response : SMB.Bytes
-                 (0 .. 79 + SMB.Core_Protocol.Maximum_IO_Chunk);
-               Final_Response : SMB.Bytes (0 .. 80) := (others => 0);
-               Large_Result : SMB.Bytes
-                 (0 .. SMB.Core_Protocol.Maximum_IO_Chunk);
-            begin
-               SMB.Core_Client.Start_Read
-                 (Large_Transfer, State, Coordinator_Token, 600,
-                  SMB.Core_Protocol.Maximum_IO_Chunk + 1, Status);
-               SMB.Core_Client.Prepare_Next
-                 (Large_Transfer, State, Read_Packet, Used, Status);
-               SMB.Core_Client.Transfer_Send_Succeeded
-                 (Large_Transfer, State, Status);
-               Large_Response := (others => 0);
-               Prepare_Response
-                 (Large_Response, SMB.Core_Wire.Command_Code (8),
-                  SMB.Wire.U64 (Read_Packet, 24), Tree_Id, Session_Id, True);
-               Large_Response (64) := 17;
-               SMB.Wire.Put_U16 (Large_Response, 66, 80);
-               SMB.Wire.Put_U32
-                 (Large_Response, 68,
-                  SMB.Core_Protocol.Maximum_IO_Chunk);
-               for Index in 0 .. SMB.Core_Protocol.Maximum_IO_Chunk - 1 loop
-                  Large_Response (80 + Index) := SMB.Byte (Index mod 256);
-               end loop;
-               SMB.Wire.Sign (Large_Response, Key);
-               SMB.Core_Client.Complete_Read
-                 (Large_Transfer, State, Large_Response, Nt_Status, Status);
-               Assert
-                 (Status = SMB.Ok
-                  and then SMB.Core_Client.Transfer_Completed_Of
-                    (Large_Transfer) =
-                      SMB.Core_Protocol.Maximum_IO_Chunk
-                  and then SMB.Core_Client.Transfer_Stage_Of
-                    (Large_Transfer) = SMB.Core_Client.Ready,
-                  "full READ chunk preserves remaining transfer");
-               SMB.Core_Client.Prepare_Next
-                 (Large_Transfer, State, Read_Packet, Used, Status);
-               Assert
-                 (Status = SMB.Ok
-                  and then SMB.Core_Wire.Encoded_U64 (Read_Packet, 72) =
-                    600 + SMB.Core_Protocol.Maximum_IO_Chunk,
-                  "READ chunk continuation advances validated offset");
-               SMB.Core_Client.Transfer_Send_Succeeded
-                 (Large_Transfer, State, Status);
-               Prepare_Response
-                 (Final_Response, SMB.Core_Wire.Command_Code (8),
-                  SMB.Wire.U64 (Read_Packet, 24), Tree_Id, Session_Id, True);
-               Final_Response (64) := 17;
-               SMB.Wire.Put_U16 (Final_Response, 66, 80);
-               SMB.Wire.Put_U32 (Final_Response, 68, 1);
-               Final_Response (80) := 16#AA#;
-               SMB.Wire.Sign (Final_Response, Key);
-               SMB.Core_Client.Complete_Read
-                 (Large_Transfer, State, Final_Response, Nt_Status, Status);
-               SMB.Core_Client.Copy_Read_Result
-                 (Large_Transfer, Large_Result, Used, Status);
-               Assert
-                 (Status = SMB.Ok
-                  and then Used =
-                    SMB.Core_Protocol.Maximum_IO_Chunk + 1
-                  and then Large_Result (0) = 0
-                  and then Large_Result (255) = 255
-                  and then Large_Result (SMB.Core_Protocol.Maximum_IO_Chunk)
-                    = 16#AA#,
-                  "multi-chunk READ result preserves accumulated prefix");
-
-               SMB.Core_Client.Start_Read
-                 (Large_Transfer, State, Coordinator_Token, 600,
-                  SMB.Core_Protocol.Maximum_IO_Chunk + 1, Status);
-               SMB.Core_Client.Prepare_Next
-                 (Large_Transfer, State, Read_Packet, Used, Status);
-               SMB.Core_Client.Transfer_Send_Succeeded
-                 (Large_Transfer, State, Status);
-               SMB.Wire.Put_U64
-                 (Large_Response, 24, SMB.Wire.U64 (Read_Packet, 24));
-               SMB.Wire.Sign (Large_Response, Key);
-               SMB.Core_Client.Complete_Read
-                 (Large_Transfer, State, Large_Response, Nt_Status, Status);
-               Assert (Status = SMB.Ok, "READ progress before EOF");
-               SMB.Core_Client.Prepare_Next
-                 (Large_Transfer, State, Read_Packet, Used, Status);
-               SMB.Core_Client.Transfer_Send_Succeeded
-                 (Large_Transfer, State, Status);
-               Prepare_Response
-                 (Final_Response, SMB.Core_Wire.Command_Code (8),
-                  SMB.Wire.U64 (Read_Packet, 24), Tree_Id, Session_Id, True);
-               Final_Response (64) := 9;
-               SMB.Wire.Put_U32 (Final_Response, 8, SMB.Status_End_Of_File);
-               SMB.Wire.Sign (Final_Response, Key);
-               SMB.Core_Client.Complete_Read
-                 (Large_Transfer, State, Final_Response, Nt_Status, Status);
-               Assert
-                 (Status = SMB.Ok and then Nt_Status = SMB.Status_End_Of_File,
-                  "EOF after a full READ chunk");
-               SMB.Core_Client.Copy_Read_Result
-                 (Large_Transfer, Large_Result, Used, Status);
-               Assert
-                 (Status = SMB.Ok
-                  and then Used = SMB.Core_Protocol.Maximum_IO_Chunk
-                  and then (for all Index in 0 .. Used - 1 =>
-                    Large_Result (Index) = SMB.Byte (Index mod 256))
-                  and then not SMB.Engine.Has_Pending_Request (State)
-                  and then not SMB.Engine.Has_Validated_Response (State),
-                  "EOF after progress lost the validated READ prefix");
-            end;
-         end;
          SMB.Core_Client.Complete
            (Coordinator, State, Response, Nt_Status,
             Rejected_Token, Status);
@@ -11418,134 +10916,6 @@ procedure Test_Suite is
       SMB.Core_Client.Abort_Operation (Coordinator, State, Status);
       Assert (Status = SMB.Ok, "abort reused coordinator request");
 
-      Reconnect_Share;
-      Create_Transfer_Handle;
-      declare
-         Transfer : SMB.Core_Client.Transfer (1);
-         Packet : SMB.Bytes (0 .. 112) := (others => 0);
-         Used : Natural;
-      begin
-         SMB.Core_Client.Start_Write
-           (Transfer, State, Coordinator_Token, 0,
-            SMB.Bytes'(0 => 16#AA#), Status);
-         SMB.Core_Client.Prepare_Next
-           (Transfer, State, Packet, Used, Status);
-         Assert (Status = SMB.Ok, "prepare transfer for abort");
-         SMB.Core_Client.Abort_Transfer (Transfer, State, Status);
-         Assert
-           (Status = SMB.Ok
-            and then SMB.Core_Client.Transfer_Stage_Of (Transfer) =
-              SMB.Core_Client.Transfer_Failed
-            and then not SMB.Engine.Has_Pending_Request (State)
-            and then SMB.Engine.Current_Phase (State) =
-              SMB.Engine.Disconnected,
-            "transfer abort retained request or session");
-      end;
-
-      Reconnect_Share;
-      Create_Transfer_Handle;
-      declare
-         Transfer : SMB.Core_Client.Transfer (1);
-         Packet : SMB.Bytes (0 .. 112) := (others => 0);
-         Response : SMB.Bytes (0 .. 79) := (others => 0);
-         Used : Natural;
-      begin
-         SMB.Core_Client.Start_Write
-           (Transfer, State, Coordinator_Token, 0,
-            SMB.Bytes'(0 => 16#AA#), Status);
-         SMB.Core_Client.Prepare_Next
-           (Transfer, State, Packet, Used, Status);
-         SMB.Core_Client.Transfer_Send_Succeeded
-           (Transfer, State, Status);
-         Prepare_Response
-           (Response, SMB.Core_Wire.Command_Code (9),
-            SMB.Wire.U64 (Packet, 24), Tree_Id, Session_Id, True);
-         Response (64) := 17;
-         SMB.Wire.Put_U32 (Response, 68, 0);
-         SMB.Wire.Sign (Response, Key);
-         SMB.Core_Client.Complete_Write
-           (Transfer, State, Response, Nt_Status, Status);
-         Assert
-           (Status = SMB.Invalid_Protocol
-            and then Nt_Status = SMB.Success
-            and then SMB.Core_Client.Transfer_Completed_Of (Transfer) = 0
-            and then SMB.Core_Client.Transfer_Stage_Of (Transfer) =
-              SMB.Core_Client.Transfer_Failed
-            and then SMB.Engine.Current_Phase (State) =
-              SMB.Engine.Disconnected
-            and then not SMB.Engine.Has_Open_Handles (State),
-            "zero-count WRITE did not invalidate transfer state");
-      end;
-
-      Reconnect_Share;
-      Create_Transfer_Handle;
-      declare
-         Transfer : SMB.Core_Client.Transfer (1);
-         Packet : SMB.Bytes (0 .. 112) := (others => 0);
-         Response : SMB.Bytes (0 .. 79) := (others => 0);
-         Used : Natural;
-      begin
-         SMB.Core_Client.Start_Write
-           (Transfer, State, Coordinator_Token, 0,
-            SMB.Bytes'(0 => 16#AA#), Status);
-         SMB.Core_Client.Prepare_Next
-           (Transfer, State, Packet, Used, Status);
-         SMB.Core_Client.Transfer_Send_Succeeded
-           (Transfer, State, Status);
-         Prepare_Response
-           (Response, SMB.Core_Wire.Command_Code (9),
-            SMB.Wire.U64 (Packet, 24), Tree_Id, Session_Id, True);
-         Response (64) := 17;
-         SMB.Wire.Put_U32 (Response, 68, 2);
-         SMB.Wire.Sign (Response, Key);
-         SMB.Core_Client.Complete_Write
-           (Transfer, State, Response, Nt_Status, Status);
-         Assert
-           (Status /= SMB.Ok
-            and then SMB.Core_Client.Transfer_Completed_Of (Transfer) = 0
-            and then SMB.Core_Client.Transfer_Stage_Of (Transfer) =
-              SMB.Core_Client.Transfer_Failed
-            and then SMB.Engine.Current_Phase (State) =
-              SMB.Engine.Disconnected
-            and then not SMB.Engine.Has_Pending_Request (State),
-            "over-count WRITE response advanced or kept the session");
-      end;
-
-      Reconnect_Share;
-      Create_Transfer_Handle;
-      declare
-         Transfer : SMB.Core_Client.Transfer (1);
-         Packet : SMB.Bytes (0 .. 112) := (others => 0);
-         Response : SMB.Bytes (0 .. 80) := (others => 0);
-         Used : Natural;
-      begin
-         SMB.Core_Client.Start_Read
-           (Transfer, State, Coordinator_Token, 0, 1, Status);
-         SMB.Core_Client.Prepare_Next
-           (Transfer, State, Packet, Used, Status);
-         SMB.Core_Client.Transfer_Send_Succeeded
-           (Transfer, State, Status);
-         Prepare_Response
-           (Response, SMB.Core_Wire.Command_Code (8),
-            SMB.Wire.U64 (Packet, 24), Tree_Id, Session_Id, True);
-         Response (64) := 17;
-         SMB.Wire.Put_U16 (Response, 66, 80);
-         SMB.Wire.Put_U32 (Response, 68, 1);
-         Response (80) := 16#AA#;
-         SMB.Wire.Sign (Response, Key);
-         Response (48) := Response (48) xor 1;
-         SMB.Core_Client.Complete_Read
-           (Transfer, State, Response, Nt_Status, Status);
-         Assert
-           (Status = SMB.Signature_Error
-            and then SMB.Core_Client.Transfer_Completed_Of (Transfer) = 0
-            and then SMB.Core_Client.Transfer_Stage_Of (Transfer) =
-              SMB.Core_Client.Transfer_Failed
-            and then SMB.Engine.Current_Phase (State) =
-              SMB.Engine.Disconnected
-            and then not SMB.Engine.Has_Pending_Request (State),
-            "tampered transfer response advanced progress or kept the session");
-      end;
       Test_Directory_Coordinator;
       Test_Connection_Coordinator;
       Test_Connection_Edges;
@@ -12802,7 +12172,6 @@ begin
       if Ada.Command_Line.Argument_Count /= 1
         or else (Ada.Command_Line.Argument (1) /= "transport-core"
                  and then Ada.Command_Line.Argument (1) /= "crypto-equality"
-                 and then Ada.Command_Line.Argument (1) /= "transfer-progress"
                  and then Ada.Command_Line.Argument (1) /= "directory-counters"
                  and then Ada.Command_Line.Argument (1) /= "clock-core"
                  and then Ada.Command_Line.Argument (1) /= "path-contracts"
@@ -12841,8 +12210,6 @@ begin
          Test_Crypto_Equality;
       elsif Ada.Command_Line.Argument (1) = "directory-counters" then
          Test_Directory_Counters;
-      elsif Ada.Command_Line.Argument (1) = "transfer-progress" then
-         Test_Transfer_Progress;
       elsif Ada.Command_Line.Argument (1) = "core-client" then
          Core_Client_Tests.Run;
       elsif Ada.Command_Line.Argument (1) = "core-query" then
@@ -12963,7 +12330,6 @@ begin
    Test_Core_Protocol;
    Test_Protocol_Builders;
    Test_Protocol_Parsers;
-   Test_Transfer_Progress;
    Test_Directory_Counters;
    Response_Mutation_Tests;
    Header_Mutation_Tests;

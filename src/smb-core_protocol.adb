@@ -1594,58 +1594,6 @@ package body SMB.Core_Protocol with SPARK_Mode is
       Cursor := Info.Next_Cursor;
    end Parse_Directory_Entry;
 
-   procedure Advance_Transfer
-     (Position : in out SMB.QWord;
-      Remaining : in out Natural;
-      Requested, Count : Natural;
-      Status : out SMB.Core_Status;
-      Require_Progress : Boolean := True) is
-   begin
-      Status := SMB.Ok;
-      if Count = 0 and then Requested /= 0 and then Require_Progress then
-         Status := SMB.Invalid_Value;
-         return;
-      end if;
-      if Count > Requested or else Count > Remaining then
-         Status := SMB.Invalid_Value;
-         return;
-      end if;
-      if SMB.QWord (Count) > SMB.QWord'Last - Position then
-         Status := SMB.Invalid_Offset;
-         return;
-      end if;
-      Position := Position + SMB.QWord (Count);
-      Remaining := Remaining - Count;
-   end Advance_Transfer;
-
-   procedure Select_Transfer_Amount
-     (Remaining, Limit : Natural;
-      Amount : out Natural;
-      Status : out SMB.Core_Status) is
-   begin
-      Amount := 0;
-      if Remaining = 0 then
-         Status := SMB.Ok;
-      elsif Limit = 0 then
-         Status := SMB.Invalid_Value;
-      else
-         Amount := Natural'Min (Remaining, Limit);
-         Status := SMB.Ok;
-      end if;
-   end Select_Transfer_Amount;
-
-   procedure Check_Transfer_Range
-     (Base_Offset : SMB.QWord;
-      Total : Natural;
-      Status : out SMB.Core_Status) is
-   begin
-      if SMB.QWord (Total) > SMB.QWord'Last - Base_Offset then
-         Status := SMB.Invalid_Offset;
-      else
-         Status := SMB.Ok;
-      end if;
-   end Check_Transfer_Range;
-
    procedure Count_Directory_Page
      (Pages : in out Natural;
       Status : out SMB.Core_Status) is

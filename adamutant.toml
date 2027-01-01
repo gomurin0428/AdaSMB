@@ -8,8 +8,8 @@
 # unit test can check.
 mutate = ["src/*.adb"]
 # The socket facade and transport need a live SMB server or peer: only the
-# integration, transport and Kerberos client tests exercise them, and those are
-# too slow to run once per mutant.
+# integration tests and those with a server in Python exercise them, and those
+# are too slow to run once per mutant.
 exclude = ["src/smb-client.adb", "src/smb-transport.adb"]
 build = "gprbuild -q -p -P smb_tests.gpr test_suite.adb"
 # test_suite, then the comparison tests of the mutated unit.

@@ -214,6 +214,11 @@ package body SMB.Transport is
       Address := GNAT.Sockets.Network_Socket_Address
         (Address_Of (Host), GNAT.Sockets.Port_Type (Port));
       GNAT.Sockets.Create_Socket (Channel.Socket, Address.Family);
+      --  The system must not hold back a small request until the one before
+      --  it has been acknowledged.
+      GNAT.Sockets.Set_Socket_Option
+        (Channel.Socket, GNAT.Sockets.IP_Protocol_For_TCP_Level,
+         (GNAT.Sockets.No_Delay, True));
       GNAT.Sockets.Connect_Socket
         (Channel.Socket, Address,
          GNAT.Sockets.Selector_Duration (Timeout_Seconds),

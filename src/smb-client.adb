@@ -17,13 +17,14 @@ with SMB.Core_Protocol;
 with SMB.Core_Query;
 with SMB.Core_Resize;
 with SMB.Core_Text;
+with SMB.Core_Transfer;
+with SMB.Core_Window;
 with SMB.Core_Wire;
 
 package body SMB.Client is
    use type Ada.Exceptions.Exception_Id;
    use type SMB.Engine.Phase;
    use type SMB.Core_Client.Operation_Stage;
-   use type SMB.Core_Client.Transfer_Stage;
    use type SMB.Core_Client.Authentication_Stage;
    use type SMB.Core_Client.Directory_Stage;
    use type SMB.Core_Client.Metadata_Stage;
@@ -32,6 +33,8 @@ package body SMB.Client is
    use type SMB.Core_Connection.Connection_Stage;
    use type SMB.Core_KDC.Failure;
    use type SMB.Core_KDC.Stage;
+   use type SMB.Core_Transfer.Transfer_Kind;
+   use type SMB.Core_Window.Stop_Reason;
    use type SMB.DWord;
    use type SMB.QWord;
 
@@ -40,12 +43,9 @@ package body SMB.Client is
    Authenticated : constant SMB.Engine.Phase := SMB.Engine.Authenticated;
    Share_Connected : constant SMB.Engine.Phase := SMB.Engine.Share_Connected;
 
-   --  Transfers, coordinators and request buffers hold 64 KiB to 1 MiB, so
-   --  they are kept off the caller's stack. Each one is held by an owner that
-   --  frees it when the subprogram is left, normally or by an exception.
-   type Transfer_Access is access SMB.Core_Client.Transfer;
-   package Transfer_Owners is new SMB.Heap_Owner
-     (SMB.Core_Client.Transfer, Transfer_Access);
+   --  Coordinators and request buffers hold 64 KiB to 1 MiB, so they are kept
+   --  off the caller's stack. Each one is held by an owner that frees it when
+   --  the subprogram is left, normally or by an exception.
    type Authentication_Access is access SMB.Core_Client.Authentication;
    package Authentication_Owners is new SMB.Heap_Owner
      (SMB.Core_Client.Authentication, Authentication_Access);
@@ -109,6 +109,39 @@ package body SMB.Client is
         (Source'First + Offset .. Source'First + Offset + Length - 1);
    end Slice;
 
+   procedure Require_Transfer_Status
+     (Status : SMB.Core_Status;
+      Context : String) is
+   begin
+      if Status = SMB.Ok then
+         return;
+      elsif Status in SMB.Invalid_State_Status | SMB.Invalid_Handle_Status then
+         raise SMB.Invalid_State with
+           Context & ": " & SMB.Core_Status'Image (Status);
+      else
+         raise SMB.Protocol_Error with
+           Context & ": " & SMB.Core_Status'Image (Status);
+      end if;
+   end Require_Transfer_Status;
+
+   --  Packet is a received frame. If the connection encrypts, this decrypts
+   --  it where it is. Its message begins at First.
+   procedure Open_Frame
+     (Client : in out Connection;
+      Packet : in out SMB.Bytes;
+      First : out Natural)
+   is
+      Status : SMB.Core_Status;
+   begin
+      First := Packet'First;
+      if SMB.Engine.Is_Encrypting (Client.Core.Item.all) then
+         --  The engine accepts nothing else while encryption is on.
+         SMB.Engine.Unwrap_Response (Client.Core.Item.all, Packet, Status);
+         Require_Transfer_Status (Status, "SMB encrypted response");
+         First := Packet'First + SMB.Core_Transform.Header_Size;
+      end if;
+   end Open_Frame;
+
    function Receive_Response (Client : in out Connection) return SMB.Bytes is
       Deadline : constant Ada.Real_Time.Time :=
         SMB.Transport.Receive_Deadline (Client.Channel);
@@ -122,18 +155,9 @@ package body SMB.Client is
             --  decrypted where it is.
             Packet : SMB.Bytes :=
               SMB.Transport.Receive_Frame (Client.Channel, Deadline);
-            First : Natural := Packet'First;
+            First : Natural;
          begin
-            if SMB.Engine.Is_Encrypting (Client.Core.Item.all) then
-               --  The engine accepts nothing else while encryption is on.
-               SMB.Engine.Unwrap_Response
-                 (Client.Core.Item.all, Packet, Status);
-               if Status /= SMB.Ok then
-                  raise SMB.Protocol_Error with
-                    "SMB encrypted response: " & SMB.Core_Status'Image (Status);
-               end if;
-               First := Packet'First + SMB.Core_Transform.Header_Size;
-            end if;
+            Open_Frame (Client, Packet, First);
             SMB.Engine.Inspect_Interim_Response
               (Client.Core.Item.all, Packet (First .. Packet'Last), Is_Interim,
                Status);
@@ -199,6 +223,11 @@ package body SMB.Client is
       end if;
    end Get_Entropy;
 
+   --  Not after Client's finalization. An object that is finalized after it
+   --  may still ask whether it is connected, and disconnect it.
+   function Has_Engine (Client : Connection) return Boolean is
+     (Client.Core.Item /= null);
+
    procedure Clear_State (Client : in out Connection) is
       Engine_Status : SMB.Core_Status;
    begin
@@ -225,21 +254,6 @@ package body SMB.Client is
            "server returned NTSTATUS" & SMB.DWord'Image (Status);
       end if;
    end Require_Status;
-
-   procedure Require_Transfer_Status
-     (Status : SMB.Core_Status;
-      Context : String) is
-   begin
-      if Status = SMB.Ok then
-         return;
-      elsif Status in SMB.Invalid_State_Status | SMB.Invalid_Handle_Status then
-         raise SMB.Invalid_State with
-           Context & ": " & SMB.Core_Status'Image (Status);
-      else
-         raise SMB.Protocol_Error with
-           Context & ": " & SMB.Core_Status'Image (Status);
-      end if;
-   end Require_Transfer_Status;
 
    procedure Require_Authentication_Status
      (Status : SMB.Core_Status;
@@ -1199,85 +1213,208 @@ package body SMB.Client is
         (Client, UTF16_Name, Mode, Disposition, False);
    end Open_File;
 
+   --  Whatever ends a call of Read or Write early, also the abort of its
+   --  task, must not leave a request behind: that ends the connection.
+   type Transfer_Guard (Client : not null access Connection) is
+     new Ada.Finalization.Limited_Controlled with null record;
+   overriding procedure Finalize (Guard : in out Transfer_Guard);
+
+   overriding procedure Finalize (Guard : in out Transfer_Guard) is
+      Client : Connection renames Guard.Client.all;
+   begin
+      if Has_Engine (Client)
+        and then
+          (SMB.Engine.Has_Pending_Request (Client.Core.Item.all)
+           or else SMB.Engine.Has_Requests_In_Flight (Client.Core.Item.all)
+           or else
+             SMB.Engine.Current_Phase (Client.Core.Item.all) = Disconnected)
+      then
+         Clear_State_Preserving_Status (Client);
+      end if;
+   end Finalize;
+
+   procedure Start_Transfer
+     (Client : Connection;
+      Value : out SMB.Core_Transfer.Transfer;
+      Kind : SMB.Core_Transfer.Transfer_Kind;
+      File : Handle;
+      Offset : SMB.QWord;
+      Total : Natural;
+      Go_On : Boolean)
+   is
+      Status : SMB.Core_Status;
+   begin
+      SMB.Core_Transfer.Start
+        (Value, Client.Core.Item.all, Kind, File.Engine_Token, Offset, Total,
+         Go_On, Status);
+      Require_Transfer_Status
+        (Status,
+         (if Kind = SMB.Core_Transfer.Read_Transfer then "SMB READ start"
+          else "SMB WRITE start"));
+   end Start_Transfer;
+
+   --  Sends the requests of a call that has been started and takes their
+   --  answers, until the call is finished and nothing is in flight. Prepare
+   --  begins the request for the next part and writes it to Packet, and Take
+   --  takes a response. Command is for the messages of exceptions.
+   generic
+      Command : String;
+      with procedure Prepare
+        (Length : SMB.Core_Window.Part_Length;
+         Packet : out SMB.Bytes;
+         Status : out SMB.Core_Status);
+      with procedure Take
+        (Packet : SMB.Bytes;
+         Is_Final : out Boolean;
+         Status : out SMB.Core_Status);
+   procedure Run_Transfer
+     (Client : in out Connection;
+      Value : in out SMB.Core_Transfer.Transfer);
+
+   procedure Run_Transfer
+     (Client : in out Connection;
+      Value : in out SMB.Core_Transfer.Transfer)
+   is
+      function Request_Size
+        (Length : SMB.Core_Window.Part_Length) return Positive
+      is (if SMB.Core_Transfer.Kind_Of (Value) =
+            SMB.Core_Transfer.Read_Transfer
+          then SMB.Core_Transfer.Read_Size
+          else SMB.Core_Transfer.Write_Size (Length));
+      function Parts return SMB.Core_Window.Window is
+        (SMB.Core_Transfer.Window_Of (Value));
+      Packet : Bytes_Owners.Owner;
+      Next : SMB.Core_Window.Step;
+      Length : Natural;
+      Status : SMB.Core_Status;
+   begin
+      loop
+         SMB.Core_Transfer.Decide (Value, Client.Core.Item.all, Next, Length);
+         case Next is
+            when SMB.Core_Window.Send =>
+               if Packet.Item = null then
+                  --  Room for the largest part of the call
+                  Packet.Item := new SMB.Bytes
+                    (0 .. Request_Size
+                            (Natural'Min
+                               (SMB.Core_Window.Largest_Of (Parts),
+                                SMB.Core_Window.Total_Of (Parts))) - 1);
+               end if;
+               declare
+                  Request : SMB.Bytes renames
+                    Packet.Item (0 .. Request_Size (Length) - 1);
+               begin
+                  Prepare (Length, Request, Status);
+                  Require_Transfer_Status (Status, Command & " preparation");
+                  Send_Request (Client, Request);
+               end;
+               SMB.Engine.Park_Request (Client.Core.Item.all, Status);
+               Require_Transfer_Status
+                 (Status, Command & " send acknowledgement");
+            when SMB.Core_Window.Wait =>
+               --  An interim response does not extend the time limit.
+               declare
+                  Deadline : constant Ada.Real_Time.Time :=
+                    SMB.Transport.Receive_Deadline (Client.Channel);
+                  Is_Final : Boolean;
+               begin
+                  loop
+                     declare
+                        Response : SMB.Bytes :=
+                          SMB.Transport.Receive_Frame
+                            (Client.Channel, Deadline);
+                        First : Natural;
+                     begin
+                        Open_Frame (Client, Response, First);
+                        Take (Response (First .. Response'Last), Is_Final,
+                              Status);
+                     end;
+                     Require_Transfer_Status (Status, Command & " response");
+                     exit when Is_Final;
+                  end loop;
+               end;
+               Client.Last_Status := SMB.Core_Window.Status_Of (Parts);
+            when SMB.Core_Window.Finish =>
+               exit;
+         end case;
+      end loop;
+      if SMB.Core_Window.Reason_Of (Parts) = SMB.Core_Window.Refused then
+         Require_Status (Client, SMB.Core_Window.Status_Of (Parts));
+      end if;
+   end Run_Transfer;
+
+   --  Reads into Data, which has no more than Natural'Last bytes. If Go_On
+   --  is False, it ends at the first short answer.
+   procedure Read_Data
+     (Client : in out Connection;
+      File : Handle;
+      Offset : SMB.QWord;
+      Data : in out SMB.Bytes;
+      Count : out Natural;
+      Go_On : Boolean)
+   is
+      Value : SMB.Core_Transfer.Transfer;
+      Guard : Transfer_Guard (Client'Access);
+      pragma Unreferenced (Guard);
+
+      procedure Prepare
+        (Length : SMB.Core_Window.Part_Length;
+         Packet : out SMB.Bytes;
+         Status : out SMB.Core_Status) is
+      begin
+         SMB.Core_Transfer.Prepare_Read
+           (Value, Client.Core.Item.all, Length, Packet, Status);
+      end Prepare;
+
+      procedure Take
+        (Packet : SMB.Bytes;
+         Is_Final : out Boolean;
+         Status : out SMB.Core_Status) is
+      begin
+         SMB.Core_Transfer.Take_Read_Answer
+           (Value, Client.Core.Item.all, Packet, Data, Is_Final, Status);
+      end Take;
+
+      procedure Run is new Run_Transfer ("SMB READ", Prepare, Take);
+   begin
+      Start_Transfer
+        (Client, Value, SMB.Core_Transfer.Read_Transfer, File, Offset,
+         Data'Length, Go_On);
+      Run (Client, Value);
+      Count := SMB.Core_Window.End_Of (SMB.Core_Transfer.Window_Of (Value));
+   end Read_Data;
+
+   procedure Read
+     (Client : in out Connection;
+      File : Handle;
+      Offset : SMB.QWord;
+      Data : out SMB.Bytes;
+      Count : out Natural) is
+   begin
+      if Data'Length > SMB.Core_Transfer.Maximum_Total then
+         raise SMB.Protocol_Error with "invalid SMB read request";
+      end if;
+      Read_Data (Client, File, Offset, Data, Count, Go_On => True);
+   end Read;
+
    function Read
      (Client : in out Connection;
       File : Handle;
       Offset : SMB.QWord;
-      Length : Positive) return SMB.Bytes is
-      function Checked_Length return Natural is
-      begin
-         if Length > SMB.Maximum_Frame_Size then
-            raise SMB.Protocol_Error with "invalid SMB read request";
-         end if;
-         return Length;
-      end Checked_Length;
-      Capacity : constant Natural := Checked_Length;
-      Transfer : Transfer_Owners.Owner;
+      Length : Positive) return SMB.Bytes
+   is
       Output : Bytes_Owners.Owner;
-      Packet : Bytes_Owners.Owner;
-      Used : Natural;
-      Completed : Natural;
-      Nt_Status : SMB.DWord;
-      Core_Status : SMB.Core_Status;
+      Count : Natural;
    begin
-      Transfer.Item := new SMB.Core_Client.Transfer (Capacity);
-      Output.Item := new SMB.Bytes (0 .. Capacity - 1);
-      Packet.Item := new SMB.Bytes
-        (0 .. SMB.Core_Wire.Header_Size + 48
-           + SMB.Core_Protocol.Maximum_IO_Chunk - 1);
-      SMB.Core_Client.Start_Read
-        (Transfer.Item.all, Client.Core.Item.all, File.Engine_Token, Offset,
-         Capacity, Core_Status);
-      Require_Transfer_Status (Core_Status, "SMB READ start");
-      while SMB.Core_Client.Transfer_Stage_Of (Transfer.Item.all) /=
-        SMB.Core_Client.Transfer_Finished
-      loop
-         SMB.Core_Client.Prepare_Next
-           (Transfer.Item.all, Client.Core.Item.all, Packet.Item.all, Used,
-            Core_Status);
-         Require_Transfer_Status (Core_Status, "SMB READ preparation");
-         Send_Request (Client, Packet.Item (0 .. Used - 1));
-         SMB.Core_Client.Transfer_Send_Succeeded
-           (Transfer.Item.all, Client.Core.Item.all, Core_Status);
-         Require_Transfer_Status (Core_Status, "SMB READ send acknowledgement");
-         declare
-            Response : constant SMB.Bytes :=
-              Receive_Response (Client);
-         begin
-            SMB.Core_Client.Complete_Read
-              (Transfer.Item.all, Client.Core.Item.all, Response, Nt_Status,
-               Core_Status);
-            Require_Transfer_Status (Core_Status, "SMB READ response");
-            Client.Last_Status := Nt_Status;
-            if Nt_Status /= SMB.Status_End_Of_File then
-               Require_Status (Client, Nt_Status);
-            end if;
-         end;
-      end loop;
-      SMB.Core_Client.Copy_Read_Result
-        (Transfer.Item.all, Output.Item.all, Completed, Core_Status);
-      Require_Transfer_Status (Core_Status, "SMB READ result");
-      Transfer_Owners.Release (Transfer);
-      Bytes_Owners.Release (Packet);
+      if Length > SMB.Maximum_Frame_Size then
+         raise SMB.Protocol_Error with "invalid SMB read request";
+      end if;
+      Output.Item := new SMB.Bytes (0 .. Length - 1);
+      Read_Data
+        (Client, File, Offset, Output.Item.all, Count, Go_On => False);
       return
-        (if Completed = 0 then SMB.Bytes'(1 .. 0 => 0)
-         else Output.Item (0 .. Completed - 1));
-   exception
-      when others =>
-         if Transfer.Item /= null
-           and then
-             (SMB.Core_Client.Transfer_Stage_Of (Transfer.Item.all) =
-                SMB.Core_Client.Transfer_Prepared
-              or else SMB.Core_Client.Transfer_Stage_Of (Transfer.Item.all) =
-                SMB.Core_Client.Transfer_Sent)
-         then
-            SMB.Core_Client.Abort_Transfer
-              (Transfer.Item.all, Client.Core.Item.all, Core_Status);
-         end if;
-         if SMB.Engine.Current_Phase (Client.Core.Item.all) = Disconnected then
-            Clear_State_Preserving_Status (Client);
-         end if;
-         raise;
+        (if Count = 0 then SMB.Bytes'(1 .. 0 => 0)
+         else Output.Item (0 .. Count - 1));
    end Read;
 
    function Query_Information
@@ -1433,71 +1570,39 @@ package body SMB.Client is
      (Client : in out Connection;
       File : Handle;
       Offset : SMB.QWord;
-      Data : SMB.Bytes) is
-      function Checked_Length return Natural is
+      Data : SMB.Bytes)
+   is
+      Value : SMB.Core_Transfer.Transfer;
+      Guard : Transfer_Guard (Client'Access);
+      pragma Unreferenced (Guard);
+
+      procedure Prepare
+        (Length : SMB.Core_Window.Part_Length;
+         Packet : out SMB.Bytes;
+         Status : out SMB.Core_Status) is
       begin
-         if Data'Length > SMB.Maximum_Frame_Size then
-            raise SMB.Protocol_Error with "invalid SMB write request";
-         end if;
-         return Data'Length;
-      end Checked_Length;
-      Capacity : constant Natural := Checked_Length;
-      Transfer : Transfer_Owners.Owner;
-      Packet : Bytes_Owners.Owner;
-      Used : Natural;
-      Nt_Status : SMB.DWord;
-      Core_Status : SMB.Core_Status;
+         SMB.Core_Transfer.Prepare_Write
+           (Value, Client.Core.Item.all, Data, Length, Packet, Status);
+      end Prepare;
+
+      procedure Take
+        (Packet : SMB.Bytes;
+         Is_Final : out Boolean;
+         Status : out SMB.Core_Status) is
+      begin
+         SMB.Core_Transfer.Take_Write_Answer
+           (Value, Client.Core.Item.all, Packet, Is_Final, Status);
+      end Take;
+
+      procedure Run is new Run_Transfer ("SMB WRITE", Prepare, Take);
    begin
-      Transfer.Item := new SMB.Core_Client.Transfer (Capacity);
-      --  Room for the largest WRITE this call can send.
-      Packet.Item := new SMB.Bytes
-        (0 .. SMB.Core_Wire.Header_Size + 48
-           + Natural'Min (Capacity, SMB.Core_Protocol.Maximum_Write_Chunk)
-           - 1);
-      SMB.Core_Client.Start_Write
-        (Transfer.Item.all, Client.Core.Item.all, File.Engine_Token, Offset,
-         Data, Core_Status);
-      Require_Transfer_Status (Core_Status, "SMB WRITE start");
-      while SMB.Core_Client.Transfer_Stage_Of (Transfer.Item.all) /=
-        SMB.Core_Client.Transfer_Finished
-      loop
-         SMB.Core_Client.Prepare_Next
-           (Transfer.Item.all, Client.Core.Item.all, Packet.Item.all, Used,
-            Core_Status);
-         Require_Transfer_Status (Core_Status, "SMB WRITE preparation");
-         Send_Request (Client, Packet.Item (0 .. Used - 1));
-         SMB.Core_Client.Transfer_Send_Succeeded
-           (Transfer.Item.all, Client.Core.Item.all, Core_Status);
-         Require_Transfer_Status
-           (Core_Status, "SMB WRITE send acknowledgement");
-         declare
-            Response : constant SMB.Bytes :=
-              Receive_Response (Client);
-         begin
-            SMB.Core_Client.Complete_Write
-              (Transfer.Item.all, Client.Core.Item.all, Response, Nt_Status,
-               Core_Status);
-            Require_Transfer_Status (Core_Status, "SMB WRITE response");
-            Client.Last_Status := Nt_Status;
-            Require_Status (Client, Nt_Status);
-         end;
-      end loop;
-   exception
-      when others =>
-         if Transfer.Item /= null
-           and then
-             (SMB.Core_Client.Transfer_Stage_Of (Transfer.Item.all) =
-                SMB.Core_Client.Transfer_Prepared
-              or else SMB.Core_Client.Transfer_Stage_Of (Transfer.Item.all) =
-                SMB.Core_Client.Transfer_Sent)
-         then
-            SMB.Core_Client.Abort_Transfer
-              (Transfer.Item.all, Client.Core.Item.all, Core_Status);
-         end if;
-         if SMB.Engine.Current_Phase (Client.Core.Item.all) = Disconnected then
-            Clear_State_Preserving_Status (Client);
-         end if;
-         raise;
+      if Data'Length > SMB.Core_Transfer.Maximum_Total then
+         raise SMB.Protocol_Error with "invalid SMB write request";
+      end if;
+      Start_Transfer
+        (Client, Value, SMB.Core_Transfer.Write_Transfer, File, Offset,
+         Data'Length, Go_On => True);
+      Run (Client, Value);
    end Write;
 
    procedure Close (Client : in out Connection; File : in out Handle) is
@@ -1804,11 +1909,6 @@ package body SMB.Client is
          end if;
          raise;
    end Rename;
-
-   --  Not after Client's finalization. An object that is finalized after it
-   --  may still ask whether it is connected, and disconnect it.
-   function Has_Engine (Client : Connection) return Boolean is
-     (Client.Core.Item /= null);
 
    procedure Disconnect (Client : in out Connection) is
       Packet : SMB.Bytes (0 .. 67) := (others => 0);
