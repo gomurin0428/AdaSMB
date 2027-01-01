@@ -1187,10 +1187,11 @@ Phase 4 of [shares-design.md](shares-design.md), whose rules hold. The
   0 to 2 by default. Three do not reach all that the model knows. So CI's six
   runs with Samba have 0 to 17 between them, and Windows Server has 9 to 17.
   An error names the seed, and `Model(seed).calls(400)` gives its calls.
-* With the seeds 0 to 17 this test alone finds 37 of the mistakes above. It
-  also finds one that no test had noticed: `Connect_Share` took a new default
-  share in the place of one that the server had ended, where it must raise
-  `SMB.Invalid_State`. `tests/shares_integration.py` has that case now, too.
+* With the seeds 0 to 17 this test alone finds 37 of the mistakes above. The
+  review of #211 put in one more, which no test had noticed until then: a
+  `Connect_Share` that takes a new default share in the place of one that the
+  server has ended, instead of raising `SMB.Invalid_State`. These calls find
+  it, and `tests/shares_integration.py` has that case now, too.
 * The random calls passed with 1,200 seeds in each of three settings of Samba
   4.23.6, 1.5 million calls, and with 60 on Windows 11 over SMB 3.1.1 and 2.1.
   A larger program of this kind, which is not in the repository, made 4.95

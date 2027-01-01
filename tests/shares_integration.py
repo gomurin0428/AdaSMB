@@ -1076,30 +1076,33 @@ def call_server(calls: list[tuple[str, str | re.Pattern[str]]], environment: dic
         is_late.set()
         client.kill()
 
-    with subprocess.Popen([CLIENT, *arguments], env=environment, text=True, stdin=subprocess.PIPE,
-                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as client:
-        limit = threading.Timer(120, stop)
-        limit.start()
-        try:
-            for number, (call, wanted) in enumerate(calls, 1):
-                found = client.stdout.readline().rstrip("\n")
-                if not (wanted.fullmatch(found) if isinstance(wanted, re.Pattern)
-                        else found == wanted):
-                    raise RuntimeError(f"call {number}, {call}: {found}, not {wanted}")
-                if call.startswith("pause"):
-                    end_share()
-                    client.stdin.write("\n")
-                    client.stdin.flush()
-            rest = client.stdout.read()
-            if rest or client.wait():
-                raise RuntimeError(f"path_client ended with {client.returncode}: {rest}")
-        except Exception as error:
-            if is_late.is_set():
-                raise RuntimeError(f"path_client ran for more than 120 s: {error}") from error
-            raise
-        finally:
-            limit.cancel()
-            client.kill()
+    try:
+        with subprocess.Popen([CLIENT, *arguments], env=environment, text=True,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT) as client:
+            limit = threading.Timer(120, stop)
+            limit.start()
+            try:
+                for number, (call, wanted) in enumerate(calls, 1):
+                    found = client.stdout.readline().rstrip("\n")
+                    if not (wanted.fullmatch(found) if isinstance(wanted, re.Pattern)
+                            else found == wanted):
+                        raise RuntimeError(f"call {number}, {call}: {found}, not {wanted}")
+                    if call.startswith("pause"):
+                        end_share()
+                        client.stdin.write("\n")
+                        client.stdin.flush()
+                rest = client.stdout.read()
+                if rest or client.wait():
+                    raise RuntimeError(f"path_client ended with {client.returncode}: {rest}")
+            finally:
+                limit.cancel()
+                client.kill()
+    except Exception as error:
+        # If the client is killed during end_share, the end of the "with" fails as well.
+        if is_late.is_set():
+            raise RuntimeError(f"path_client ran for more than 120 s: {error}") from error
+        raise
 
 
 def main() -> None:

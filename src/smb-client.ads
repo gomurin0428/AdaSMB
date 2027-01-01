@@ -151,16 +151,17 @@ package SMB.Client is
    --  open files on all of them together.
    --
    --  Without ending the connection, this raises SMB.NT_Status_Error if the
-   --  server refuses the share, SMB.Invalid_State for a 65th share or before
-   --  the logon, and SMB.Protocol_Error for a name that cannot be right, or
-   --  for a share that AdaSMB cannot use: one of named pipes, such as IPC$,
-   --  a printer, or one that must be encrypted when the connection is not.
+   --  server refuses the share, SMB.Invalid_State for a 65th share or without
+   --  a logon, and SMB.Protocol_Error for a name that cannot be right, or for
+   --  a share that AdaSMB cannot use: one of named pipes, such as IPC$, a
+   --  printer, or one that must be encrypted when the connection is not.
    --
    --  The server can end a share while it is in use. Then every call for it
    --  or its files raises SMB.NT_Status_Error, and Last_NT_Status is
-   --  SMB.Status_Network_Name_Deleted. Connect_Share knows of it only after
-   --  such a call. To go on, look at that status, disconnect the share, which
-   --  sets another Last_NT_Status, and connect it again.
+   --  SMB.Status_Network_Name_Deleted. Until such a call, Connect_Share
+   --  begins another use of the ended share. To go on, look at that status,
+   --  disconnect the share, which sets another Last_NT_Status, and connect it
+   --  again.
    function Connect_Share
      (Client : in out Connection; Name : String) return Share;
 
