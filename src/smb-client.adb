@@ -1188,6 +1188,10 @@ package body SMB.Client is
       end if;
       Execute_Connection (Client, Operation, Packet, Used);
       Require_Status (Client, Client.Last_Status);
+      if not SMB.Engine.Can_Open_Files (Client.Core.Item.all) then
+         raise SMB.Protocol_Error with
+           "SMB connection response was rejected";
+      end if;
    exception
       when E : others =>
          if SMB.Core_Connection.Stage_Of (Operation) in

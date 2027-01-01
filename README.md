@@ -163,7 +163,7 @@ sessions, file I/O and directory operations.
   same time has to manage up to 7.5 MiB within the limit: with the default of
   10 s, about 800 KB/s.
 * Stack usage is outside the proofs. The state of a `Connection` (about
-  13 KiB, with its keys) and the buffers for frames, transfers, requests and
+  14 KiB, with its keys) and the buffers for frames, transfers, requests and
   directory listings live on the heap, and the socket is read 16 KiB at a time.
   Response signature verification and NTLM authentication compute
   HMAC-SHA256 / HMAC-MD5 incrementally in 64-byte blocks and copy no

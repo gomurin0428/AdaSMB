@@ -297,7 +297,11 @@ is
             and then not SMB.Engine.Has_Pending_Request (State)
             and then not SMB.Engine.Has_Validated_Response (State)
             and then
-              (if Nt_Status /= SMB.Success then
+              --  A refused request changes nothing, but a TREE_DISCONNECT
+              --  ends the share whatever the server answers.
+              (if Nt_Status /= SMB.Success
+                 and then Kind_Of (Value) /= Tree_Disconnect
+               then
                  SMB.Engine.Connection_Context_Equivalent (State'Old, State)
                else
                  (if Kind_Of (Value) /= Logoff then
@@ -307,8 +311,7 @@ is
                       SMB.Engine.Current_Epoch (State)'Old)
                  and then
                    (if Kind_Of (Value) in Negotiate | Tree_Connect then
-                      SMB.Engine.Handle_Table_Equivalent (State'Old, State)
-                      and then SMB.Engine.Current_Signing_Key (State) =
+                      SMB.Engine.Current_Signing_Key (State) =
                         SMB.Engine.Current_Signing_Key (State)'Old
                       and then SMB.Engine.Has_Signing_Key (State) =
                         SMB.Engine.Has_Signing_Key (State)'Old)
@@ -360,13 +363,22 @@ is
                         and then SMB.Engine.Current_Tree_Id (State) /= 0
                         and then SMB.Engine.Current_Tree_Id (State) =
                           SMB.Core_Wire.Encoded_U32 (Packet, 36)
+                        and then SMB.Engine.Is_Share_Added (State'Old, State)
+                        and then SMB.Engine.Can_Open_Files (State) =
+                          (Packet (Packet'First + 66) =
+                             SMB.Core_Protocol.Disk_Share
+                           and then
+                             (if (SMB.Core_Wire.Encoded_U32 (Packet, 68)
+                                    and SMB.Core_Protocol.Share_Encrypt_Data)
+                                   /= 0
+                              then SMB.Engine.Is_Encrypting (State)))
                         and then SMB.Engine.Current_Session_Id (State) =
                           SMB.Engine.Current_Session_Id (State)'Old,
                       when Tree_Disconnect =>
                         SMB.Engine.Current_Phase (State) =
                           SMB.Engine.Authenticated
-                        and then SMB.Engine.Current_Tree_Id (State) = 0
-                        and then not SMB.Engine.Has_Open_Handles (State)
+                        and then SMB.Engine.Is_Share_Removed
+                          (State'Old, State)
                         and then SMB.Engine.Current_Session_Id (State) =
                           SMB.Engine.Current_Session_Id (State)'Old
                         and then SMB.Engine.Current_Signing_Key (State) =

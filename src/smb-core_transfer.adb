@@ -9,6 +9,117 @@ is
      (Kind : Transfer_Kind) return SMB.Core_Wire.Command_Code
    is (if Kind = Read_Transfer then 8 else 9);
 
+   --  Looks for a file that is open on the current share for such a call.
+   procedure Find_File
+     (State : SMB.Engine.Engine_State;
+      File : SMB.Engine.Handle_Token;
+      Kind : Transfer_Kind;
+      File_Id : out File_Id_Bytes;
+      Status : out SMB.Core_Status)
+   with
+     Post =>
+       (if Status = SMB.Ok then
+          Has_File_Id (State, File, Kind, File_Id)
+          and then SMB.Engine.Valid_Handle
+            (State, File, Kind = Read_Transfer, Kind = Write_Transfer))
+   is
+      Access_Mode : SMB.Engine.Access_Kind;
+      Is_Directory : Boolean;
+   begin
+      SMB.Engine.Validate_Handle
+        (State, File, Kind = Read_Transfer, Kind = Write_Transfer,
+         File_Id, Access_Mode, Is_Directory, Status);
+      if Status = SMB.Ok and then Is_Directory then
+         Status := SMB.Invalid_Value;
+      end if;
+   end Find_File;
+
+   --  The lemmas and the other ghost code of Prepare_Read and Prepare_Write
+   --  are for the proof and never run. They would copy the engine's state and
+   --  go through its table of files for every request.
+   pragma Assertion_Policy (Ghost => Ignore);
+
+   --  A request that has begun changes no file, so Packet, which has the
+   --  FileId from before, is for the same file.
+   procedure Lemma_Same_File
+     (Before, After : SMB.Engine.Engine_State;
+      File : SMB.Engine.Handle_Token;
+      Kind : Transfer_Kind;
+      File_Id : File_Id_Bytes;
+      Packet : SMB.Bytes)
+   with
+     Ghost,
+     Pre =>
+       Packet'Length in Header_Size + 32 .. SMB.Maximum_Frame_Size
+       and then Request_File_Id (Packet) = File_Id
+       and then Has_File_Id (Before, File, Kind, File_Id)
+       and then SMB.Engine.Handle_Table_Equivalent (Before, After)
+       and then SMB.Engine.Current_Phase (Before) =
+         SMB.Engine.Current_Phase (After)
+       and then SMB.Engine.Current_Owner_Id (Before) =
+         SMB.Engine.Current_Owner_Id (After)
+       and then SMB.Engine.Current_Epoch (Before) =
+         SMB.Engine.Current_Epoch (After),
+     Post => Has_File_Id (After, File, Kind, Request_File_Id (Packet));
+
+   procedure Lemma_Same_File
+     (Before, After : SMB.Engine.Engine_State;
+      File : SMB.Engine.Handle_Token;
+      Kind : Transfer_Kind;
+      File_Id : File_Id_Bytes;
+      Packet : SMB.Bytes) is
+   begin
+      pragma Assert
+        (for all Mode in SMB.Engine.Access_Kind =>
+           SMB.Engine.Handle_Matches_In_States
+             (Before, After, File, File_Id, Mode, False));
+      pragma Assert
+        (for all Mode in SMB.Engine.Access_Kind =>
+           SMB.Engine.Handle_Matches_Equivalent
+             (After, File, File_Id, Request_File_Id (Packet), Mode, False));
+      pragma Assert
+        (Has_File_Id (After, File, Kind, Request_File_Id (Packet)));
+   end Lemma_Same_File;
+
+   --  What starts with the same bytes has the same fields of a WRITE, also
+   --  if its FileId comes from another place with the same bytes.
+   procedure Lemma_Write_Fields
+     (Left, Right : SMB.Bytes;
+      Left_Id, Right_Id : File_Id_Bytes;
+      Offset : SMB.QWord;
+      Length : SMB.DWord)
+   with
+     Ghost,
+     Pre =>
+       Left'Length in
+         SMB.Spec.SMB2.Write_Fields_Size .. SMB.Maximum_Frame_Size
+       and then Right'Length in
+         SMB.Spec.SMB2.Write_Fields_Size .. SMB.Maximum_Frame_Size
+       and then
+         (for all Index in 0 .. SMB.Spec.SMB2.Write_Fields_Size - 1 =>
+            Right (Right'First + Index) = Left (Left'First + Index))
+       and then Left_Id = Right_Id
+       and then SMB.Spec.SMB2.Is_Write_Fields
+         (Left, SMB.Spec.SMB2.Client_Write (Left_Id, Offset, Length)),
+     Post =>
+       SMB.Spec.SMB2.Is_Write_Fields
+         (Right, SMB.Spec.SMB2.Client_Write (Right_Id, Offset, Length));
+
+   procedure Lemma_Write_Fields
+     (Left, Right : SMB.Bytes;
+      Left_Id, Right_Id : File_Id_Bytes;
+      Offset : SMB.QWord;
+      Length : SMB.DWord)
+   is
+      pragma Annotate
+        (GNATprove, Unhide_Info, "Expression_Function_Body",
+         SMB.Spec.SMB2.Is_Write_Fields);
+   begin
+      null;
+   end Lemma_Write_Fields;
+
+   pragma Assertion_Policy (Ghost => Check);
+
    procedure Start
      (Value : out Transfer;
       State : SMB.Engine.Engine_State;
@@ -19,9 +130,7 @@ is
       Go_On : Boolean;
       Status : out SMB.Core_Status)
    is
-      File_Id : File_Id_Bytes;
-      Access_Mode : SMB.Engine.Access_Kind;
-      Is_Directory : Boolean;
+      Ignore_File_Id : File_Id_Bytes;
       Largest : constant Natural :=
         Natural'Min
           ((if Kind = Read_Transfer
@@ -36,13 +145,8 @@ is
          Status := SMB.Invalid_State_Status;
          return;
       end if;
-      SMB.Engine.Validate_Handle
-        (State, Token, Kind = Read_Transfer, Kind = Write_Transfer,
-         File_Id, Access_Mode, Is_Directory, Status);
+      Find_File (State, Token, Kind, Ignore_File_Id, Status);
       if Status /= SMB.Ok then
-         return;
-      elsif Is_Directory then
-         Status := SMB.Invalid_Value;
          return;
       elsif SMB.QWord (Total) > SMB.QWord'Last - Offset then
          Status := SMB.Invalid_Offset;
@@ -54,7 +158,7 @@ is
       end if;
       Value :=
         (Kind => Kind,
-         File_Id => File_Id,
+         File => Token,
          Offset => Offset,
          Parts => SMB.Core_Window.Start (Total, Largest, Go_On));
    end Start;
@@ -78,11 +182,19 @@ is
       pragma Annotate
         (GNATprove, Unhide_Info, "Expression_Function_Body",
          SMB.Spec.SMB2.Is_Read_Request);
+      pragma Assertion_Policy (Ghost => Ignore);
+      State_At_Entry : constant SMB.Engine.Engine_State := State
+        with Ghost;
+      File_Id : File_Id_Bytes;
       Expected : SMB.Engine.Request_Expectation;
       Message_Id : SMB.QWord;
       Used : Natural;
    begin
       Output := (others => 0);
+      Find_File (State, Value.File, Value.Kind, File_Id, Status);
+      if Status /= SMB.Ok then
+         return;
+      end if;
       SMB.Engine.Begin_Request
         (State, 8, True, True, Message_Id, Expected, Status,
          Request_Amount => Length);
@@ -90,7 +202,7 @@ is
          return;
       end if;
       SMB.Core_Protocol.Build_Read
-        (Value.File_Id,
+        (File_Id,
          Value.Offset + SMB.QWord (SMB.Core_Window.End_Of (Value.Parts)),
          Length,
          Output (Output'First + Header_Size .. Output'Last), Used, Status);
@@ -100,36 +212,10 @@ is
          SMB.Engine.Current_Signing_Key (State),
          SMB.Engine.Current_Signing (State),
          SMB.Engine.Current_SMB3_Signing_Key (State));
+      Lemma_Same_File
+        (State_At_Entry, State, Value.File, Value.Kind, File_Id, Output);
       SMB.Core_Window.Add_Part (Value.Parts, Message_Id, Length);
    end Prepare_Read;
-
-   --  What starts with the same bytes has the same fields of a WRITE.
-   procedure Lemma_Write_Fields
-     (Left, Right : SMB.Bytes;
-      Request : SMB.Spec.SMB2.Write_Request)
-   with
-     Ghost,
-     Pre =>
-       Left'Length in
-         SMB.Spec.SMB2.Write_Fields_Size .. SMB.Maximum_Frame_Size
-       and then Right'Length in
-         SMB.Spec.SMB2.Write_Fields_Size .. SMB.Maximum_Frame_Size
-       and then
-         (for all Index in 0 .. SMB.Spec.SMB2.Write_Fields_Size - 1 =>
-            Right (Right'First + Index) = Left (Left'First + Index))
-       and then SMB.Spec.SMB2.Is_Write_Fields (Left, Request),
-     Post => SMB.Spec.SMB2.Is_Write_Fields (Right, Request);
-
-   procedure Lemma_Write_Fields
-     (Left, Right : SMB.Bytes;
-      Request : SMB.Spec.SMB2.Write_Request)
-   is
-      pragma Annotate
-        (GNATprove, Unhide_Info, "Expression_Function_Body",
-         SMB.Spec.SMB2.Is_Write_Fields);
-   begin
-      null;
-   end Lemma_Write_Fields;
 
    procedure Prepare_Write
      (Value : in out Transfer;
@@ -142,23 +228,25 @@ is
       pragma Annotate
         (GNATprove, Unhide_Info, "Expression_Function_Body",
          SMB.Spec.SMB2.Is_Write_Request);
+      pragma Assertion_Policy (Ghost => Ignore);
       First : constant Natural :=
         Data'First + SMB.Core_Window.End_Of (Value.Parts);
       Offset : constant SMB.QWord :=
         Value.Offset + SMB.QWord (SMB.Core_Window.End_Of (Value.Parts));
-      Request : constant SMB.Spec.SMB2.Write_Request :=
-        SMB.Spec.SMB2.Client_Write
-          (File_Id => Value.File_Id,
-           Offset => Offset,
-           Length => SMB.DWord (Length))
-      with Ghost;
+      State_At_Entry : constant SMB.Engine.Engine_State := State
+        with Ghost;
+      File_Id : File_Id_Bytes;
       Expected : SMB.Engine.Request_Expectation;
       Message_Id : SMB.QWord;
       Used : Natural;
    begin
       Output := (others => 0);
+      Find_File (State, Value.File, Value.Kind, File_Id, Status);
+      if Status /= SMB.Ok then
+         return;
+      end if;
       SMB.Core_Protocol.Build_Write
-        (Value.File_Id, Offset, Data (First .. First + (Length - 1)),
+        (File_Id, Offset, Data (First .. First + (Length - 1)),
          Output (Output'First + Header_Size .. Output'Last), Used, Status);
       pragma Assert (Status = SMB.Ok);
       SMB.Engine.Begin_Request
@@ -178,7 +266,7 @@ is
       begin
          Lemma_Write_Fields
            (Output (Output'First + Header_Size .. Output'Last), Fields,
-            Request);
+            File_Id, File_Id, Offset, SMB.DWord (Length));
          SMB.Core_Request.Finish
            (Output, Output'Length, Expected,
             SMB.Engine.Current_Signing_Key (State),
@@ -186,8 +274,10 @@ is
             SMB.Engine.Current_SMB3_Signing_Key (State));
          Lemma_Write_Fields
            (Fields, Output (Output'First + Header_Size .. Output'Last),
-            Request);
+            File_Id, Request_File_Id (Output), Offset, SMB.DWord (Length));
       end;
+      Lemma_Same_File
+        (State_At_Entry, State, Value.File, Value.Kind, File_Id, Output);
       SMB.Core_Window.Add_Part (Value.Parts, Message_Id, Length);
    end Prepare_Write;
 

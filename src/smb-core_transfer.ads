@@ -25,7 +25,9 @@ is
    use type SMB.Core_Window.Stop_Reason;
    use type SMB.Core_Window.Window;
    use type SMB.Core_Wire.Command_Code;
+   use type SMB.Engine.Access_Kind;
    use type SMB.Engine.Engine_State;
+   use type SMB.Engine.Handle_Token;
    use type SMB.Engine.Phase;
 
    subtype File_Id_Bytes is SMB.Bytes (0 .. 15);
@@ -46,7 +48,7 @@ is
    type Transfer is private;
 
    function Kind_Of (Value : Transfer) return Transfer_Kind;
-   function File_Id_Of (Value : Transfer) return File_Id_Bytes;
+   function File_Of (Value : Transfer) return SMB.Engine.Handle_Token;
    --  Where in the file the call's data begins
    function Offset_Of (Value : Transfer) return SMB.QWord;
    function Window_Of (Value : Transfer) return SMB.Core_Window.Window
@@ -57,7 +59,7 @@ is
 
    function Same_Call (Left, Right : Transfer) return Boolean is
      (Kind_Of (Left) = Kind_Of (Right)
-      and then File_Id_Of (Left) = File_Id_Of (Right)
+      and then File_Of (Left) = File_Of (Right)
       and then Offset_Of (Left) = Offset_Of (Right)
       and then SMB.Core_Window.Same_Call
         (Window_Of (Left), Window_Of (Right)))
@@ -105,8 +107,34 @@ is
         (Window_Of (Value), SMB.Engine.Next_Request_Id (State)))
    with Ghost;
 
+   --  File is a file that is open on the current share for such a call, and
+   --  this is its FileId.
+   function Has_File_Id
+     (State : SMB.Engine.Engine_State;
+      File : SMB.Engine.Handle_Token;
+      Kind : Transfer_Kind;
+      File_Id : File_Id_Bytes) return Boolean
+   is
+     (for some Mode in SMB.Engine.Access_Kind =>
+        Mode /=
+          (if Kind = Read_Transfer then SMB.Engine.Write_Only
+           else SMB.Engine.Read_Only)
+        and then SMB.Engine.Handle_Matches (State, File, File_Id, Mode, False))
+   with Ghost;
+
+   --  The FileId of a READ or WRITE, which both have at the same place
+   function Request_File_Id (Packet : SMB.Bytes) return File_Id_Bytes is
+     (File_Id_Bytes
+        (Packet
+           (Packet'First + Header_Size + 16
+            .. Packet'First + Header_Size + 31)))
+   with
+     Ghost,
+     Pre => Packet'Length in Header_Size + 32 .. SMB.Maximum_Frame_Size;
+
    --  The request for the part of Length bytes is pending, and Packet starts
-   --  with its header.
+   --  with its header. Its TreeId is that of the current share, on which the
+   --  file is open.
    function Is_Begun
      (Before, After : Transfer;
       State : SMB.Engine.Engine_State;
@@ -117,6 +145,10 @@ is
      (Same_Call (Before, After)
       and then SMB.Engine.Has_Pending_Request (State)
       and then SMB.Engine.Pending_Request (State).Command = Command
+      and then SMB.Engine.Pending_Request (State).Tree_Id =
+        SMB.Engine.Current_Tree_Id (State)
+      and then Has_File_Id
+        (State, File_Of (After), Kind_Of (After), Request_File_Id (Packet))
       and then SMB.Engine.Pending_Request (State).Request_Amount = Length
       and then SMB.Core_Window.Is_Part_Added
         (Window_Of (Before), Window_Of (After),
@@ -126,7 +158,7 @@ is
    with
      Ghost,
      Pre =>
-       Packet'Length <= SMB.Maximum_Frame_Size
+       Packet'Length in Header_Size + 32 .. SMB.Maximum_Frame_Size
        and then SMB.Core_Window.End_Of (Window_Of (Before)) <=
          Natural'Last - Length;
 
@@ -194,6 +226,7 @@ is
      Post =>
        (if Status = SMB.Ok then
           Kind_Of (Value) = Kind
+          and then File_Of (Value) = Token
           and then Offset_Of (Value) = Offset
           and then SMB.Core_Window.Total_Of (Window_Of (Value)) = Total
           and then SMB.Core_Window.Largest_Of (Window_Of (Value)) =
@@ -206,11 +239,7 @@ is
           and then SMB.Core_Window.End_Of (Window_Of (Value)) = 0
           and then not SMB.Core_Window.Has_Parts_In_Flight (Window_Of (Value))
           and then SMB.Engine.Valid_Handle
-            (State, Token, Kind = Read_Transfer, Kind = Write_Transfer)
-          and then
-            (for some Mode in SMB.Engine.Access_Kind =>
-               SMB.Engine.Handle_Matches
-                 (State, Token, File_Id_Of (Value), Mode, False)));
+            (State, Token, Kind = Read_Transfer, Kind = Write_Transfer));
 
    --  What the call does next: see SMB.Core_Window.Decide. A Write that
    --  finishes without an error has written everything.
@@ -234,7 +263,8 @@ is
             SMB.Core_Window.Total_Of (Window_Of (Value)));
 
    --  Begins the READ for the next part, of Length bytes, and writes it to
-   --  Output.
+   --  Output. This fails if the file is not open any more, or if another
+   --  share than the file's has become the current one.
    procedure Prepare_Read
      (Value : in out Transfer;
       State : in out SMB.Engine.Engine_State;
@@ -252,7 +282,7 @@ is
           and then SMB.Spec.SMB2.Is_Read_Request
             (Output (Output'First + Header_Size .. Output'Last),
              SMB.Spec.SMB2.Client_Read
-               (File_Id => File_Id_Of (Value),
+               (File_Id => Request_File_Id (Output),
                 Offset =>
                   Offset_Of (Value)
                   + SMB.QWord
@@ -283,7 +313,7 @@ is
           and then SMB.Spec.SMB2.Is_Write_Request
             (Output (Output'First + Header_Size .. Output'Last),
              SMB.Spec.SMB2.Client_Write
-               (File_Id => File_Id_Of (Value),
+               (File_Id => Request_File_Id (Output),
                 Offset =>
                   Offset_Of (Value)
                   + SMB.QWord
@@ -390,7 +420,7 @@ private
 
    type Transfer is record
       Kind : Transfer_Kind := Read_Transfer;
-      File_Id : File_Id_Bytes := (others => 0);
+      File : SMB.Engine.Handle_Token;
       Offset : SMB.QWord := 0;
       Parts : SMB.Core_Window.Window;
    end record
@@ -408,8 +438,8 @@ private
              SMB.Core_Window.Empty | SMB.Core_Window.File_End));
 
    function Kind_Of (Value : Transfer) return Transfer_Kind is (Value.Kind);
-   function File_Id_Of (Value : Transfer) return File_Id_Bytes is
-     (Value.File_Id);
+   function File_Of (Value : Transfer) return SMB.Engine.Handle_Token is
+     (Value.File);
    function Offset_Of (Value : Transfer) return SMB.QWord is (Value.Offset);
    function Window_Of (Value : Transfer) return SMB.Core_Window.Window is
      (Value.Parts);

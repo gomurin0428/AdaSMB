@@ -590,7 +590,7 @@ package body In_Flight_Tests is
          Items (Index).Command := (if Index mod 2 = 0 then Read else Write);
          Send (State, Items (Index));
          if Index = 1 then
-            for Command of Command_List'(2, 4, 5, 6, 14, 16, 17) loop
+            for Command of Command_List'(2, 3, 4, 5, 6, 14, 16, 17) loop
                Reject_Request
                  (Command, SMB.Invalid_State_Status, "beside a WRITE:");
             end loop;

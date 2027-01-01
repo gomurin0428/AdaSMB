@@ -45,10 +45,10 @@ run-time errors like the rest.
 | `SMB.Core_Query` | QUERY_INFO lifecycle for FileNetworkOpenInformation on an open handle: request construction/signing for a live handle only, send acknowledgement, response acceptance, a 56-byte information structure read from inside the packet on success, an error NTSTATUS returned with the connection kept; otherwise `Complete` either changes nothing (`Invalid_State_Status`) or fails the operation and invalidates the connection, as an abort does |
 | `SMB.Core_Resize` | SET_INFO FileEndOfFileInformation lifecycle on an open handle that may write: a size no larger than 2**63 - 1, request construction/signing for a live writable handle only, send acknowledgement and response acceptance; as for `SMB.Core_Query`, `Complete` either succeeds, changes nothing (`Invalid_State_Status`), or fails the operation and invalidates the connection |
 | `SMB.Core_Window` | The parts of one `Read` or `Write` that are in flight, the lowest place where an answer fell short, and what comes next: every part inside the call's data, no two in flight overlapping, "wait" only while one is in flight, "finish" only when none is, and then every byte before the call's end has come or been confirmed |
-| `SMB.Core_Transfer` | The READ or WRITE for the next part and the answer to one, between `SMB.Core_Window`, `SMB.Engine` and the packets: each request names its part's offset and length, a WRITE carries that part's bytes of the caller's array, an answer is taken for the part whose request it answers, a READ's bytes go to that part's place and no other byte of the array changes, and after an answer that is not accepted nothing is pending or in flight |
+| `SMB.Core_Transfer` | The READ or WRITE for the next part and the answer to one, between `SMB.Core_Window`, `SMB.Engine` and the packets: each request names its part's offset and length, a WRITE carries that part's bytes of the caller's array, an answer is taken for the part whose request it answers, a READ's bytes go to that part's place and no other byte of the array changes, and after an answer that is not accepted nothing is pending or in flight; each request is for the call's file, which is open on the share whose TreeId the request has |
 | `SMB.Core_Request` | The header and signature of a request whose body is in place, shared by `SMB.Core_Query`, `SMB.Core_Resize` and `SMB.Core_Transfer`: the header fields written from the engine's expectation, only the signature field changed by signing, and zeros there when the request is not signed |
-| `SMB.Core_Connection` | Bounded NEGOTIATE, TREE_CONNECT, TREE_DISCONNECT, and LOGOFF lifecycle; request construction/signing, send acknowledgement, response correlation, receipt consumption, and phase-specific transitions; an SMB 3.1.1 NEGOTIATE with negotiate contexts, a negotiated dialect of 3.1.1, or 2.1 only when it was offered, and AES-GMAC signing only when it was offered |
-| `SMB.Engine` | Phases, pending requests, signed final-response acceptance (HMAC-SHA256 for SMB 2.1, AES-128-CMAC or AES-128-GMAC, as negotiated, with the derived key for 3.1.1), the response to a logon in one round (Kerberos), read first and accepted when its signature is right under the key its own token brought, the negotiated dialect, cipher, signing algorithm and preauth hash, 3.1.1 encryption (cipher keys, a nonce counter that advances once per sealed request and never wraps, and acceptance of decrypted responses only), SMB 2.x async-interim correlation, single-use response receipts and handle identity/lifetime; the credit count (one on connection, each request's charge spent, each response's grant added up to 8,192), a READ's charge of one credit per 64 KiB, only with SMB2_GLOBAL_CAP_LARGE_MTU, no request that the credits on hand do not pay for, some left after every accepted response but a LOGOFF's, unless another request is in flight, and message ids that advance by the charge; up to 32 READs and WRITEs in flight, parked when they have been sent and recalled by the MessageId of a response: their MessageIds all differ, only a READ or WRITE begins beside them, and an answer is taken only for a request in flight, and only once |
+| `SMB.Core_Connection` | Bounded NEGOTIATE, TREE_CONNECT, TREE_DISCONNECT, and LOGOFF lifecycle; request construction/signing, send acknowledgement, response correlation, receipt consumption, and phase-specific transitions; an SMB 3.1.1 NEGOTIATE with negotiate contexts, a negotiated dialect of 3.1.1, or 2.1 only when it was offered, and AES-GMAC signing only when it was offered; a TREE_CONNECT or TREE_DISCONNECT that leaves the other shares and their files as they were, and a share that is gone after its TREE_DISCONNECT, whatever the server answers |
+| `SMB.Engine` | Phases, pending requests, signed final-response acceptance (HMAC-SHA256 for SMB 2.1, AES-128-CMAC or AES-128-GMAC, as negotiated, with the derived key for 3.1.1), the response to a logon in one round (Kerberos), read first and accepted when its signature is right under the key its own token brought, the negotiated dialect, cipher, signing algorithm and preauth hash, 3.1.1 encryption (cipher keys, a nonce counter that advances once per sealed request and never wraps, and acceptance of decrypted responses only), SMB 2.x async-interim correlation, single-use response receipts and handle identity/lifetime; the credit count (one on connection, each request's charge spent, each response's grant added up to 8,192), a READ's charge of one credit per 64 KiB, only with SMB2_GLOBAL_CAP_LARGE_MTU, no request that the credits on hand do not pay for, some left after every accepted response but a LOGOFF's, unless another request is in flight, and message ids that advance by the charge; up to 32 READs and WRITEs in flight, parked when they have been sent and recalled by the MessageId of a response: their MessageIds all differ, only a READ or WRITE begins beside them, and an answer is taken only for a request in flight, and only once; up to 64 shares, each with a TreeId of its own, and the share of each open file: every request for a share is for the current one and has its TreeId, a request for a file begins only while the file's share is the current one, and another share can become that only when nothing is under way |
 
 Supported response bodies are parsed in the core after header/correlation and
 required signature validation. The response to a Kerberos logon is the one
@@ -61,7 +61,10 @@ unsigned challenge cannot authenticate a connection. CREATE and CLOSE state
 updates are coupled to the matching receipt; malformed responses invalidate the
 engine and its handles. A CLOSE frees the handle's place when it succeeds, and
 when the server refuses it because the file is closed already or its share has
-ended (`Core_Protocol.Means_Closed`). Core procedures return
+ended (`Core_Protocol.Means_Closed`). A TREE_DISCONNECT ends its share in the
+engine, with the files on it, whatever the server answers. So does a new share
+that gets the same TreeId, because the server must have ended the older one.
+Core procedures return
 status values for malformed input. Inputs must meet documented **resource/array
 bounds**, not an assumption that a peer packet is well formed. The transport caps
 received allocations before invoking the core. Public CREATE/CLOSE paths use
@@ -147,9 +150,10 @@ coordinator for bounded NEGOTIATE, TREE_CONNECT, TREE_DISCONNECT, and LOGOFF
 construction, signing, response validation, receipt handling, and Engine
 transitions. `Execute_Connection` is the trusted socket pump. OS socket setup,
 entropy, share-path validation/encoding, allocation, exception handling, and
-public facade correctness remain outside the proof. Successful TREE_DISCONNECT
-and LOGOFF use the Engine transitions performed by response acceptance; valid
-NTSTATUS errors consume one receipt while preserving the connection context.
+public facade correctness remain outside the proof. TREE_DISCONNECT and a
+successful LOGOFF use the Engine transitions performed by response acceptance.
+A valid NTSTATUS error consumes one receipt and preserves the connection
+context, but for the answer to a TREE_DISCONNECT, which always ends the share.
 Malformed or uncertain responses invalidate local state. No remote rollback or
 exactly-once behavior is claimed.
 
@@ -231,8 +235,9 @@ for every command, and the proxy of the Samba tests for every encrypted
 request it relays. MS-SMB2 (3.2.4.1.1 with 3.2.5.3.1) asks for a signature as
 long as the server has not marked the session as encrypted; the Linux and
 Samba clients leave it out whenever they encrypt, and so does this one. A
-session or share the server marks encrypted is accepted only when a cipher was
-negotiated.
+session the server marks encrypted is accepted only when a cipher was
+negotiated. A share it marks so is connected without one, too, but then no
+request for a file begins on it (`Engine.Can_Open_Files`).
 
 Once the engine encrypts, the facade passes every frame to `Unwrap_Response`
 before anything else reads it, and seals every request through `Seal_Request`.
@@ -284,10 +289,13 @@ array lower bounds. This is not a proof of the socket result itself: the
 adapter must supply the actual returned index and valid initialized bytes.
 Socket pumps, retry decisions, deadlines and exception cleanup remain trusted.
 
-Prefix-processing loop invariants in `Core_Transport` and `Core_Text` use
-runtime assertion policy `Ignore` to avoid repeatedly rescanning a growing prefix. This does **not**
-remove them from GNATprove: their initialization and preservation are proved,
-as specified by [AdaCore's assertion-policy documentation](https://docs.adacore.com/spark2014-docs/html/ug/en/source/assertion_pragmas.html).
+Prefix-processing loop invariants in `Core_Transport` and `Core_Text`, and the
+invariants of the loops over `SMB.Engine`'s tables, use runtime assertion
+policy `Ignore`, so that no step reads a growing prefix or a whole table again.
+So does the ghost code of `Core_Transfer.Prepare_Read` and `Prepare_Write`.
+This does **not** remove any of it from GNATprove: the initialization and
+preservation of the invariants are proved, as specified by
+[AdaCore's assertion-policy documentation](https://docs.adacore.com/spark2014-docs/html/ug/en/source/assertion_pragmas.html).
 Compiler run-time checks remain enabled in the project builds, and no proof
 assumption or check-suppression pragma is introduced. The library build checks
 the core's preconditions and the assertions in its code at run time, but not

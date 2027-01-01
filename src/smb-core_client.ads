@@ -779,6 +779,10 @@ is
               (State'Old, Directory_Token_Of (Value),
                Directory_File_Id_Of (Value),
                Directory_Access_Of (Value), True)
+            and then SMB.Engine.Handle_Matches_In_States
+              (State'Old, State, Directory_Token_Of (Value),
+               Directory_File_Id_Of (Value),
+               Directory_Access_Of (Value), True)
             and then Directory_Page_Count_Of (Value) =
               Directory_Page_Count_Of (Value)'Old + 1
             and then Directory_Entry_Count_Of (Value) =
@@ -788,7 +792,7 @@ is
             and then Directory_Cursor_Of (Value) =
               Directory_Cursor_Of (Value)'Old)
        --  A listing of more pages fails, and the connection goes on. Any
-       --  other failure ends it.
+       --  other failure but Invalid_State_Status ends it.
        and then
          (if Directory_Page_Count_Of (Value)'Old >=
                SMB.Core_Protocol.Maximum_Directory_Pages
@@ -1416,6 +1420,9 @@ is
             and then Packet_Matches_Prepared (Value, State, Output, Used)
             and then SMB.Engine.Handle_Matches
               (State'Old, Token, File_Id_Of (Value),
+               Create_Access_Of (Value), Create_Directory_Of (Value))
+            and then SMB.Engine.Handle_Matches_In_States
+              (State'Old, State, Token, File_Id_Of (Value),
                Create_Access_Of (Value), Create_Directory_Of (Value))
             and then Close_Token_Of (Value).Owner = Token.Owner
             and then Close_Token_Of (Value).Epoch = Token.Epoch

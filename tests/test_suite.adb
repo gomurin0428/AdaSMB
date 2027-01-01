@@ -49,6 +49,7 @@ with Core_Resize_Tests;
 with Core_Transfer_Tests;
 with Credit_Tests;
 with In_Flight_Tests;
+with Share_Tests;
 with Kerberos_Crypto_Tests;
 with Kerberos_Exchange_Tests;
 with Kerberos_Logon_Tests;
@@ -4783,8 +4784,9 @@ procedure Test_Suite is
          end;
       end loop;
 
-      --  Without a cipher, a session or share that the server encrypts is
-      --  refused, from the challenge response on.
+      --  Without a cipher, a session that the server encrypts is refused,
+      --  from the challenge response on, and no file can be opened on a
+      --  share that it encrypts.
       Negotiate (SMB.SMB2_Dialect_0311);
       Challenge_Exchange (Session_Flags => 4);
       Check (Status = SMB.Unsupported_Feature and then Nt_Status = 0
@@ -4825,9 +4827,10 @@ procedure Test_Suite is
          Sign_Reply (Response, MAC);
          SMB.Core_Connection.Complete
            (Operation, State, Response, Nt_Status, Status);
-         Check (Status = SMB.Unsupported_Feature
+         Check (Status = SMB.Ok
                 and then SMB.Engine.Current_Phase (State) =
-                  SMB.Engine.Disconnected,
+                  SMB.Engine.Share_Connected
+                and then not SMB.Engine.Can_Open_Files (State),
                 "encrypted share without a cipher");
       end;
       Ada.Text_IO.Put_Line
@@ -7008,10 +7011,16 @@ procedure Test_Suite is
         (Tree (Tree'First .. Tree'Last - 1),
          SMB.Core_Wire.Command_Code (3), SMB.Success, Info, Status);
       Assert (Status /= SMB.Ok, "TREE_CONNECT accepted truncated response");
-      Tree (Tree'First + 66) := 2;
-      SMB.Core_Protocol.Parse_Response
-        (Tree, SMB.Core_Wire.Command_Code (3), SMB.Success, Info, Status);
-      Assert (Status /= SMB.Ok, "TREE_CONNECT accepted unsupported share type");
+      --  Files, named pipes and printers are the only kinds of share.
+      for Kind in SMB.Byte loop
+         Tree (Tree'First + 66) := Kind;
+         SMB.Core_Protocol.Parse_Response
+           (Tree, SMB.Core_Wire.Command_Code (3), SMB.Success, Info, Status);
+         Assert
+           ((Status = SMB.Ok) = (Kind in 1 .. 3)
+            and then Info.Is_Disk = (Kind = 1),
+            "TREE_CONNECT kind of share" & Kind'Image);
+      end loop;
       Tree (Tree'First + 66) := 1;
       --  SMB2_SHAREFLAG_ENCRYPT_DATA is reported for the engine to judge;
       --  the other share flags are not.
@@ -9555,7 +9564,7 @@ procedure Test_Suite is
          Checked_Id : SMB.Bytes (0 .. 15);
          Checked_Access : SMB.Engine.Access_Kind;
          Is_Directory : Boolean;
-         Saved_State : SMB.Engine.Engine_State;
+         Saved_State, Shared_State : SMB.Engine.Engine_State;
          Completed_State : SMB.Engine.Engine_State;
          Saved_Connection :
            SMB.Core_Connection.Connection_State_Snapshot;
@@ -9814,6 +9823,7 @@ procedure Test_Suite is
             and then not SMB.Engine.Has_Pending_Request (State)
             and then not SMB.Engine.Has_Validated_Response (State),
             "LOGOFF denial consumes receipt and preserves handle/context");
+         Shared_State := State;
          SMB.Core_Connection.Prepare_Tree_Disconnect
            (Disconnect_Operation, State, Request, Used, Status);
          Assert (Status = SMB.Ok and then Used = 68,
@@ -9837,15 +9847,16 @@ procedure Test_Suite is
            (Response_Status = SMB.Ok and then
               Nt_Status = SMB.Status_Access_Denied
             and then SMB.Engine.Current_Phase (State) =
-              SMB.Engine.Share_Connected
+              SMB.Engine.Authenticated
             and then SMB.Engine.Current_Session_Id (State) = Session_Id
             and then SMB.Engine.Current_Signing_Key (State) = Saved_Key
-            and then SMB.Engine.Current_Tree_Id (State) = Tree_Id
-            and then Status = SMB.Ok
-            and then Checked_Id = File_Id
-            and then Checked_Access = SMB.Engine.Read_Only
-            and then not Is_Directory,
-            "TREE_DISCONNECT denial consumes receipt and preserves handle");
+            and then SMB.Engine.Current_Tree_Id (State) = 0
+            and then Status = SMB.Invalid_Handle_Status
+            and then not SMB.Engine.Has_Open_Handles (State)
+            and then not SMB.Engine.Has_Pending_Request (State)
+            and then not SMB.Engine.Has_Validated_Response (State),
+            "TREE_DISCONNECT denial did not end the share and its files");
+         State := Shared_State;
 
          SMB.Core_Connection.Prepare_Logoff
            (Logoff_Operation, State, Request, Used, Status);
@@ -12274,6 +12285,7 @@ begin
                  and then Ada.Command_Line.Argument (1) /= "core-transfer"
                  and then Ada.Command_Line.Argument (1) /= "credits"
                  and then Ada.Command_Line.Argument (1) /= "in-flight"
+                 and then Ada.Command_Line.Argument (1) /= "shares"
                  and then Ada.Command_Line.Argument (1) /= "kerberos-crypto"
                  and then Ada.Command_Line.Argument (1) /= "kerberos-exchange"
                  and then Ada.Command_Line.Argument (1) /= "kerberos-logon"
@@ -12298,6 +12310,8 @@ begin
          Credit_Tests.Run;
       elsif Ada.Command_Line.Argument (1) = "in-flight" then
          In_Flight_Tests.Run;
+      elsif Ada.Command_Line.Argument (1) = "shares" then
+         Share_Tests.Run;
       elsif Ada.Command_Line.Argument (1) = "window" then
          Window_Tests.Run;
       elsif Ada.Command_Line.Argument (1) = "kerberos-crypto" then
@@ -12423,6 +12437,7 @@ begin
    Core_Resize_Tests.Run;
    Credit_Tests.Run;
    In_Flight_Tests.Run;
+   Share_Tests.Run;
    Window_Tests.Run;
    Core_Transfer_Tests.Run;
    Kerberos_Crypto_Tests.Run;

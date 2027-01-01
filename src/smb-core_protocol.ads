@@ -22,6 +22,13 @@ package SMB.Core_Protocol is
    Maximum_Write_Chunk : constant := Maximum_Credit_Charge * Maximum_IO_Chunk;
    Large_MTU_Capability : constant := 16#04#;
 
+   --  The kinds of share in a TREE_CONNECT response (MS-SMB2 2.2.10): files,
+   --  named pipes and printers; and its SMB2_SHAREFLAG_ENCRYPT_DATA.
+   Disk_Share : constant SMB.Byte := 1;
+   Pipe_Share : constant SMB.Byte := 2;
+   Printer_Share : constant SMB.Byte := 3;
+   Share_Encrypt_Data : constant := 16#8000#;
+
    --  The credits a request that moves Amount bytes takes once multi-credit
    --  requests are on: one per 64 KiB started (MS-SMB2 3.2.4.1.5), and one
    --  for none.
@@ -61,11 +68,15 @@ package SMB.Core_Protocol is
       Large_MTU : Boolean := False;
       --  The dialect a NEGOTIATE response selected: 2.1 or 3.1.1.
       Dialect : SMB.Word := 0;
+      --  The share of a TREE_CONNECT response has files. The other kinds
+      --  are named pipes and printers.
+      Is_Disk : Boolean := False;
       --  The server encrypts the session (SESSION_SETUP's SessionFlags is
       --  SMB2_SESSION_FLAG_ENCRYPT_DATA, the only nonzero SessionFlags
-      --  accepted; guest and null fail) or the share (TREE_CONNECT's
-      --  SMB2_SHAREFLAG_ENCRYPT_DATA). The engine accepts either only with
-      --  a cipher. Tested, not stated in Parse_Response's postcondition.
+      --  accepted; guest and null fail; tested, not stated in
+      --  Parse_Response's postcondition) or the share (TREE_CONNECT's
+      --  SMB2_SHAREFLAG_ENCRYPT_DATA). Without a cipher the engine does not
+      --  accept the session, and opens no file on the share.
       Encrypt_Data : Boolean := False;
    end record;
 
@@ -729,6 +740,16 @@ package SMB.Core_Protocol is
                Natural (SMB.Core_Wire.Encoded_U16 (Packet, 68))
              and then Info.Data_Length =
                Natural (SMB.Core_Wire.Encoded_U16 (Packet, 70))
+           else True),
+        --  Within the postcondition the proof does not get through.
+        (Command = 3 and then Nt_Status = SMB.Success) =>
+          (if Status = SMB.Ok then
+             Packet'Length >= 80
+             and then Info.Is_Disk =
+               (Packet (Packet'First + 66) = Disk_Share)
+             and then Info.Encrypt_Data =
+               ((SMB.Core_Wire.Encoded_U32 (Packet, 68)
+                   and Share_Encrypt_Data) /= 0)
            else True),
         others => True);
 

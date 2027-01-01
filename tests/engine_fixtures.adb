@@ -335,12 +335,12 @@ package body Engine_Fixtures is
       Last : Natural;
       Structure : SMB.Word;
       Body_Bytes : SMB.Bytes := (1 .. 0 => 0);
-      Session : SMB.QWord := Session_Id) return SMB.Bytes
+      Session : SMB.QWord := Session_Id;
+      Tree : SMB.DWord := Tree_Id) return SMB.Bytes
    is
       Packet : SMB.Bytes (0 .. Last) := (others => 0);
    begin
-      SMB.Wire.Initialize_Header
-        (Packet, Command, Message_Id, Tree_Id, Session);
+      SMB.Wire.Initialize_Header (Packet, Command, Message_Id, Tree, Session);
       SMB.Wire.Put_U32 (Packet, 16, 9);
       SMB.Wire.Put_U16 (Packet, 64, Structure);
       for Index in Body_Bytes'Range loop
@@ -354,7 +354,8 @@ package body Engine_Fixtures is
      (State : in out SMB.Engine.Engine_State;
       Token : out SMB.Engine.Handle_Token;
       Access_Mode : SMB.Engine.Access_Kind := SMB.Engine.Read_Only;
-      Directory : Boolean := False)
+      Directory : Boolean := False;
+      Id : SMB.Bytes := File_Id)
    is
       Message_Id : SMB.QWord;
       Expected : SMB.Engine.Request_Expectation;
@@ -364,11 +365,14 @@ package body Engine_Fixtures is
       SMB.Engine.Begin_Request
         (State, 5, True, True, Message_Id, Expected, Status);
       Assert (Status = SMB.Ok, "CREATE request for a handle");
-      Body_Bytes (128 .. 143) := File_Id;
+      Body_Bytes (128 .. 143) := Id;
       Accept_Answer
-        (State, Signed_Response (5, Message_Id, 151, 89, Body_Bytes));
+        (State,
+         Signed_Response
+           (5, Message_Id, 151, 89, Body_Bytes,
+            Tree => SMB.Engine.Current_Tree_Id (State)));
       SMB.Engine.Register_Handle
-        (State, File_Id, Access_Mode, Directory, Token, Status);
+        (State, Id, Access_Mode, Directory, Token, Status);
       Assert (Status = SMB.Ok, "register the handle");
    end Open_Handle;
 
@@ -384,7 +388,11 @@ package body Engine_Fixtures is
         (State, 6, True, True, Message_Id, Expected, Status,
          Close_Token => Token);
       Assert (Status = SMB.Ok, "CLOSE request for the handle");
-      Accept_Answer (State, Signed_Response (6, Message_Id, 123, 60));
+      Accept_Answer
+        (State,
+         Signed_Response
+           (6, Message_Id, 123, 60,
+            Tree => SMB.Engine.Current_Tree_Id (State)));
       SMB.Engine.Close_Handle (State, Token, Status, Close_Token => Token);
       Assert (Status = SMB.Ok, "close the handle");
    end Close_Open_Handle;

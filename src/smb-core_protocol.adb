@@ -1196,6 +1196,52 @@ package body SMB.Core_Protocol with SPARK_Mode is
       end if;
    end Parse_Error;
 
+   --  A TREE_CONNECT response without an error. This is apart from
+   --  Parse_Response only for the proof, which did not get through that
+   --  one's postcondition otherwise.
+   procedure Parse_Tree_Connect
+     (Packet : SMB.Bytes;
+      Info : out Response_Info;
+      Status : out SMB.Core_Status)
+   with Pre => Packet'Length <= SMB.Maximum_Frame_Size,
+        Post =>
+     (if Status = SMB.Ok then
+        Packet'Length >= 80
+        and then Info.Data_Offset = 0
+        and then Info.Data_Length = 0
+        and then Info.Tree_Id /= 0
+        and then Info.Tree_Id = SMB.Core_Wire.Encoded_U32 (Packet, 36)
+        and then Info.Is_Disk = (Packet (Packet'First + 66) = Disk_Share)
+        and then Info.Encrypt_Data =
+          ((SMB.Core_Wire.Encoded_U32 (Packet, 68)
+              and Share_Encrypt_Data) /= 0));
+
+   procedure Parse_Tree_Connect
+     (Packet : SMB.Bytes;
+      Info : out Response_Info;
+      Status : out SMB.Core_Status) is
+   begin
+      Info := (others => <>);
+      if Packet'Length < 80 then
+         Status := SMB.Invalid_Length;
+         return;
+      end if;
+      Info.Tree_Id := SMB.Core_Wire.Encoded_U32 (Packet, 36);
+      if SMB.Core_Wire.Encoded_U16 (Packet, 64) /= 16
+        or else Packet (Packet'First + 66) not in
+          Disk_Share | Pipe_Share | Printer_Share
+        or else Info.Tree_Id = 0
+      then
+         Status := SMB.Invalid_Protocol;
+         return;
+      end if;
+      Info.Is_Disk := Packet (Packet'First + 66) = Disk_Share;
+      Info.Encrypt_Data :=
+        (SMB.Core_Wire.Encoded_U32 (Packet, 68)
+           and Share_Encrypt_Data) /= 0;
+      Status := SMB.Ok;
+   end Parse_Tree_Connect;
+
    procedure Parse_Response
      (Packet : SMB.Bytes;
       Command : SMB.Core_Wire.Command_Code;
@@ -1339,20 +1385,7 @@ package body SMB.Core_Protocol with SPARK_Mode is
          Info.Data_Offset := Offset;
          Info.Data_Length := Length;
       elsif Command = Tree_Connect_Command then
-         if Packet'Length < 80 then
-            Status := SMB.Invalid_Length;
-            return;
-         end if;
-         Read_U16 (Packet, 64, Structure, Header_Status);
-         Info.Tree_Id := SMB.Core_Wire.Encoded_U32 (Packet, 36);
-         if Structure /= 16 or else Packet (Packet'First + 66) /= 1
-           or else Info.Tree_Id = 0
-         then
-            Status := SMB.Invalid_Protocol;
-            return;
-         end if;
-         Read_U32 (Packet, 68, DWord_Value, Header_Status);
-         Info.Encrypt_Data := (DWord_Value and 16#8000#) /= 0;
+         Parse_Tree_Connect (Packet, Info, Status);
       elsif Command = Create_Command then
          if Packet'Length < 152 then
             Status := SMB.Invalid_Length;

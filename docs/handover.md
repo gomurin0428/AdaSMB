@@ -144,7 +144,8 @@ of date.
 | after 0.6.0 | Several requests in flight, phase 5: `Read` and `Write` use them, for data of any length | merged (#204) |
 | after 0.6.0 | Several requests in flight, phase 6: Windows Server with few credits, and the speed measured again | merged (#205) |
 | after 0.6.0 | Several shares per connection: the design ([shares-design.md](shares-design.md)) | merged (#206) |
-| after 0.6.0 | Several shares per connection, phase 2: links and unusual listings no longer end the connection | this pull request (#207) |
+| after 0.6.0 | Several shares per connection, phase 2: links and unusual listings no longer end the connection | merged (#207) |
+| after 0.6.0 | Several shares per connection, phase 3: the engine keeps up to 64 shares | this pull request (#208) |
 
 * Mutation testing: [AdaMutant](https://github.com/gomurin0428/AdaMutant)
   came in with #103. The first full run over `src/*.adb` was triaged in
@@ -1036,6 +1037,68 @@ does now.
   Windows Sandbox, which has a real SMB server. Its network has to be on:
   without one nothing listens on port 445.
 
+## The table of shares in the engine (#208)
+
+Phase 3 of [shares-design.md](shares-design.md). `SMB.Engine` can keep up to 64
+shares of its session, each with its open files. Programs notice nothing:
+`SMB.Client` still connects one share, and still ends the connection if it
+cannot open files there.
+
+* At most one share is the current one. Requests are for it, and the phase is
+  `Share_Connected`. In the phase `Authenticated` none is the current one, but
+  some can be connected. `Select_Share` and `Select_Share_Of`, which takes a
+  file, choose a share. `Leave_Share` chooses none, as a TREE_CONNECT needs it.
+  While a request waits for its answer, or an answer for its use (`Is_Busy`),
+  all three refuse.
+* A file counts as open only while its share is the current one. At other times
+  `Validate_Handle` refuses it as if it were closed, and so does everything
+  that builds a request for it.
+* `SMB.Core_Transfer` looks for its file before each READ and WRITE, no longer
+  only when a call starts. So a `Transfer` keeps the file's token now, and not
+  its FileId.
+* The ticket in a `Share_Token` is the next MessageId at the moment when the
+  share comes into the table. The share's own TREE_CONNECT has just raised that
+  number. So no share before had this ticket, and there is no counter of its
+  own for it, which could run out.
+* If a new share gets the TreeId of one in the table, the older one is gone
+  with its files: the server must have ended it.
+* A TREE_DISCONNECT ends the share with its files, whatever the server answers.
+  Until now a refused one left the share connected in the engine. `SMB.Client`
+  then sent LOGOFF and closed the socket, which it does still.
+* `Parse_Response` also accepts shares of named pipes and printers
+  (`Is_Disk`). `Mark_Share_Connected` decides whether files can be opened on a
+  share (`Can_Open_Files`). If not, only a TREE_DISCONNECT or a LOGOFF can
+  begin while it is the current one.
+* What holds of the table is part of the type invariant of `Engine_State`. Two
+  of its clauses are there for the proof: for a TREE_CONNECT that has begun
+  there is a free place, and its share will get a ticket higher than all others
+  (`Is_Connecting_Share`).
+* The proof did not get through `Parse_Response`'s postcondition any more when
+  that also said what kind of share it is. So this is a contract case, and
+  `Parse_Tree_Connect` a procedure of its own. Put what comes next apart, too:
+  the postcondition is proved for all commands at once.
+* `Handle_Matches` and `Valid_Handle` are defined in the engine's body. So the
+  proof of `Core_Transfer` knows only what the contracts say of them, and the
+  contract of `Validate_Handle` has to say that the file has the access that
+  was asked for. And for the provers two FileIds with the same bytes are still
+  two values: a function whose definition is hidden, such as
+  `Is_Write_Fields`, needs a lemma to hold for both (`Lemma_Write_Fields`).
+* The invariants of `SMB.Engine`'s loops are not checked at run time any more,
+  nor does the ghost code of `Core_Transfer.Prepare_Read` and `Prepare_Write`
+  run. All of it is for the proof. At run time each step of a loop went through
+  the whole table of files again. That was most of the work of a CLOSE, and the
+  shares made it more. Processor time of the client, with 200 other files open
+  (medians of three runs in turn, encrypted, GNAT 15.2, on a busy PC):
+
+  | Call | Before the shares | With the shares | Without these checks |
+  | --- | --- | --- | --- |
+  | Open and close a file | 299 µs | 518 µs | 159 µs |
+  | `Read` of 4 KiB | 135 µs | 206 µs | 123 µs |
+  | `Write` of 4 KiB | 132 µs | 178 µs | 134 µs |
+* Tests: `tests/share_tests.adb` (`test_suite shares`). Only `SMB.Client` still
+  ends the connection if no files can be opened on the share, so
+  `links_integration.py` tries that.
+
 ## SMB 3.1.1 negotiate contexts (#120)
 
 `SMB.Core_Negotiate` (`src/smb-core_negotiate.ads`, `.adb`) is the first
@@ -1197,9 +1260,11 @@ opens a received one. It is a stateless SPARK unit, like
 * Requests were also signed inside the transform until #194 (above).
 * `Response_Info.Encrypt_Data` reports SESSION_SETUP's ENCRYPT_DATA session
   flag (the only nonzero SessionFlags accepted; guest and null still fail)
-  and TREE_CONNECT's ENCRYPT_DATA share flag. The engine refuses either with
-  `Unsupported_Feature` when no cipher was negotiated. (#125 tested for the
-  cipher keys instead, which Windows broke; see #126.)
+  and TREE_CONNECT's ENCRYPT_DATA share flag. The engine refuses the session
+  flag with `Unsupported_Feature` when no cipher was negotiated. (#125 tested
+  for the cipher keys instead, which Windows broke; see #126.) Until
+  [#208](#the-table-of-shares-in-the-engine-208) it refused the share flag in
+  the same way. Now no file can be opened on such a share.
 * The facade: `Receive_Response` declares the received frame as a variable
   initialized by `Receive_Frame`. GNAT leaves that object on the secondary
   stack, so it can be decrypted in place without a frame-sized primary
@@ -1261,11 +1326,12 @@ opens a received one. It is a stateless SPARK unit, like
   the rest of Platinum. The first is done as
   [pipelining-design.md](pipelining-design.md) planned it (#200 to #205).
   Several shares per connection are next, after
-  [shares-design.md](shares-design.md). Its phase 2 is done
-  ([links and listings](#links-and-listings-207)). Phase 3 follows: the engine
-  with its table of shares. The maintainer decided on 2027-01-01 that the next
-  release, 0.7.0, waits for all phases. Its notes must say what programs have
-  to do that copy or delete whole trees (README, `Is_Link`).
+  [shares-design.md](shares-design.md). Its phases 2
+  ([links and listings](#links-and-listings-207)) and 3
+  ([the engine](#the-table-of-shares-in-the-engine-208)) are done. Phase 4
+  follows: the shares in `SMB.Client`. The maintainer decided on 2027-01-01
+  that the next release, 0.7.0, waits for all phases. Its notes must say what
+  programs have to do that copy or delete whole trees (README, `Is_Link`).
 * SPARK Platinum ([platinum-design.md](platinum-design.md)), whose
   decisions the maintainer approved on 2026-11-18: phase 2 is merged
   (#149); phase 3 (the SMB2 messages) started with the header (#150) and
@@ -2366,7 +2432,8 @@ opens a received one. It is a stateless SPARK unit, like
   one, or a local `Assertion_Policy (Loop_Invariant => Ignore)` where a long
   loop needs it, as `Validate_Header`, `Core_Transport` and `Core_Text` do. The
   invariants over the 256-slot handle table in `Engine` (`Validate_Handle`,
-  `Close_Handle`) are bounded, not packet-sized, and stay.
+  `Close_Handle`) are bounded, not packet-sized. They stayed until
+  [#208](#the-table-of-shares-in-the-engine-208).
 * `Is_Sync_Header` says how a header is encoded, not which headers are
   valid: a SYNC header with SMB2_FLAGS_ASYNC_COMMAND, or a request with
   SERVER_TO_REDIR, still matches. The validity predicates come with
