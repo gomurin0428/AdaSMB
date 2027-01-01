@@ -46,7 +46,7 @@ run-time errors like the rest.
 | `SMB.Core_Resize` | SET_INFO FileEndOfFileInformation lifecycle on an open handle that may write: a size no larger than 2**63 - 1, request construction/signing for a live writable handle only, send acknowledgement and response acceptance; as for `SMB.Core_Query`, `Complete` either succeeds, changes nothing (`Invalid_State_Status`), or fails the operation and invalidates the connection |
 | `SMB.Core_Request` | The header and signature of a request whose body is in place, shared by `SMB.Core_Query` and `SMB.Core_Resize`: the header fields written from the engine's expectation, only the signature field changed by signing, and zeros there when the request is not signed |
 | `SMB.Core_Connection` | Bounded NEGOTIATE, TREE_CONNECT, TREE_DISCONNECT, and LOGOFF lifecycle; request construction/signing, send acknowledgement, response correlation, receipt consumption, and phase-specific transitions; an SMB 3.1.1 NEGOTIATE with negotiate contexts, a negotiated dialect of 3.1.1, or 2.1 only when it was offered, and AES-GMAC signing only when it was offered |
-| `SMB.Engine` | Phases, pending requests, signed final-response acceptance (HMAC-SHA256 for SMB 2.1, AES-128-CMAC or AES-128-GMAC, as negotiated, with the derived key for 3.1.1), the response to a logon in one round (Kerberos), read first and accepted when its signature is right under the key its own token brought, the negotiated dialect, cipher, signing algorithm and preauth hash, 3.1.1 encryption (cipher keys, a nonce counter that advances once per sealed request and never wraps, and acceptance of decrypted responses only), SMB 2.x async-interim correlation, single-use response receipts and handle identity/lifetime; the credit count (one on connection, each request's charge spent, each response's grant added up to 8,192), a READ's charge of one credit per 64 KiB, only with SMB2_GLOBAL_CAP_LARGE_MTU, no request that the credits on hand do not pay for, some left after every accepted response but a LOGOFF's, and message ids that advance by the charge |
+| `SMB.Engine` | Phases, pending requests, signed final-response acceptance (HMAC-SHA256 for SMB 2.1, AES-128-CMAC or AES-128-GMAC, as negotiated, with the derived key for 3.1.1), the response to a logon in one round (Kerberos), read first and accepted when its signature is right under the key its own token brought, the negotiated dialect, cipher, signing algorithm and preauth hash, 3.1.1 encryption (cipher keys, a nonce counter that advances once per sealed request and never wraps, and acceptance of decrypted responses only), SMB 2.x async-interim correlation, single-use response receipts and handle identity/lifetime; the credit count (one on connection, each request's charge spent, each response's grant added up to 8,192), a READ's charge of one credit per 64 KiB, only with SMB2_GLOBAL_CAP_LARGE_MTU, no request that the credits on hand do not pay for, some left after every accepted response but a LOGOFF's, unless another request is in flight, and message ids that advance by the charge; up to 32 READs and WRITEs in flight, parked when they have been sent and recalled by the MessageId of a response: their MessageIds all differ, only a READ or WRITE begins beside them, and an answer is taken only for a request in flight, and only once |
 
 Supported response bodies are parsed in the core after header/correlation and
 required signature validation. The response to a Kerberos logon is the one
@@ -183,9 +183,9 @@ logon, `Accept_Logon` does and states all of this in one step. From then on:
   `Seal_Request`, and the engine refuses to derive keys twice. So no nonce
   repeats under a key; this whole-program step is reviewed, not proved.
 * `Engine.Unwrap_Response` decrypts a received frame in place with
-  `SMB.Core_Transform.Unwrap`. It needs a pending request, and it fails on a
-  plaintext frame or any transform check, invalidating the engine and zeroing
-  the bytes after the header.
+  `SMB.Core_Transform.Unwrap`. It needs a request that is pending or in
+  flight, and it fails on a plaintext frame or any transform check,
+  invalidating the engine and zeroing the bytes after the header.
 * `Accept_Response` and `Inspect_Interim_Response` take only a response that
   `Unwrap_Response` decrypted while encryption is on, and consume that mark.
   Their postconditions state this, and that only a successful LOGOFF ends
@@ -238,14 +238,16 @@ credit, or up to fifteen for a READ or WRITE with SMB2_GLOBAL_CAP_LARGE_MTU. A
 response, interim or final, may grant none while some are left. One that
 leaves none ends the connection, because nothing could be sent after it. So
 the count is positive after every response that the engine accepts, except a
-LOGOFF's. An async final must grant none. Grants in responses that are not
-authenticated (an interim under signing alone, the unsigned NEGOTIATE and first
-SESSION_SETUP responses of SMB 2.1) are counted as they are, so an on-path
-attacker could inflate the count and get the connection dropped: a denial of
-service, which it could cause anyway. One outstanding request remains the rule.
-Async NEGOTIATE, SESSION_SETUP, and TREE_CONNECT, compounds, cancellation,
-concurrent requests, and transport timing guarantees are outside this proof
-boundary.
+LOGOFF's. (Only with another request in flight may a response leave none. If
+the answers then bring no credit either, the last of them ends the connection.
+The engine can keep up to 32 READs and WRITEs that wait for their answers, but
+the facade does not use that yet.) An async final must grant none. Grants in
+responses that are not authenticated (an interim under signing alone, the
+unsigned NEGOTIATE and first SESSION_SETUP responses of SMB 2.1) are counted as
+they are, so an on-path attacker could inflate the count and get the connection
+dropped: a denial of service, which it could cause anyway.
+Async NEGOTIATE, SESSION_SETUP, and TREE_CONNECT, compounds, cancellation and
+transport timing guarantees are outside this proof boundary.
 Normative references and observed validation results are listed in the
 [proof report](proof-report.md#smb-21-asynchronous-interim-responses).
 
@@ -269,8 +271,9 @@ as specified by [AdaCore's assertion-policy documentation](https://docs.adacore.
 Compiler run-time checks remain enabled in the project builds, and no proof
 assumption or check-suppression pragma is introduced. The library build checks
 the core's preconditions and the assertions in its code at run time, but not
-its postconditions, which GNATprove proves ([`contracts.adc`](../contracts.adc),
-from 0.5.0 on), nor the assertions that read a whole text (`Core_Text`) or all
+its postconditions (from 0.5.0 on) and type invariants, which GNATprove proves
+([`contracts.adc`](../contracts.adc)), nor the assertions that read a whole
+text (`Core_Text`) or all
 of a transfer's data (`Core_Client`) or belong to a hash's specification
 (`Crypto`), which are proved and never run in any build; the test programs
 compile the same sources with every contract
@@ -439,7 +442,7 @@ remain trusted.
 | Package | Subprograms | Trusted responsibility |
 | --- | --- | --- |
 | `SMB.Transport` | `Wait_For`, `Read_Exact`, `Write_Exact`, `Connect`, `Send_Frame`, `Receive_Frame`, `Close`, `Is_Open` | GNAT sockets/selectors, nonblocking I/O, deadlines, allocation/initialization, slice dispatch, retry and exception cleanup. Native frame copying and progress use `Core_Transport`; frame type/length use `Core_Framing`. DNS resolution is outside the deadline. |
-| `SMB.Heap_Owner` | `Release`, `Finalize` | Frees the heap buffers and coordinators of `SMB.Client` and `SMB.Transport` when their subprogram is left, also by an exception, and erases authentication requests and the state of a Kerberos logon first. Ada finalization and deallocation are trusted. |
+| `SMB.Heap_Owner` | `Release`, `Finalize` | Frees the heap buffers and coordinators of `SMB.Client` and `SMB.Transport` when their subprogram is left, also by an exception, and the engine's state with its `Connection`. Erases authentication requests, the state of a Kerberos logon and the engine's state first. Ada finalization and deallocation are trusted. |
 | `SMB.Clock` | `Current_Filetime` | OS calendar retrieval/UTC splitting, core dispatch and exception translation; date/seconds/subseconds arithmetic uses `Core_Clock` |
 | `SMB.NTLM` | `Negotiate_Token`, `Authenticate` | Allocation, `Core_Auth` dispatch and exceptions |
 | `SMB.Text` | `Check`, `Output_Capacity`, `To_UTF16LE`, `From_UTF16LE`, `NTLM_Username` | Public input-limit checks before multiplication/allocation, allocation/exception adapters to `Core_Text` |
@@ -496,10 +499,14 @@ does not make the above bodies formally verified.
   function results such as received frames and directory listings) is not
   counted; on the native GNAT 14.2 runtime it grows from the heap, and a
   100,000-entry listing (about 3.2 MB) returned this way succeeded in a task
-  with a 256-KiB stack. SHA-256 and HMAC-SHA256 absorb input in 64-byte blocks,
-  and `Core_Wire.Verify_Signature` feeds the response to an incremental HMAC in
-  three pieces (before, zeroed, after the signature field) instead of copying
-  it; the check also requires those frames, the MD5/HMAC-MD5 frames and
+  with a 256-KiB stack. `Connection` keeps the engine's state on the heap for
+  this: with a component whose type has an invariant, as the state's has, GNAT
+  would copy such a result into the frame of the caller. The check compiles a
+  program that keeps results (`tests/result_caller.adb`) and accepts only
+  frames of a fixed size. SHA-256 and HMAC-SHA256 absorb input in 64-byte
+  blocks, and `Core_Wire.Verify_Signature` feeds the response to an incremental
+  HMAC in three pieces (before, zeroed, after the signature field) instead of
+  copying it; the check also requires those frames, the MD5/HMAC-MD5 frames and
   `Core_Auth.Authenticate`, `Process_Target_Info` and `Build_Type3` to stay
   fixed-size, because the peer chooses those lengths (for responses, before the
   signature is known to be valid).

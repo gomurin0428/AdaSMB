@@ -113,8 +113,9 @@ sessions, file I/O and directory operations.
   raise it.
   Received offsets, lengths and their sums are range-checked. SMB1, SMB 3.0 and 3.0.2, compression, compound requests
   and guest/null fallback are not implemented.
-* Stack usage is outside the proofs. Frame, transfer, request and directory
-  listing buffers live on the heap, and the socket is read 16 KiB at a time.
+* Stack usage is outside the proofs. The state of a `Connection` (about
+  13 KiB, with its keys) and the buffers for frames, transfers, requests and
+  directory listings live on the heap, and the socket is read 16 KiB at a time.
   Response signature verification and NTLM authentication compute
   HMAC-SHA256 / HMAC-MD5 incrementally in 64-byte blocks and copy no
   peer-sized data onto the stack. `make stack-check` checks that the worst-case

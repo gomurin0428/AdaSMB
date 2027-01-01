@@ -4816,6 +4816,51 @@ session. They also check a NEGOTIATE response without credits, a final response
 that grants some after an interim one, a grant that was taken out of a signed
 response, and what is asked for around 128.
 
+## Requests in flight (`SMB.Engine`)
+
+The engine keeps up to 32 READs and WRITEs that wait for their answers, beside
+its one pending request. This is proved:
+
+* **All MessageIds differ.** No two requests in the table have the same one, nor
+  has the pending request one of theirs, and the next request gets a higher one
+  than all of them. The table has only READs and WRITEs, and there is always
+  room for the pending request. This is a type invariant of `Engine_State`, so
+  it holds after every operation of the engine.
+* **An answer is taken only for a request in flight, and only once.**
+  `Recall_Request` succeeds if the request with the packet's MessageId is in the
+  table, no other one is pending and the response before has been used up, and
+  in no other case. It takes the request out and changes nothing else. The
+  pending request is then exactly what was parked, with its AsyncId. An interim
+  response leaves the others in the table alone, as a final one does.
+* **Beside requests in flight only READs and WRITEs begin**, and only if the
+  credits on hand pay for them and there is room. `Park_Request` succeeds
+  whenever a READ or WRITE is pending and no decrypted response is held.
+* **Credits**: after a response some are left, or another request is in flight.
+  An operation that neither begins a request nor takes a response leaves them
+  alone, unless it ends or starts the connection.
+* **An accepted answer brings no more than its request asks for**, and a READ's
+  data lies inside the packet.
+* If the engine refuses to begin or to park a request, its state is unchanged.
+  Any failure to recall one ends the connection, and the table is then empty.
+
+Two things are not proved. That a MessageId never comes back into the table
+follows by hand from the contracts: each request gets a higher one than all
+before it. And that `SMB.Client` parks a request only after it has sent it is up
+to `SMB.Client`, as for the pending one.
+
+GNATprove 16.1.0 on a Mac proved every unit whose code or contracts changed, or
+that calls what changed, with nothing justified and no `pragma Assume`: the
+1,270 checks of `SMB.Engine` and the 2,344 of `SMB.Core_Connection`,
+`SMB.Core_Logon`, `SMB.Core_Request`, `SMB.Core_Query`, `SMB.Core_Resize` and
+`SMB.Core_Client`.
+
+`In_Flight_Tests` (5,835 checks) answers four READs and WRITEs in every
+order, with a second answer to each. It also tries answers with another
+request's MessageId or AsyncId, or with one that nobody waits for; interim
+responses to all requests, twice; answers that leave no credits; 32 requests and
+a 33rd; each other command that a connected share has, beside requests in
+flight; and encrypted sessions with each cipher.
+
 ## GNATprove 16.1.0
 
 The proof moves from gnatprove 14.1.1 (with GNAT 14.2.1 and gprbuild 25.0.1)

@@ -8,7 +8,6 @@ with SMB.Core_Protocol;
 with SMB.Core_Transform;
 with SMB.Core_Wire;
 with SMB.Engine;
-with SMB.KDF;
 with SMB.Wire;
 with Engine_Fixtures; use Engine_Fixtures;
 
@@ -394,8 +393,6 @@ package body Credit_Tests is
    --  request that took the only credit.
    procedure Test_No_Grant_Elsewhere is
       Preauth : constant SMB.Core_Preauth.Hash_Value := (others => 16#77#);
-      Cipher : constant SMB.Core_Transform.AEAD_Cipher :=
-        SMB.Core_Negotiate.AES_128_GCM;
       Async_Id : constant := 16#0A0B#;
       Access_Denied : constant SMB.DWord := 16#C000_0022#;
       Logon_Failure : constant SMB.DWord := 16#C000_006D#;
@@ -509,38 +506,18 @@ package body Credit_Tests is
       --  An encrypted session with Credits on hand
       procedure Encrypted (Credits : SMB.Word) is
       begin
-         Negotiate (State, SMB.SMB2_Dialect_0311, Cipher,
-                    SMB.Core_Negotiate.AES_CMAC, Preauth);
-         Send (1, "logon to an encrypted session", False, False);
-         declare
-            Packet : SMB.Bytes := Logon_Response ((1, 2, 3), Credits);
-         begin
-            SMB.Core_Wire.Sign_SMB3
-              (Packet, SMB.KDF.Derive (Key, SMB.KDF.Signing, Preauth),
-               SMB.Core_Negotiate.AES_CMAC, Status);
-            SMB.Engine.Accept_Logon (State, Packet, Key, Preauth, Status);
-         end;
-         Assert (Status = SMB.Ok
-                 and then SMB.Engine.Is_Encrypting (State)
-                 and then SMB.Engine.Current_Credits (State) =
-                   Natural (Credits),
-                 "encrypted session");
+         Setup_Encrypted_Share
+           (State, SMB.Core_Negotiate.AES_128_GCM, Authenticated, Credits);
+         Assert
+           (SMB.Engine.Current_Credits (State) = Natural (Credits),
+            "encrypted session");
       end Encrypted;
 
       --  Packet arrives sealed: an interim response, or the final one
       procedure Arrive (Packet : SMB.Bytes; Interim : Boolean) is
-         Frame : SMB.Bytes
-           (0 .. SMB.Core_Transform.Header_Size + Packet'Length - 1);
-         Used : Natural;
-         Whole : constant SMB.Bytes (0 .. 31) :=
-           SMB.Bytes (SMB.Engine.Current_Decryption_Key (State));
+         Frame : SMB.Bytes := Sealed (State, Packet);
          Is_Interim : Boolean;
       begin
-         SMB.Core_Transform.Seal
-           (Cipher, Whole (0 .. 15),
-            SMB.Core_Transform.Counter_Nonce (16#5E5E#), Session_Id, Packet,
-            Frame, Used, Status);
-         Assert (Status = SMB.Ok, "sealed response");
          SMB.Engine.Unwrap_Response (State, Frame, Status);
          Assert (Status = SMB.Ok, "opened response");
          SMB.Engine.Inspect_Interim_Response

@@ -3,9 +3,11 @@
 --  the core against its trusted callers, and the assertions in the code stay
 --  checked; postconditions are not run, because GNATprove proves them and the
 --  specifications they use are costly to run (one such as "the digest is
---  SHA-256 of the message" would compute the hash again on every call). Ghost
---  code stays (Check) because some preconditions call ghost functions; it
---  runs only where a precondition, an assertion or a ghost statement uses it.
+--  SHA-256 of the message" would compute the hash again on every call). Nor
+--  are type invariants, as Engine.Engine_State has one: GNATprove proves them,
+--  too. Ghost code stays (Check) because some preconditions call ghost
+--  functions; it runs only where a precondition, an assertion or a ghost
+--  statement uses it.
 --
 --  -XADASMB_CONTRACT_CHECKS=all, and the test build, check everything but
 --  what the source itself marks as never run, in any build:
@@ -20,7 +22,8 @@
 --
 --  It applies to every source of smb.gpr, including the trusted units that
 --  GNATprove does not prove (SMB.Client, SMB.Transport, the platform units);
---  tests/check_sources.py keeps postconditions out of those.
+--  tests/check_sources.py keeps postconditions and type invariants out of
+--  those.
 pragma Assertion_Policy
   (Pre => Check,
    Pre'Class => Check,
@@ -28,6 +31,8 @@ pragma Assertion_Policy
    Post'Class => Ignore,
    Refined_Post => Ignore,
    Contract_Cases => Ignore,
+   Type_Invariant => Ignore,
+   Type_Invariant'Class => Ignore,
    Assert => Check,
    Assert_And_Cut => Check,
    Assume => Check,

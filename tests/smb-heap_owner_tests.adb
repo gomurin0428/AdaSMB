@@ -1,10 +1,16 @@
+with Ada.Finalization;
 with Ada.Text_IO;
 with System.Storage_Elements;
 with System.Storage_Pools;
+with SMB.Client;
+with SMB.Core_Negotiate;
 with SMB.Heap_Owner;
 
 package body SMB.Heap_Owner_Tests is
    use System.Storage_Elements;
+   use type SMB.Core_Negotiate.Cipher_Id;
+   use type SMB.Core_Negotiate.Signing_Id;
+   use type SMB.Word;
 
    procedure Assert (Condition : Boolean; Message : String) is
    begin
@@ -82,6 +88,29 @@ package body SMB.Heap_Owner_Tests is
    package Clearing_Owners is new SMB.Heap_Owner
      (SMB.Bytes, Bytes_Access, Count_Clear);
 
+   --  Its finalization asks a connection that is declared after it, and so
+   --  has been finalized before.
+   type Late_Caller is new Ada.Finalization.Limited_Controlled with record
+      Client : access SMB.Client.Connection;
+   end record;
+   overriding procedure Finalize (Caller : in out Late_Caller);
+
+   Is_Right : Boolean := False;
+
+   overriding procedure Finalize (Caller : in out Late_Caller) is
+      Client : SMB.Client.Connection renames Caller.Client.all;
+   begin
+      SMB.Client.Disconnect (Client);
+      Is_Right :=
+        not SMB.Client.Is_Connected (Client)
+        and then not SMB.Client.Is_Encrypted (Client)
+        and then SMB.Client.Negotiated_Dialect (Client) = 0
+        and then SMB.Client.Negotiated_Cipher (Client) =
+          SMB.Core_Negotiate.No_Cipher
+        and then SMB.Client.Negotiated_Signing (Client) =
+          SMB.Core_Negotiate.HMAC_SHA256;
+   end Finalize;
+
    procedure Run is
    begin
       declare
@@ -132,6 +161,16 @@ package body SMB.Heap_Owner_Tests is
       end;
       Assert (Pool.Live = 0 and then Cleared = 3,
               "plain and empty heap owners");
-      Ada.Text_IO.Put_Line ("heap owner tests: 4 cases passed");
+
+      declare
+         Caller : Late_Caller;
+         Client : aliased SMB.Client.Connection;
+      begin
+         Caller.Client := Client'Unchecked_Access;
+         Assert (not SMB.Client.Is_Connected (Caller.Client.all),
+                 "a new connection");
+      end;
+      Assert (Is_Right, "a connection after its finalization");
+      Ada.Text_IO.Put_Line ("heap owner tests: 5 cases passed");
    end Run;
 end SMB.Heap_Owner_Tests;

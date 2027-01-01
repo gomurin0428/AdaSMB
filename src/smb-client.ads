@@ -4,6 +4,7 @@ with Ada.Strings.Unbounded;
 with SMB.Core_Negotiate;
 with SMB.Engine;
 with SMB.Transport;
+private with SMB.Heap_Owner;
 
 package SMB.Client is
    type Connection is new Ada.Finalization.Limited_Controlled with private;
@@ -205,15 +206,27 @@ package SMB.Client is
    overriding procedure Finalize (Client : in out Connection);
 
 private
+   --  The engine's state is on the heap. Its type has an invariant, and if
+   --  Connection had a component with one, GNAT would copy the result of a
+   --  function such as Read or List_Directory to the stack of its caller.
+   type Engine_Access is access SMB.Engine.Engine_State;
+   procedure Erase (State : in out SMB.Engine.Engine_State);
+   package Engine_Owners is new SMB.Heap_Owner
+     (SMB.Engine.Engine_State, Engine_Access, Erase);
+   type Engine_Owner is new Engine_Owners.Owner with null record;
+   overriding procedure Initialize (Self : in out Engine_Owner);
+
    type Connection is new Ada.Finalization.Limited_Controlled with record
       Channel : SMB.Transport.Connection;
-      Engine_Core : SMB.Engine.Engine_State;
       Host : Ada.Strings.Unbounded.Unbounded_String;
       Timeout : Duration := 0.0;
       Entropy : Entropy_Source := null;
       Last_Status : SMB.DWord := SMB.Success;
       Unverified_Authentication_Status : SMB.DWord := 0;
       Kerberos_Error : Natural := 0;
+      --  The last component: if the heap has no room for the state, GNAT may
+      --  still finalize the object, and then needs all that is before it.
+      Core : Engine_Owner;
    end record;
 
    type Handle is limited record

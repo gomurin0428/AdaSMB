@@ -18,7 +18,6 @@ with SMB.Core_Query;
 with SMB.Core_Resize;
 with SMB.Core_Text;
 with SMB.Core_Wire;
-with SMB.Heap_Owner;
 
 package body SMB.Client is
    use type Ada.Exceptions.Exception_Id;
@@ -61,6 +60,19 @@ package body SMB.Client is
       Item := (others => 0);
       pragma Inspection_Point (Item);  --  or -O2 may drop the wipe
    end Erase;
+
+   procedure Erase (State : in out SMB.Engine.Engine_State) is
+      Ignore_Status : SMB.Core_Status;
+   begin
+      SMB.Engine.Invalidate (State, Ignore_Status);
+   end Erase;
+
+   --  Not a default expression of Item: if that fails, GNAT may finalize an
+   --  owner whose Item has never been set.
+   overriding procedure Initialize (Self : in out Engine_Owner) is
+   begin
+      Self.Item := new SMB.Engine.Engine_State;
+   end Initialize;
 
    --  Authentication requests carry the NTLM token, so they are erased first.
    package Erased_Bytes_Owners is new SMB.Heap_Owner
@@ -112,9 +124,10 @@ package body SMB.Client is
               SMB.Transport.Receive_Frame (Client.Channel, Deadline);
             First : Natural := Packet'First;
          begin
-            if SMB.Engine.Is_Encrypting (Client.Engine_Core) then
+            if SMB.Engine.Is_Encrypting (Client.Core.Item.all) then
                --  The engine accepts nothing else while encryption is on.
-               SMB.Engine.Unwrap_Response (Client.Engine_Core, Packet, Status);
+               SMB.Engine.Unwrap_Response
+                 (Client.Core.Item.all, Packet, Status);
                if Status /= SMB.Ok then
                   raise SMB.Protocol_Error with
                     "SMB encrypted response: " & SMB.Core_Status'Image (Status);
@@ -122,7 +135,7 @@ package body SMB.Client is
                First := Packet'First + SMB.Core_Transform.Header_Size;
             end if;
             SMB.Engine.Inspect_Interim_Response
-              (Client.Engine_Core, Packet (First .. Packet'Last), Is_Interim,
+              (Client.Core.Item.all, Packet (First .. Packet'Last), Is_Interim,
                Status);
             if Status /= SMB.Ok then
                raise SMB.Protocol_Error with
@@ -149,7 +162,7 @@ package body SMB.Client is
       Used : Natural;
       Status : SMB.Core_Status;
    begin
-      if not SMB.Engine.Is_Encrypting (Client.Engine_Core) then
+      if not SMB.Engine.Is_Encrypting (Client.Core.Item.all) then
          if not May_Go_Unencrypted (Packet) then
             raise SMB.Protocol_Error with
               "SMB request neither signed nor encrypted";
@@ -168,7 +181,7 @@ package body SMB.Client is
          Sealed.Item := new SMB.Bytes
            (0 .. SMB.Core_Transform.Header_Size + Packet'Length - 1);
          SMB.Engine.Seal_Request
-           (Client.Engine_Core, Packet, Sealed.Item.all, Used, Status);
+           (Client.Core.Item.all, Packet, Sealed.Item.all, Used, Status);
          if Status /= SMB.Ok then
             raise SMB.Protocol_Error with "cannot encrypt SMB request";
          end if;
@@ -190,7 +203,7 @@ package body SMB.Client is
       Engine_Status : SMB.Core_Status;
    begin
       SMB.Transport.Close (Client.Channel);
-      SMB.Engine.Invalidate (Client.Engine_Core, Engine_Status);
+      SMB.Engine.Invalidate (Client.Core.Item.all, Engine_Status);
       Client.Host := Ada.Strings.Unbounded.Null_Unbounded_String;
       Client.Last_Status := SMB.Success;
       Client.Unverified_Authentication_Status := 0;
@@ -255,7 +268,7 @@ package body SMB.Client is
       File_Id := (others => 0);
       Directory := False;
       SMB.Engine.Validate_Handle
-        (Client.Engine_Core, File.Engine_Token, Require_Read, Require_Write,
+        (Client.Core.Item.all, File.Engine_Token, Require_Read, Require_Write,
          File_Id, Handle_Access, Directory, Status);
       if Status /= SMB.Ok then
          raise SMB.Invalid_State with
@@ -356,7 +369,7 @@ package body SMB.Client is
          raise SMB.Protocol_Error with "unsupported SMB CREATE access extension";
       end if;
       SMB.Core_Client.Prepare_Create
-        (Operation, Client.Engine_Core, UTF16_Name, Engine_Access,
+        (Operation, Client.Core.Item.all, UTF16_Name, Engine_Access,
          Additional_Access = File_Delete, Disposition_Value (Disposition),
          Is_Directory, Packet, Used, Core_Status);
       if Core_Status /= SMB.Ok then
@@ -370,7 +383,7 @@ package body SMB.Client is
       end if;
       Send_Request (Client, Packet (0 .. Used - 1));
       SMB.Core_Client.Send_Succeeded
-        (Operation, Client.Engine_Core, Core_Status);
+        (Operation, Client.Core.Item.all, Core_Status);
       if Core_Status /= SMB.Ok then
          raise SMB.Protocol_Error with "SMB CREATE send was not acknowledged";
       end if;
@@ -379,7 +392,7 @@ package body SMB.Client is
            Receive_Response (Client);
       begin
          SMB.Core_Client.Complete
-           (Operation, Client.Engine_Core, Response, Client.Last_Status,
+           (Operation, Client.Core.Item.all, Response, Client.Last_Status,
             Token, Core_Status);
          if Core_Status /= SMB.Ok then
             raise SMB.Protocol_Error with "SMB CREATE response was rejected";
@@ -396,9 +409,9 @@ package body SMB.Client is
              SMB.Core_Client.Sent
          then
             SMB.Core_Client.Abort_Operation
-              (Operation, Client.Engine_Core, Core_Status);
+              (Operation, Client.Core.Item.all, Core_Status);
          end if;
-         if SMB.Engine.Current_Phase (Client.Engine_Core) =
+         if SMB.Engine.Current_Phase (Client.Core.Item.all) =
            SMB.Engine.Disconnected
          then
             Clear_State_Preserving_Status (Client);
@@ -414,14 +427,14 @@ package body SMB.Client is
       Operation : SMB.Core_Client.Operation;
    begin
       SMB.Core_Client.Prepare_Close
-        (Operation, Client.Engine_Core, File.Engine_Token,
+        (Operation, Client.Core.Item.all, File.Engine_Token,
          Packet, Used, Core_Status);
       if Core_Status /= SMB.Ok then
          raise SMB.Invalid_State with "SMB handle rejected for CLOSE";
       end if;
       Send_Request (Client, Packet (0 .. Used - 1));
       SMB.Core_Client.Send_Succeeded
-        (Operation, Client.Engine_Core, Core_Status);
+        (Operation, Client.Core.Item.all, Core_Status);
       if Core_Status /= SMB.Ok then
          raise SMB.Protocol_Error with "SMB CLOSE send was not acknowledged";
       end if;
@@ -433,7 +446,7 @@ package body SMB.Client is
             Ignored_Token : SMB.Engine.Handle_Token;
          begin
             SMB.Core_Client.Complete
-              (Operation, Client.Engine_Core, Response, Client.Last_Status,
+              (Operation, Client.Core.Item.all, Response, Client.Last_Status,
                Ignored_Token, Core_Status);
          end;
          if Core_Status /= SMB.Ok then
@@ -449,9 +462,9 @@ package body SMB.Client is
              SMB.Core_Client.Sent
          then
             SMB.Core_Client.Abort_Operation
-              (Operation, Client.Engine_Core, Core_Status);
+              (Operation, Client.Core.Item.all, Core_Status);
          end if;
-         if SMB.Engine.Current_Phase (Client.Engine_Core) =
+         if SMB.Engine.Current_Phase (Client.Core.Item.all) =
            SMB.Engine.Disconnected
          then
             Clear_State_Preserving_Status (Client);
@@ -483,7 +496,7 @@ package body SMB.Client is
       Send_Request
         (Client, Packet (Packet'First .. Packet'First + Used - 1));
       SMB.Core_Client.Metadata_Send_Succeeded
-        (Operation, Client.Engine_Core, Core_Status);
+        (Operation, Client.Core.Item.all, Core_Status);
       if Core_Status /= SMB.Ok then
          raise SMB.Protocol_Error with "SMB SET_INFO send was not acknowledged";
       end if;
@@ -492,7 +505,7 @@ package body SMB.Client is
            Receive_Response (Client);
       begin
          SMB.Core_Client.Complete_Metadata
-           (Operation, Client.Engine_Core, Received,
+           (Operation, Client.Core.Item.all, Received,
             Client.Last_Status, Core_Status);
       end;
       if Core_Status /= SMB.Ok then
@@ -506,9 +519,9 @@ package body SMB.Client is
              SMB.Core_Client.Metadata_Sent
          then
             SMB.Core_Client.Abort_Metadata
-              (Operation, Client.Engine_Core, Core_Status);
+              (Operation, Client.Core.Item.all, Core_Status);
          end if;
-         if SMB.Engine.Current_Phase (Client.Engine_Core) =
+         if SMB.Engine.Current_Phase (Client.Core.Item.all) =
            SMB.Engine.Disconnected
          then
             Clear_State_Preserving_Status (Client);
@@ -528,7 +541,7 @@ package body SMB.Client is
       Send_Request
         (Client, Packet (Packet'First .. Packet'First + Used - 1));
       SMB.Core_Connection.Send_Succeeded
-        (Operation, Client.Engine_Core, Core_Status);
+        (Operation, Client.Core.Item.all, Core_Status);
       if Core_Status /= SMB.Ok then
          raise SMB.Protocol_Error with
            "SMB connection request send was not acknowledged";
@@ -538,7 +551,7 @@ package body SMB.Client is
            Receive_Response (Client);
       begin
          SMB.Core_Connection.Complete
-           (Operation, Client.Engine_Core, Response, Nt_Status, Core_Status);
+           (Operation, Client.Core.Item.all, Response, Nt_Status, Core_Status);
       end;
       Client.Last_Status := Nt_Status;
       if Core_Status /= SMB.Ok then
@@ -551,9 +564,9 @@ package body SMB.Client is
               SMB.Core_Connection.Prepared | SMB.Core_Connection.Sent
          then
             SMB.Core_Connection.Abort_Connection
-              (Operation, Client.Engine_Core, Core_Status);
+              (Operation, Client.Core.Item.all, Core_Status);
          end if;
-         if SMB.Engine.Current_Phase (Client.Engine_Core) =
+         if SMB.Engine.Current_Phase (Client.Core.Item.all) =
            SMB.Engine.Disconnected
          then
             Clear_State_Preserving_Status (Client);
@@ -569,7 +582,7 @@ package body SMB.Client is
       Operation : SMB.Core_Client.Metadata_Operation;
    begin
       SMB.Core_Client.Prepare_Disposition
-        (Operation, Client.Engine_Core, File.Engine_Token, Delete_File,
+        (Operation, Client.Core.Item.all, File.Engine_Token, Delete_File,
          Packet, Used, Core_Status);
       if Core_Status /= SMB.Ok then
          raise SMB.Invalid_State with "SMB handle rejected for SET_INFO";
@@ -582,9 +595,9 @@ package body SMB.Client is
               SMB.Core_Client.Metadata_Prepared | SMB.Core_Client.Metadata_Sent
          then
             SMB.Core_Client.Abort_Metadata
-              (Operation, Client.Engine_Core, Core_Status);
+              (Operation, Client.Core.Item.all, Core_Status);
          end if;
-         if SMB.Engine.Current_Phase (Client.Engine_Core) =
+         if SMB.Engine.Current_Phase (Client.Core.Item.all) =
            SMB.Engine.Disconnected
          then
             Clear_State_Preserving_Status (Client);
@@ -624,7 +637,7 @@ package body SMB.Client is
    begin
       Client.Unverified_Authentication_Status := 0;
       Client.Kerberos_Error := 0;
-      SMB.Engine.Initialize (Client.Engine_Core, Engine_Status);
+      SMB.Engine.Initialize (Client.Core.Item.all, Engine_Status);
       if Engine_Status /= SMB.Ok then
          raise SMB.Invalid_State with
            "session engine rejected initialization: "
@@ -637,12 +650,12 @@ package body SMB.Client is
         (Client.Channel, Host, Port, Timeout_Seconds);
       Client.Host := Ada.Strings.Unbounded.To_Unbounded_String (Host);
       Client.Timeout := Timeout_Seconds;
-      SMB.Engine.Mark_Connected (Client.Engine_Core, Engine_Status);
+      SMB.Engine.Mark_Connected (Client.Core.Item.all, Engine_Status);
       if Engine_Status /= SMB.Ok then
          raise SMB.Invalid_State with "session engine rejected transport connection";
       end if;
       SMB.Core_Connection.Prepare_Negotiate
-        (Operation, Client.Engine_Core, Seed (0 .. 15), Seed (16 .. 47),
+        (Operation, Client.Core.Item.all, Seed (0 .. 15), Seed (16 .. 47),
          Allow_21 => Dialects = SMB_311_Or_21,
          Allow_GMAC => Signing = AES_CMAC_Or_GMAC,
          Output => Packet, Used => Used, Status => Engine_Status);
@@ -653,7 +666,7 @@ package body SMB.Client is
       Require_Status (Client, Client.Last_Status);
       if Require_Encryption
         and then SMB.Core_Negotiate."="
-          (SMB.Engine.Current_Cipher (Client.Engine_Core),
+          (SMB.Engine.Current_Cipher (Client.Core.Item.all),
            SMB.Core_Negotiate.No_Cipher)
       then
          raise SMB.Protocol_Error with
@@ -665,11 +678,11 @@ package body SMB.Client is
               SMB.Core_Connection.Prepared | SMB.Core_Connection.Sent
          then
             SMB.Core_Connection.Abort_Connection
-              (Operation, Client.Engine_Core, Engine_Status);
+              (Operation, Client.Core.Item.all, Engine_Status);
          end if;
          if Ada.Exceptions.Exception_Identity (E) = SMB.Invalid_State'Identity
          then
-            if SMB.Engine.Current_Phase (Client.Engine_Core) =
+            if SMB.Engine.Current_Phase (Client.Core.Item.all) =
               SMB.Engine.Disconnected
             then
                Clear_State_Preserving_Status (Client);
@@ -725,7 +738,7 @@ package body SMB.Client is
       Request.Item := new SMB.Bytes'
         (0 .. SMB.Core_Client.Authentication_Request_Size - 1 => 0);
       SMB.Core_Client.Prepare_Negotiate
-        (Authentication.Item.all, Client.Engine_Core, Request.Item.all, Used,
+        (Authentication.Item.all, Client.Core.Item.all, Request.Item.all, Used,
          Engine_Status);
       Require_Authentication_Status
         (Engine_Status, "cannot prepare SMB authentication negotiate");
@@ -734,7 +747,7 @@ package body SMB.Client is
         (Client,
          Request.Item (Request.Item'First .. Request.Item'First + Used - 1));
       SMB.Core_Client.Authentication_Send_Succeeded
-        (Authentication.Item.all, Client.Engine_Core, Engine_Status);
+        (Authentication.Item.all, Client.Core.Item.all, Engine_Status);
       Require_Authentication_Status
         (Engine_Status, "authentication negotiate send was not acknowledged");
       declare
@@ -742,7 +755,7 @@ package body SMB.Client is
            Receive_Response (Client);
       begin
          SMB.Core_Client.Complete_Challenge
-           (Authentication.Item.all, Client.Engine_Core, Response, Nt_Status,
+           (Authentication.Item.all, Client.Core.Item.all, Response, Nt_Status,
             Engine_Status);
          Client.Last_Status := Nt_Status;
       end;
@@ -762,7 +775,7 @@ package body SMB.Client is
       end if;
       Get_Entropy (Client, Nonce);
       SMB.Core_Client.Prepare_Authenticate
-        (Authentication.Item.all, Client.Engine_Core, User, Password, Domain,
+        (Authentication.Item.all, Client.Core.Item.all, User, Password, Domain,
          Server, Nonce, SMB.Clock.Current_Filetime, Request.Item.all, Used,
          Engine_Status);
       Require_Authentication_Status
@@ -771,7 +784,7 @@ package body SMB.Client is
         (Client,
          Request.Item (Request.Item'First .. Request.Item'First + Used - 1));
       SMB.Core_Client.Authentication_Send_Succeeded
-        (Authentication.Item.all, Client.Engine_Core, Engine_Status);
+        (Authentication.Item.all, Client.Core.Item.all, Engine_Status);
       Require_Authentication_Status
         (Engine_Status, "authentication token send was not acknowledged");
       declare
@@ -779,9 +792,9 @@ package body SMB.Client is
            Receive_Response (Client);
       begin
          Unverified_Status := SMB.Core_Client.Unverified_Authentication_Status
-           (Authentication.Item.all, Client.Engine_Core, Response);
+           (Authentication.Item.all, Client.Core.Item.all, Response);
          SMB.Core_Client.Complete_Authenticate
-           (Authentication.Item.all, Client.Engine_Core, Response, Nt_Status,
+           (Authentication.Item.all, Client.Core.Item.all, Response, Nt_Status,
             Engine_Status);
          Client.Last_Status := Nt_Status;
       end;
@@ -804,11 +817,11 @@ package body SMB.Client is
               SMB.Core_Client.Challenge_Received |
               SMB.Core_Client.Authenticate_Prepared |
               SMB.Core_Client.Authenticate_Sent
-           and then SMB.Engine.Current_Phase (Client.Engine_Core) /=
+           and then SMB.Engine.Current_Phase (Client.Core.Item.all) /=
              Disconnected
          then
             SMB.Core_Client.Abort_Authentication
-              (Authentication.Item.all, Client.Engine_Core, Engine_Status);
+              (Authentication.Item.all, Client.Core.Item.all, Engine_Status);
          end if;
          if Ada.Exceptions.Exception_Identity (E) = SMB.Invalid_State'Identity
            and then not Started
@@ -846,7 +859,8 @@ package body SMB.Client is
       Server : constant String := Wanted_Server (Client, Service_Host);
       Status : SMB.Core_Status;
    begin
-      if SMB.Engine.Current_Phase (Client.Engine_Core) = SMB.Engine.Negotiated
+      if SMB.Engine.Current_Phase (Client.Core.Item.all) =
+        SMB.Engine.Negotiated
       then
          SMB.Core_Auth.Validate_Credentials
            (User, Password, Domain, Server, Status);
@@ -1055,7 +1069,7 @@ package body SMB.Client is
            (SMB.Core_Logon.Request_Packet'Range => 0);
          Get_Entropy (Client, Random);
          SMB.Core_Logon.Put_Request
-           (Exchange.Item.all, Client.Engine_Core, Random,
+           (Exchange.Item.all, Client.Core.Item.all, Random,
             SMB.Clock.Current_Filetime, Request.Item.all, Used, Preauth,
             Status);
          Erase (Random);
@@ -1067,7 +1081,7 @@ package body SMB.Client is
             Response : constant SMB.Bytes := Receive_Response (Client);
          begin
             SMB.Core_Logon.Take_Response
-              (Exchange.Item.all, Client.Engine_Core, Response, Preauth,
+              (Exchange.Item.all, Client.Core.Item.all, Response, Preauth,
                Nt_Status, Status);
          end;
          Require_Progress (Exchange.Item.all, "cifs/" & Server);
@@ -1083,7 +1097,8 @@ package body SMB.Client is
          end if;
       end Log_On;
    begin
-      if SMB.Engine.Current_Phase (Client.Engine_Core) /= SMB.Engine.Negotiated
+      if SMB.Engine.Current_Phase (Client.Core.Item.all) /=
+        SMB.Engine.Negotiated
       then
          raise SMB.Invalid_State with "no connection waits for a logon";
       end if;
@@ -1137,7 +1152,7 @@ package body SMB.Client is
       Core_Status : SMB.Core_Status;
    begin
       SMB.Core_Connection.Prepare_Tree_Connect
-        (Operation, Client.Engine_Core, Name, Packet, Used, Engine_Status);
+        (Operation, Client.Core.Item.all, Name, Packet, Used, Engine_Status);
       if Engine_Status /= SMB.Ok then
          if (Engine_Status = SMB.Invalid_State_Status
              or else Engine_Status = SMB.Counter_Exhausted)
@@ -1157,9 +1172,9 @@ package body SMB.Client is
               SMB.Core_Connection.Prepared | SMB.Core_Connection.Sent
          then
             SMB.Core_Connection.Abort_Connection
-              (Operation, Client.Engine_Core, Core_Status);
+              (Operation, Client.Core.Item.all, Core_Status);
          end if;
-         if SMB.Engine.Current_Phase (Client.Engine_Core) =
+         if SMB.Engine.Current_Phase (Client.Core.Item.all) =
            SMB.Engine.Disconnected
          then
             Clear_State_Preserving_Status (Client);
@@ -1211,26 +1226,26 @@ package body SMB.Client is
         (0 .. SMB.Core_Wire.Header_Size + 48
            + SMB.Core_Protocol.Maximum_IO_Chunk - 1);
       SMB.Core_Client.Start_Read
-        (Transfer.Item.all, Client.Engine_Core, File.Engine_Token, Offset,
+        (Transfer.Item.all, Client.Core.Item.all, File.Engine_Token, Offset,
          Capacity, Core_Status);
       Require_Transfer_Status (Core_Status, "SMB READ start");
       while SMB.Core_Client.Transfer_Stage_Of (Transfer.Item.all) /=
         SMB.Core_Client.Transfer_Finished
       loop
          SMB.Core_Client.Prepare_Next
-           (Transfer.Item.all, Client.Engine_Core, Packet.Item.all, Used,
+           (Transfer.Item.all, Client.Core.Item.all, Packet.Item.all, Used,
             Core_Status);
          Require_Transfer_Status (Core_Status, "SMB READ preparation");
          Send_Request (Client, Packet.Item (0 .. Used - 1));
          SMB.Core_Client.Transfer_Send_Succeeded
-           (Transfer.Item.all, Client.Engine_Core, Core_Status);
+           (Transfer.Item.all, Client.Core.Item.all, Core_Status);
          Require_Transfer_Status (Core_Status, "SMB READ send acknowledgement");
          declare
             Response : constant SMB.Bytes :=
               Receive_Response (Client);
          begin
             SMB.Core_Client.Complete_Read
-              (Transfer.Item.all, Client.Engine_Core, Response, Nt_Status,
+              (Transfer.Item.all, Client.Core.Item.all, Response, Nt_Status,
                Core_Status);
             Require_Transfer_Status (Core_Status, "SMB READ response");
             Client.Last_Status := Nt_Status;
@@ -1257,9 +1272,9 @@ package body SMB.Client is
                 SMB.Core_Client.Transfer_Sent)
          then
             SMB.Core_Client.Abort_Transfer
-              (Transfer.Item.all, Client.Engine_Core, Core_Status);
+              (Transfer.Item.all, Client.Core.Item.all, Core_Status);
          end if;
-         if SMB.Engine.Current_Phase (Client.Engine_Core) = Disconnected then
+         if SMB.Engine.Current_Phase (Client.Core.Item.all) = Disconnected then
             Clear_State_Preserving_Status (Client);
          end if;
          raise;
@@ -1274,18 +1289,18 @@ package body SMB.Client is
       Operation : SMB.Core_Query.Query_Operation;
    begin
       SMB.Core_Query.Prepare
-        (Operation, Client.Engine_Core, File.Engine_Token, Packet, Used,
+        (Operation, Client.Core.Item.all, File.Engine_Token, Packet, Used,
          Core_Status);
       Require_Transfer_Status (Core_Status, "SMB QUERY_INFO preparation");
       Send_Request (Client, Packet (0 .. Used - 1));
       SMB.Core_Query.Send_Succeeded
-        (Operation, Client.Engine_Core, Core_Status);
+        (Operation, Client.Core.Item.all, Core_Status);
       Require_Transfer_Status (Core_Status, "SMB QUERY_INFO send acknowledgement");
       declare
          Response : constant SMB.Bytes := Receive_Response (Client);
       begin
          SMB.Core_Query.Complete
-           (Operation, Client.Engine_Core, Response, Client.Last_Status,
+           (Operation, Client.Core.Item.all, Response, Client.Last_Status,
             Core_Status);
       end;
       Require_Transfer_Status (Core_Status, "SMB QUERY_INFO response");
@@ -1309,9 +1324,9 @@ package body SMB.Client is
               SMB.Core_Query.Query_Prepared | SMB.Core_Query.Query_Sent
          then
             SMB.Core_Query.Abort_Query
-              (Operation, Client.Engine_Core, Core_Status);
+              (Operation, Client.Core.Item.all, Core_Status);
          end if;
-         if SMB.Engine.Current_Phase (Client.Engine_Core) = Disconnected then
+         if SMB.Engine.Current_Phase (Client.Core.Item.all) = Disconnected then
             Clear_State_Preserving_Status (Client);
          end if;
          raise;
@@ -1326,18 +1341,18 @@ package body SMB.Client is
       Operation : SMB.Core_Resize.Resize_Operation;
    begin
       SMB.Core_Resize.Prepare
-        (Operation, Client.Engine_Core, File.Engine_Token, Size, Packet, Used,
-         Core_Status);
+        (Operation, Client.Core.Item.all, File.Engine_Token, Size, Packet,
+         Used, Core_Status);
       Require_Transfer_Status (Core_Status, "SMB SET_INFO preparation");
       Send_Request (Client, Packet (0 .. Used - 1));
       SMB.Core_Resize.Send_Succeeded
-        (Operation, Client.Engine_Core, Core_Status);
+        (Operation, Client.Core.Item.all, Core_Status);
       Require_Transfer_Status (Core_Status, "SMB SET_INFO send acknowledgement");
       declare
          Response : constant SMB.Bytes := Receive_Response (Client);
       begin
          SMB.Core_Resize.Complete
-           (Operation, Client.Engine_Core, Response, Client.Last_Status,
+           (Operation, Client.Core.Item.all, Response, Client.Last_Status,
             Core_Status);
       end;
       Require_Transfer_Status (Core_Status, "SMB SET_INFO response");
@@ -1348,9 +1363,9 @@ package body SMB.Client is
               SMB.Core_Resize.Resize_Prepared | SMB.Core_Resize.Resize_Sent
          then
             SMB.Core_Resize.Abort_Resize
-              (Operation, Client.Engine_Core, Core_Status);
+              (Operation, Client.Core.Item.all, Core_Status);
          end if;
-         if SMB.Engine.Current_Phase (Client.Engine_Core) = Disconnected then
+         if SMB.Engine.Current_Phase (Client.Core.Item.all) = Disconnected then
             Clear_State_Preserving_Status (Client);
          end if;
          raise;
@@ -1440,19 +1455,19 @@ package body SMB.Client is
            + Natural'Min (Capacity, SMB.Core_Protocol.Maximum_Write_Chunk)
            - 1);
       SMB.Core_Client.Start_Write
-        (Transfer.Item.all, Client.Engine_Core, File.Engine_Token, Offset,
+        (Transfer.Item.all, Client.Core.Item.all, File.Engine_Token, Offset,
          Data, Core_Status);
       Require_Transfer_Status (Core_Status, "SMB WRITE start");
       while SMB.Core_Client.Transfer_Stage_Of (Transfer.Item.all) /=
         SMB.Core_Client.Transfer_Finished
       loop
          SMB.Core_Client.Prepare_Next
-           (Transfer.Item.all, Client.Engine_Core, Packet.Item.all, Used,
+           (Transfer.Item.all, Client.Core.Item.all, Packet.Item.all, Used,
             Core_Status);
          Require_Transfer_Status (Core_Status, "SMB WRITE preparation");
          Send_Request (Client, Packet.Item (0 .. Used - 1));
          SMB.Core_Client.Transfer_Send_Succeeded
-           (Transfer.Item.all, Client.Engine_Core, Core_Status);
+           (Transfer.Item.all, Client.Core.Item.all, Core_Status);
          Require_Transfer_Status
            (Core_Status, "SMB WRITE send acknowledgement");
          declare
@@ -1460,7 +1475,7 @@ package body SMB.Client is
               Receive_Response (Client);
          begin
             SMB.Core_Client.Complete_Write
-              (Transfer.Item.all, Client.Engine_Core, Response, Nt_Status,
+              (Transfer.Item.all, Client.Core.Item.all, Response, Nt_Status,
                Core_Status);
             Require_Transfer_Status (Core_Status, "SMB WRITE response");
             Client.Last_Status := Nt_Status;
@@ -1477,9 +1492,9 @@ package body SMB.Client is
                 SMB.Core_Client.Transfer_Sent)
          then
             SMB.Core_Client.Abort_Transfer
-              (Transfer.Item.all, Client.Engine_Core, Core_Status);
+              (Transfer.Item.all, Client.Core.Item.all, Core_Status);
          end if;
-         if SMB.Engine.Current_Phase (Client.Engine_Core) = Disconnected then
+         if SMB.Engine.Current_Phase (Client.Core.Item.all) = Disconnected then
             Clear_State_Preserving_Status (Client);
          end if;
          raise;
@@ -1520,7 +1535,8 @@ package body SMB.Client is
            (Client, UTF16_Name, Read_Only, Open_Existing, True);
       begin
          SMB.Core_Client.Start_Directory
-           (Enumeration, Client.Engine_Core, Folder.Engine_Token, Core_Status);
+           (Enumeration, Client.Core.Item.all, Folder.Engine_Token,
+            Core_Status);
          Require_Transfer_Status
            (Core_Status, "cannot start SMB directory enumeration");
          Started := True;
@@ -1528,7 +1544,7 @@ package body SMB.Client is
             case SMB.Core_Client.Directory_Stage_Of (Enumeration) is
                when SMB.Core_Client.Query_Ready =>
                   SMB.Core_Client.Prepare_Directory_Query
-                    (Enumeration, Client.Engine_Core, Request, Used,
+                    (Enumeration, Client.Core.Item.all, Request, Used,
                      Core_Status);
                   Require_Transfer_Status
                     (Core_Status, "cannot prepare SMB directory query");
@@ -1536,7 +1552,7 @@ package body SMB.Client is
                     (Client,
                      Request (Request'First .. Request'First + Used - 1));
                   SMB.Core_Client.Directory_Send_Succeeded
-                    (Enumeration, Client.Engine_Core, Core_Status);
+                    (Enumeration, Client.Core.Item.all, Core_Status);
                   Require_Transfer_Status
                     (Core_Status, "directory query send was not acknowledged");
                   declare
@@ -1544,7 +1560,7 @@ package body SMB.Client is
                        Receive_Response (Client);
                   begin
                      SMB.Core_Client.Complete_Directory_Page
-                       (Enumeration, Client.Engine_Core, Response,
+                       (Enumeration, Client.Core.Item.all, Response,
                         Nt_Status, Core_Status);
                      Client.Last_Status := Nt_Status;
                   end;
@@ -1565,7 +1581,7 @@ package body SMB.Client is
                      Name_Bytes_Used : Natural;
                   begin
                      SMB.Core_Client.Next_Directory_Entry
-                       (Enumeration, Client.Engine_Core, Name_Buffer,
+                       (Enumeration, Client.Core.Item.all, Name_Buffer,
                         Name_Bytes_Used, Entry_Info, Core_Status);
                      Require_Transfer_Status
                        (Core_Status, "cannot extract SMB directory entry");
@@ -1612,14 +1628,14 @@ package body SMB.Client is
                    SMB.Core_Client.Page_Ready
                then
                   SMB.Core_Client.Abort_Directory
-                    (Enumeration, Client.Engine_Core, Core_Status);
+                    (Enumeration, Client.Core.Item.all, Core_Status);
                end if;
                if Folder.Engine_Token.Ticket /= 0
-                 and then SMB.Engine.Current_Phase (Client.Engine_Core) =
+                 and then SMB.Engine.Current_Phase (Client.Core.Item.all) =
                    Share_Connected
                then
                   SMB.Engine.Validate_Handle
-                    (Client.Engine_Core, Folder.Engine_Token, False, False,
+                    (Client.Core.Item.all, Folder.Engine_Token, False, False,
                      File_Id, Access_Mode, Is_Directory, Handle_Status);
                   if Handle_Status = SMB.Ok then
                      Cleanup_Close (Client, Folder, Original_Status);
@@ -1637,7 +1653,7 @@ package body SMB.Client is
       end return;
    exception
       when E : others =>
-         if SMB.Engine.Current_Phase (Client.Engine_Core) = Disconnected
+         if SMB.Engine.Current_Phase (Client.Core.Item.all) = Disconnected
            or else Ada.Exceptions.Exception_Identity (E) = SMB.Protocol_Error'Identity
            or else Ada.Exceptions.Exception_Identity (E) = SMB.Transport_Error'Identity
            or else Ada.Exceptions.Exception_Identity (E) = SMB.Authentication_Error'Identity
@@ -1664,7 +1680,7 @@ package body SMB.Client is
          exception
          when others =>
             if Folder.Engine_Token.Ticket /= 0
-              and then SMB.Engine.Current_Phase (Client.Engine_Core) =
+              and then SMB.Engine.Current_Phase (Client.Core.Item.all) =
                 Share_Connected
             then
                declare
@@ -1690,7 +1706,7 @@ package body SMB.Client is
          exception
          when others =>
             if File.Engine_Token.Ticket /= 0
-              and then SMB.Engine.Current_Phase (Client.Engine_Core) =
+              and then SMB.Engine.Current_Phase (Client.Core.Item.all) =
                 Share_Connected
             then
                declare
@@ -1716,7 +1732,7 @@ package body SMB.Client is
          exception
          when others =>
             if Folder.Engine_Token.Ticket /= 0
-              and then SMB.Engine.Current_Phase (Client.Engine_Core) =
+              and then SMB.Engine.Current_Phase (Client.Core.Item.all) =
                 Share_Connected
             then
                declare
@@ -1747,7 +1763,7 @@ package body SMB.Client is
            (Client, Old_UTF16, Read_Only, Open_Existing, False, File_Delete);
       begin
          SMB.Core_Client.Prepare_Rename
-           (Operation, Client.Engine_Core, File.Engine_Token, New_UTF16,
+           (Operation, Client.Core.Item.all, File.Engine_Token, New_UTF16,
             Payload, Used, Core_Status);
          if Core_Status /= SMB.Ok then
             raise SMB.Protocol_Error with "cannot build SMB rename request";
@@ -1762,10 +1778,10 @@ package body SMB.Client is
                  SMB.Core_Client.Metadata_Sent
             then
                SMB.Core_Client.Abort_Metadata
-                 (Operation, Client.Engine_Core, Core_Status);
+                 (Operation, Client.Core.Item.all, Core_Status);
             end if;
             if File.Engine_Token.Ticket /= 0
-              and then SMB.Engine.Current_Phase (Client.Engine_Core) =
+              and then SMB.Engine.Current_Phase (Client.Core.Item.all) =
                 Share_Connected
             then
                declare
@@ -1778,7 +1794,7 @@ package body SMB.Client is
       end;
    exception
       when E : others =>
-         if SMB.Engine.Current_Phase (Client.Engine_Core) =
+         if SMB.Engine.Current_Phase (Client.Core.Item.all) =
               SMB.Engine.Disconnected
            or else Ada.Exceptions.Exception_Identity (E) = SMB.Protocol_Error'Identity
            or else Ada.Exceptions.Exception_Identity (E) = SMB.Transport_Error'Identity
@@ -1788,6 +1804,11 @@ package body SMB.Client is
          end if;
          raise;
    end Rename;
+
+   --  Not after Client's finalization. An object that is finalized after it
+   --  may still ask whether it is connected, and disconnect it.
+   function Has_Engine (Client : Connection) return Boolean is
+     (Client.Core.Item /= null);
 
    procedure Disconnect (Client : in out Connection) is
       Packet : SMB.Bytes (0 .. 67) := (others => 0);
@@ -1807,10 +1828,14 @@ package body SMB.Client is
          end if;
       end Require_End;
    begin
-      if SMB.Engine.Current_Phase (Client.Engine_Core) = Share_Connected then
+      if not Has_Engine (Client) then
+         return;
+      end if;
+      if SMB.Engine.Current_Phase (Client.Core.Item.all) = Share_Connected then
          begin
             SMB.Core_Connection.Prepare_Tree_Disconnect
-              (Tree_Operation, Client.Engine_Core, Packet, Used, Core_Status);
+              (Tree_Operation, Client.Core.Item.all, Packet, Used,
+               Core_Status);
             if Core_Status /= SMB.Ok then
                raise SMB.Protocol_Error with
                  "cannot prepare tree disconnect request";
@@ -1824,9 +1849,9 @@ package body SMB.Client is
                     SMB.Core_Connection.Sent
                then
                   SMB.Core_Connection.Abort_Connection
-                    (Tree_Operation, Client.Engine_Core, Core_Status);
+                    (Tree_Operation, Client.Core.Item.all, Core_Status);
                end if;
-               if SMB.Engine.Current_Phase (Client.Engine_Core) =
+               if SMB.Engine.Current_Phase (Client.Core.Item.all) =
                  SMB.Engine.Disconnected
                then
                   Clear_State_Preserving_Status (Client);
@@ -1838,12 +1863,12 @@ package body SMB.Client is
                end if;
          end;
       end if;
-      if SMB.Engine.Current_Phase (Client.Engine_Core) in
+      if SMB.Engine.Current_Phase (Client.Core.Item.all) in
         Authenticated | Share_Connected
       then
          begin
             SMB.Core_Connection.Prepare_Logoff
-              (Logoff_Operation, Client.Engine_Core, Packet, Used,
+              (Logoff_Operation, Client.Core.Item.all, Packet, Used,
                Core_Status);
             if Core_Status /= SMB.Ok then
                raise SMB.Protocol_Error with "cannot prepare logoff request";
@@ -1857,9 +1882,9 @@ package body SMB.Client is
                     SMB.Core_Connection.Sent
                then
                   SMB.Core_Connection.Abort_Connection
-                    (Logoff_Operation, Client.Engine_Core, Core_Status);
+                    (Logoff_Operation, Client.Core.Item.all, Core_Status);
                end if;
-               if SMB.Engine.Current_Phase (Client.Engine_Core) =
+               if SMB.Engine.Current_Phase (Client.Core.Item.all) =
                  SMB.Engine.Disconnected
                then
                   Clear_State_Preserving_Status (Client);
@@ -1889,21 +1914,29 @@ package body SMB.Client is
      (Client.Last_Status);
 
    function Is_Connected (Client : Connection) return Boolean is
-     (SMB.Engine.Current_Phase (Client.Engine_Core) /= Disconnected);
+     (Has_Engine (Client)
+      and then
+        SMB.Engine.Current_Phase (Client.Core.Item.all) /= Disconnected);
 
    function Is_Encrypted (Client : Connection) return Boolean is
-     (SMB.Engine.Is_Encrypting (Client.Engine_Core));
+     (Has_Engine (Client)
+      and then SMB.Engine.Is_Encrypting (Client.Core.Item.all));
 
    function Negotiated_Dialect (Client : Connection) return SMB.Word is
-     (SMB.Engine.Current_Dialect (Client.Engine_Core));
+     (if Has_Engine (Client)
+      then SMB.Engine.Current_Dialect (Client.Core.Item.all) else 0);
 
    function Negotiated_Cipher
      (Client : Connection) return SMB.Core_Negotiate.Cipher_Id is
-     (SMB.Engine.Current_Cipher (Client.Engine_Core));
+     (if Has_Engine (Client)
+      then SMB.Engine.Current_Cipher (Client.Core.Item.all)
+      else SMB.Core_Negotiate.No_Cipher);
 
    function Negotiated_Signing
      (Client : Connection) return SMB.Core_Negotiate.Signing_Id is
-     (SMB.Engine.Current_Signing (Client.Engine_Core));
+     (if Has_Engine (Client)
+      then SMB.Engine.Current_Signing (Client.Core.Item.all)
+      else SMB.Core_Negotiate.HMAC_SHA256);
 
    overriding procedure Finalize (Client : in out Connection) is
    begin
