@@ -147,10 +147,17 @@ answer to a CLOSE says about the file. The changes for links and listings were
 tried apart, see [Links and listings](#links-and-listings).
 
 **Not checked**: Windows Server, SMB 3.1.1 without encryption on Windows, a
-printer share on Windows (the sandbox could not have one), other vendors'
-servers, a server that gives a TreeId to another share while the client still
-has the old one, and reparse points other than links, such as the files and
-directories of Azure File Sync.
+printer share on Windows, other vendors' servers, a server that gives a TreeId
+to another share while the client still has the old one, and reparse points
+other than links, such as the files and directories of Azure File Sync.
+
+Phase 5 made up for two of these. Windows Server 2025 answers as Windows 11 in
+the table for a share that does not exist, one to which the user has no right
+and one that requires encryption, and it takes 64 shares with a file open on
+each. When it has ended a share, opening and reading a file fail as in the
+table. What it then says to CLOSE and TREE_DISCONNECT, the test does not see. A
+printer share is connected on both, and `Connect_Share` then raises
+`SMB.Protocol_Error` and leaves the connection as it was.
 
 ## Rules
 
@@ -612,7 +619,8 @@ Existing programs behave as before, with these exceptions:
   prototype did, a printer share, the default share under the same name as
   another use, and ending a use twice, with a copy, after a new `Connect`, and
   after the finalization of the connection. After a new `Connect` the old files
-  are tried while new ones are open.
+  are tried while new ones are open. Only the test server ends a share in the
+  middle of a listing.
 * **Windows Server on the Windows runner**, which tests every pull request that
   changes code: in phase 2 the table about links, in phase 5 the same as with
   Samba, encrypted over SMB 3.1.1 and over SMB 2.1.

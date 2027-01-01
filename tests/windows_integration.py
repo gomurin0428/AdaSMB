@@ -17,7 +17,10 @@ set to require NTLM signing, as Windows servers will by default from May 2027
 requests, which are not signed as well, all the same.
 
 Over SMB 3.1.1 and 2.1 path_client also works with junctions and symbolic
-links, and with a name that is not UTF-16.
+links, and with a name that is not UTF-16. It also uses several shares on one
+connection: as many as a connection can have and one more, which the client
+refuses, some that cannot be used, such as that of a printer, and one that the
+server ends in between.
 
 After that the server checks for which server a logon is meant
 (SmbServerNameHardeningLevel). kerberos_client logs on with NTLM for two of the
@@ -31,10 +34,11 @@ kerberos_client logs on under the other ciphers, over SMB 2.1 and in the ways
 that the server refuses.
 
 At the end the harness puts the server's settings back as they were and
-removes the share and the account. What ksetup has changed stays: the realm,
-the mapping of its users to local accounts, the workgroup's name and the
-computer's password. So the harness works only once on a machine, and after it
-NTLM logons there have to name a domain.
+removes the shares, the printer and the account. README.md lists what stays,
+above all what ksetup has changed: the realm, the mapping of its users to local
+accounts, the workgroup's name and the computer's password. So the harness
+works only once on a machine, and after it NTLM logons there have to name a
+domain.
 
 It refuses to run anywhere but Windows, on a member of a domain, and without
 ADASMB_WINDOWS_SERVER=1, so that it never changes a developer's own machine by
@@ -56,8 +60,10 @@ import kerberos_integration as kerberos
 from kerberos_crypto_conformance import string_to_key
 from kerberos_kdc import HOUR, KDC, MINUTE, Account, new_user
 from links_integration import (
-    CLIENT as PATH_CLIENT, DONE, NOT_UTF_16, STOPPED_ON_SYMLINK, ended, refused)
+    ACCESS_DENIED, CLIENT as PATH_CLIENT, DONE, NOT_CONNECTED, NOT_UTF_16, STOPPED_ON_SYMLINK,
+    ended, refused)
 from ntlm_integration import another_server
+from shares_integration import MOST_SHARES, UNUSABLE, call_server, most_shares, two_shares
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -68,6 +74,8 @@ SHARE = "adasmb_test"
 CLIENT = ROOT / "build" / "bin" / "integration_client.exe"
 NTLM_SETTINGS = r"HKLM:\SYSTEM\CurrentControlSet\Control\Lsa\MSV1_0"
 CIPHERS = ("AES_128_GCM", "AES_128_CCM", "AES_256_GCM", "AES_256_CCM")
+REMOVE_PRINTER = ("Start-Service Spooler; "
+                  "Get-Printer | Where-Object Name -EQ adasmb_printer | Remove-Printer")
 
 # Calls with the tree of make_links, and how they end. The server follows a
 # junction by itself. A symbolic link it leaves to the client, which reports
@@ -97,7 +105,7 @@ def powershell(script: str, env: dict[str, str] | None = None) -> None:
     subprocess.run(
         ["powershell", "-NoProfile", "-NonInteractive", "-Command",
          "$ErrorActionPreference = 'Stop'; " + script],
-        check=True, env=env, timeout=120)
+        check=True, env=env, timeout=300)
 
 
 def powershell_output(script: str) -> str:
@@ -113,7 +121,8 @@ def diagnostics() -> None:
          "Get-SmbServerConfiguration | Format-List EnableSMB2Protocol,"
          " EncryptData, EncryptionCiphers, RejectUnencryptedAccess,"
          " RequireSecuritySignature, Smb2DialectMax;"
-         " Get-SmbShare | Format-Table -AutoSize;"
+         " Get-SmbShare | Where-Object Name -NotMatch 'adasmb_[0-9]'"
+         " | Format-Table -AutoSize Name, Path;"
          " Get-WinEvent -LogName Microsoft-Windows-SMBServer/Operational"
          " -MaxEvents 20 -ErrorAction SilentlyContinue | Format-List"
          " TimeCreated, Id, Message"],
@@ -207,6 +216,59 @@ def check_links(share: pathlib.Path, password: str, dialects: str, label: str) -
                 "outside/keep.txt"]:
         raise RuntimeError(f"{label}: the calls have left {left!a}")
     shutil.rmtree(root)
+    print(f"Windows SMB server, {label}: passed", flush=True)
+
+
+def new_share(name: str, folder: pathlib.Path, settings: str = f"-ChangeAccess {USER}") -> str:
+    return f"New-SmbShare -Name {name} -Path '{folder}' {settings} | Out-Null; "
+
+
+def make_shares(root: pathlib.Path) -> None:
+    """Shares for check_shares: two, 65 more, a printer, one that must be encrypted and one
+    that the user has no right to"""
+    for folder in ("one", "two"):
+        (root / folder).mkdir(parents=True)
+    powershell(
+        new_share("adasmb_one", root / "one") + new_share("adasmb_two", root / "two")
+        + new_share("adasmb_encrypted", root / "two", f"-ChangeAccess {USER} -EncryptData $true")
+        + new_share("adasmb_closed", root / "two", f"-NoAccess {USER}")
+        + "".join(new_share(f"adasmb_{number}", root / "one") for number in range(MOST_SHARES + 1)))
+    powershell("Add-PrinterDriver -Name 'Generic / Text Only'; "
+               "Add-Printer -Name adasmb_printer -DriverName 'Generic / Text Only' "
+               "-PortName 'FILE:' -Shared -ShareName adasmb_printer")
+
+
+def check_shares(root: pathlib.Path, password: str, dialects: str, encrypted: bool,
+                 label: str) -> None:
+    """Several shares on one connection, with the calls of shares_integration.py"""
+    def end_share() -> None:
+        powershell("Remove-SmbShare -Name adasmb_one -Force; "
+                   + new_share("adasmb_one", root / "one"))
+
+    environment = kerberos.client_environment(
+        HOST=HOST, PORT="445", USER=USER, PASSWORD=password, DIALECTS=dialects)
+    for folder in ("one", "two"):
+        for path in (root / folder).iterdir():
+            path.unlink()
+        for name in ("same.txt", "other.txt"):
+            (root / folder / name).write_text(folder)
+    call_server([
+        ("connect-share a:adasmb_two", DONE),
+        # Windows refuses the user only what is on the share.
+        ("connect-share b:adasmb_closed", DONE), ("list b:/", refused(ACCESS_DENIED)),
+        ("open b:other.txt", refused(ACCESS_DENIED)), ("open a:other.txt", ended("two")),
+        ("connect-share c:adasmb_printer", ended(UNUSABLE)),
+        ("connect-share c:adasmb_encrypted", DONE if encrypted else refused(ACCESS_DENIED)),
+        ("open c:other.txt",
+         ended("two") if encrypted else ended(NOT_CONNECTED, ACCESS_DENIED)),
+        ("open a:same.txt", ended("two"))], environment)
+    call_server(most_shares([f"adasmb_{number}" for number in range(MOST_SHARES + 1)]),
+                environment)
+    call_server(two_shares("adasmb_one", "adasmb_two"), environment, end_share)
+    left = {folder: sorted(path.name for path in (root / folder).iterdir())
+            for folder in ("one", "two")}
+    if left != {"one": ["new.txt", "other.txt"], "two": ["other.txt"]}:
+        raise RuntimeError(f"{label}: the calls have left {left}")
     print(f"Windows SMB server, {label}: passed", flush=True)
 
 
@@ -343,9 +405,10 @@ def cleanup(steps: list[str]) -> None:
 def main() -> int:
     if sys.platform != "win32" or os.environ.get("ADASMB_WINDOWS_SERVER") != "1":
         print("windows_integration: set ADASMB_WINDOWS_SERVER=1 on a disposable "
-              "Windows machine; this test adds a local account and a share and "
-              "changes the SMB server's settings while it runs, and it changes the "
-              "machine's Kerberos realm, workgroup and password for good", file=sys.stderr)
+              "Windows machine; this test adds a local account, shares and a "
+              "printer and changes the SMB server's settings while it runs, and it "
+              "opens the firewall for file sharing and changes the machine's Kerberos "
+              "realm, workgroup and password for good", file=sys.stderr)
         return 2
     clients = (CLIENT, kerberos.CLIENT, PATH_CLIENT)
     if not all(client.exists() for client in clients):
@@ -354,12 +417,14 @@ def main() -> int:
     if powershell_output("(Get-CimInstance Win32_ComputerSystem).PartOfDomain") != "False":
         print("windows_integration: this machine belongs to a domain", file=sys.stderr)
         return 2
+    # While these do not run, nobody can see what printers and shares there are.
+    powershell("Start-Service LanmanServer, Spooler")
     if powershell_output(
             f"[bool](Get-LocalUser -Name {USER} -ErrorAction SilentlyContinue)"
-            f" -or [bool](Get-SmbShare -Name {SHARE} -ErrorAction SilentlyContinue)"
-            ) != "False":
-        print(f"windows_integration: the account or share {USER} already exists",
-              file=sys.stderr)
+            " -or [bool](Get-Printer | Where-Object Name -EQ adasmb_printer)"
+            " -or [bool](Get-SmbShare | Where-Object Name -Like 'adasmb_*')") != "False":
+        print(f"windows_integration: the account {USER}, a share adasmb_* or the printer "
+              "adasmb_printer already exists", file=sys.stderr)
         return 2
     encrypt_data = powershell_output("(Get-SmbServerConfiguration).EncryptData")
     ciphers = powershell_output("(Get-SmbServerConfiguration).EncryptionCiphers")
@@ -381,30 +446,31 @@ def main() -> int:
     with tempfile.TemporaryDirectory(
             prefix="adasmb-windows-", ignore_cleanup_errors=True) as directory:
         share = pathlib.Path(directory) / "share"
+        shares = pathlib.Path(directory) / "shares"
         share.mkdir()
+        shares.mkdir()
         powershell(
-            "if ((Get-Service LanmanServer).Status -ne 'Running')"
-            " { Start-Service LanmanServer };"
-            f" New-LocalUser -Name {USER} -AccountNeverExpires"
+            f"New-LocalUser -Name {USER} -AccountNeverExpires"
             " -PasswordNeverExpires -Password (ConvertTo-SecureString"
             " $env:ADASMB_TEST_ACCOUNT_PASSWORD -AsPlainText -Force) | Out-Null",
             env=secret_env)
         try:
             # Builtin Users, by SID so that a localized name does not matter.
             powershell(f"Add-LocalGroupMember -SID S-1-5-32-545 -Member {USER}")
-            subprocess.run(
-                ["icacls", str(share), "/grant", f"{USER}:(OI)(CI)M"],
-                check=True, stdout=subprocess.DEVNULL, timeout=120)
+            for folder in (share, shares):
+                subprocess.run(
+                    ["icacls", str(folder), "/grant", f"{USER}:(OI)(CI)M"],
+                    check=True, stdout=subprocess.DEVNULL, timeout=120)
             populate(share)
-            powershell(
-                f"New-SmbShare -Name {SHARE} -Path '{share}'"
-                f" -ChangeAccess {USER} | Out-Null")
             try:
                 powershell(f"Set-ItemProperty '{NTLM_SETTINGS}' ServerRequireNtlmSign 0")
+                powershell(new_share(SHARE, share))
+                make_shares(shares)
                 # The client encrypts, but the server does not ask for it.
                 configure("-EncryptData $false")
                 run_client(password, "on", "SMB 3.1.1, cipher negotiated, not required")
                 check_links(share, password, "311", "SMB 3.1.1, links")
+                check_shares(shares, password, "311", True, "SMB 3.1.1, several shares")
                 powershell(f"Set-ItemProperty '{NTLM_SETTINGS}' ServerRequireNtlmSign 1")
                 configure("-RequireSecuritySignature $true")
                 if powershell_output(
@@ -415,6 +481,10 @@ def main() -> int:
                 configure("-Smb2DialectMax SMB210")
                 run_client(password, "off", "SMB 2.1", DIALECTS="any", SIGNING="HMAC_SHA256")
                 check_links(share, password, "any", "SMB 2.1, links")
+                check_shares(shares, password, "any", False, "SMB 2.1, several shares")
+                # The spooler looks after the shares of printers. So that it does not
+                # start the server by itself during a restart, it gets no reason to.
+                powershell(REMOVE_PRINTER)
                 try:
                     limit_credits(1, 16)
                     run_client(password, "off", "SMB 2.1, at most 16 credits",
@@ -456,7 +526,10 @@ def main() -> int:
                     f" -EncryptionCiphers '{ciphers}' -RequireSecuritySignature ${signing}"
                     f" -SmbServerNameHardeningLevel {name_check} -Force",
                     "Reset-SmbServerConfiguration -Smb2DialectMax -Force | Out-Null",
-                    f"Remove-SmbShare -Name {SHARE} -Force",
+                    REMOVE_PRINTER,
+                    # If one of them cannot be removed, the others can.
+                    "Get-SmbShare | Where-Object Name -Like 'adasmb_*'"
+                    " | Remove-SmbShare -Force -ErrorAction Continue",
                 ])
         finally:
             cleanup([f"Remove-LocalUser -Name {USER}"])

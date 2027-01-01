@@ -654,18 +654,26 @@ packages `samba-ad-dc`, `samba-ad-provision`, `samba-dsdb-modules`,
 integration client against the Windows SMB server of the machine it runs on. It
 is meant for a disposable Windows machine where it runs as an administrator,
 such as the CI runner, and refuses to start unless `ADASMB_WINDOWS_SERVER=1` is
-set. It adds an `adasmb_test_only` local account with a random password it
-generates and never prints, and a share. For the runs it changes which dialects
-and ciphers the server allows and how many credits it grants, and lets it
-require NTLM signing and SMB signing and check for which server a logon is
-meant. It also makes junctions, symbolic links and a name that is not UTF-16,
-and checks what each operation does with them. Then it gives the machine a
-Kerberos realm and a new computer password (`ksetup`) and logs on with tickets
-that it makes itself. At the end it removes the account and the share and
-restores the settings. What `ksetup` has changed stays: the realm, the mapping
-of its users to local accounts, the workgroup's name and that password. NTLM
-logons to the machine then have to name a domain. It needs Python's
-`cryptography`.
+set. It adds shares, a shared printer and the local account `adasmb_test_only`,
+with a random password that it generates and never prints. For the runs it
+changes which dialects and ciphers the server allows and how many credits it
+grants, and lets it require NTLM signing and SMB signing and check for which
+server a logon is meant. It also makes junctions, symbolic links and a name
+that is not UTF-16, and checks what each operation does with them. It uses
+several shares on one connection, while the server refuses some and ends one.
+Then it gives the machine a Kerberos realm and a new computer password
+(`ksetup`) and logs on with tickets that it makes itself. It needs Python's
+`cryptography`. At the end it removes the account, the shares and the printer
+and restores the settings. This stays:
+
+* what `ksetup` has changed: the realm, the mapping of its users to local
+  accounts, the workgroup's name and the computer's password. NTLM logons to
+  the machine then have to name a domain.
+* the firewall's rules for file and printer sharing, which Windows switches on
+  when it gets a new share. With them other computers can reach its shares.
+* the printer's driver, with the share `print$` that Windows makes for it.
+* the services Server and Print Spooler, which the script starts if they do
+  not run.
 
 [`tests/windows_dc_integration.py`](tests/windows_dc_integration.py) logs on to
 a domain controller with Windows Server 2025: file operations over SMB 3.1.1
@@ -703,16 +711,16 @@ cached).
     `make shares-test`, and on the disposable VM the Samba integration test and
     the Kerberos logons to a Samba domain controller
   * Windows: build with warnings as errors, source and stack checks, unit
-    tests, the integration client against the runner's own SMB server
-    (SMB 3.1.1 with a cipher negotiated, the same with AES-GMAC signing
-    allowed, SMB 2.1, then SMB 3.1.1 with encryption required under each of
-    AES-128-GCM, AES-128-CCM, AES-256-GCM and AES-256-CCM as the only cipher
-    allowed; SMB 2.1 and encrypted 3.1.1 once more with at most 16 credits;
-    the server is set to require NTLM signing and SMB signing in all but the
-    first), links on the same server over SMB 3.1.1 and 2.1, the same server
-    checking for which server a logon is meant, and with Kerberos tickets that
-    the test makes, the comparison tests, the TCP transport test, the NTLM and
-    Kerberos client tests and the tests of `make transfer-test`,
+    tests, the integration client against the runner's own SMB server (SMB
+    3.1.1 with a cipher negotiated, the same with AES-GMAC signing allowed, SMB
+    2.1, then SMB 3.1.1 with encryption required under each of AES-128-GCM,
+    AES-128-CCM, AES-256-GCM and AES-256-CCM as the only cipher allowed; SMB
+    2.1 and encrypted 3.1.1 once more with at most 16 credits; the server is
+    set to require NTLM signing and SMB signing in all but the first), links
+    and several shares on the same server over SMB 3.1.1 and 2.1, the same
+    server checking for which server a logon is meant, and with Kerberos
+    tickets that the test makes, the comparison tests, the TCP transport test,
+    the NTLM and Kerberos client tests and the tests of `make transfer-test`,
     `make links-test` and `make shares-test`
   * macOS (ARM64): build with warnings as errors
   * Pull requests only: the full proof into the proof cache, which must pass,
