@@ -148,7 +148,8 @@ of date.
 | after 0.6.0 | Several shares per connection, phase 3: the engine keeps up to 64 shares | merged (#208) |
 | after 0.6.0 | Several shares per connection, phase 4: `Share`, `Connect_Share` and `Disconnect_Share` in `SMB.Client` | merged (#209) |
 | after 0.6.0 | Several shares per connection, phase 5: the same calls with Windows Server | merged (#210) |
-| after 0.6.0 | Several shares per connection: calls in a random order, compared with a model | this pull request (#211) |
+| after 0.6.0 | Several shares per connection: calls in a random order, compared with a model | merged (#211) |
+| after 0.6.0 | What a failed logon leaves behind stays until `Connect` or `Disconnect` | this pull request (#213) |
 
 * Mutation testing: [AdaMutant](https://github.com/gomurin0428/AdaMutant)
   came in with #103. The first full run over `src/*.adb` was triaged in
@@ -1126,6 +1127,12 @@ Phase 4 of [shares-design.md](shares-design.md), whose rules hold. The
 * `Disconnect_Share` and `Disconnect` go on after an error and raise the first
   one when they are through (`Kept_Error`). An error that ends the connection
   takes the place of an earlier one.
+* A call on a connection that has ended clears it once more. Up to 0.6.0 that
+  also cleared what a failed logon had left in `Last_Kerberos_Error` and
+  `Last_Unverified_Authentication_Status`, and after #209 four calls still did
+  it, `List_Directory` among them. Since #213 only `Connect` and `Disconnect`
+  do, as `smb-client.ads` says. `tests/kerberos_client.adb` tries every other
+  call after each logon that fails.
 * A call that is aborted can leave a request without its answer. `Read` and
   `Write` then end the connection (`Transfer_Guard`). After another call the
   engine stays busy and refuses every request, as before. `Is_Connected` is
