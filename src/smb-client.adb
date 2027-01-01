@@ -1703,6 +1703,12 @@ package body SMB.Client is
                           (Slice (Name_Buffer, 0, Name_Bytes_Used));
                      begin
                         if Name /= "." and then Name /= ".." then
+                           --  Programs make paths from these names. With
+                           --  such a one they would get somewhere else.
+                           if (for some C of Name => C in '/' | '\') then
+                              raise SMB.Protocol_Error with
+                                "a name in the SMB directory is a path";
+                           end if;
                            Item.Name :=
                              Ada.Strings.Unbounded.To_Unbounded_String (Name);
                            Item.Size := Entry_Info.Size;

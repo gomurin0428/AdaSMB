@@ -106,8 +106,8 @@ or complete a query, to take an entry, or to complete a CREATE or CLOSE leaves
 the Engine disconnected. That is proved, except for calls in the wrong order
 (`Invalid_State_Status`), and the facade relies on it. `List_Directory`
 pumps socket frames and extracts owned UTF-16 names; decoding, dot-entry
-filtering, vector insertion, folder lifetime, and cleanup remain trusted facade
-responsibilities.
+filtering, the refusal of names with `/` or `\` in them, vector insertion,
+folder lifetime, and cleanup remain trusted facade responsibilities.
 
 `SMB.Client` disposition and rename paths now use the separate
 `SMB.Core_Client.Metadata_Operation` lifecycle for SET_INFO request construction,
@@ -478,7 +478,7 @@ remain trusted.
 | `SMB.Client` | `Read`, `Write`, `Read_Data`, `Start_Transfer`, `Run_Transfer`, `Transfer_Guard`'s `Finalize` | The loop around `SMB.Core_Transfer`: it sends each request before it parks it and passes on each packet as it came; allocation, the receive deadline, exception/NTSTATUS translation, and the end of the connection when a call is left with a request under way |
 | `SMB.Client` | `Authenticate` | I/O pump for `SMB.Core_Client` authentication steps; caller/OS entropy, clock input, exception/NTSTATUS translation and transport cleanup |
 | `SMB.Client` | `Authenticate_Kerberos`, `Ask_KDC`, `Require_Progress`, `Meaning`, `Another_Realm` | I/O pump for `SMB.Core_KDC` and `SMB.Core_Logon`: a connection to the KDC for each request, under the connection's timeout; caller/OS entropy, clock input, the message for each failure, exception translation and transport cleanup |
-| `SMB.Client` | `List_Directory` | Trusted folder lifetime and cleanup, UTF-16 decoding, dot-entry filtering, the copy of each entry's fields, such as `Is_Link`, vector allocation/insertion, exception translation and socket pumping around the typed directory coordinator. |
+| `SMB.Client` | `List_Directory` | Trusted folder lifetime and cleanup, UTF-16 decoding, dot-entry filtering, the refusal of names that are paths, the copy of each entry's fields, such as `Is_Link`, vector allocation/insertion, exception translation and socket pumping around the typed directory coordinator. |
 | `SMB.Client` | `Open_File`, `Close`, `Make_Directory`, `Remove_File`, `Remove_Directory` | Public wrappers over typed CREATE/CLOSE/SET_INFO flows; path validation/conversion, local object and temporary-handle lifetime, cleanup, and exception/NTSTATUS translation remain trusted. |
 | `SMB.Client` | `Connect`, `Connect_Share`, `Disconnect`, `Execute_Connection` | Trusted OS socket/entropy setup, share path encoding, exact returned packet slicing and socket pumping, exception/NTSTATUS translation, best-effort TREE_DISCONNECT/LOGOFF ordering, and transport cleanup. |
 | `SMB.Client` | `Set_Size` | Trusted SET_INFO socket orchestration around `SMB.Core_Resize`, cleanup and exception/NTSTATUS translation. What the server does to the file, such as filling an extension with zeros, is outside the proof. |

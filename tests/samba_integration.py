@@ -178,28 +178,34 @@ def run_link_cases(env: dict[str, str], share: pathlib.Path) -> None:
     """Calls that remove and rename, with symbolic links of the server. They must
     get the links, and leave what is behind them."""
     version = run(["smbd", "--version"], stdout=subprocess.PIPE).stdout.split()[1]
-    if version.startswith(("4.20.", "4.21.")):
+    release = tuple(int(number) for number in version.split(".")[:2])
+    if release in ((4, 20), (4, 21)):
         print(f"links: left out, Samba {version} always follows them")
         return
     root = share / "links"
-    for folder in (root, root / "tree", root / "empty"):
+    for folder in (root, root / "tree", root / "folder"):
         folder.mkdir()
         folder.chmod(0o777)
+    behind = ["file.txt", "folder"]
+    if release > (4, 21):
+        # Older versions do not say that linkdir is a link, and delete-tree would go through it.
+        (root / "folder" / "keep.txt").write_text("keep", encoding="utf-8")
+        behind.append("keep.txt")
     (root / "file.txt").write_text("file", encoding="utf-8")
     for folder in (root, root / "tree"):
         (folder / "link.txt").symlink_to(root / "file.txt")
-        (folder / "linkdir").symlink_to(root / "empty")
+        (folder / "linkdir").symlink_to(root / "folder")
     calls = (
         ("rename links\\link.txt>links\\moved.txt", DONE),
         ("remove-file links\\moved.txt", DONE),
         ("delete-tree links\\linkdir", DONE),
         ("delete-tree links\\tree", DONE),
-        ("list links", ended("empty/ file.txt")),
+        ("list links", ended("file.txt folder/")),
     )
     found = run([str(PATH_CLIENT), *(part for call, _ in calls for part in call.split(" ", 1))],
                 env=env, stdout=subprocess.PIPE, timeout=60).stdout.splitlines()
     left = sorted(path.name for path in root.rglob("*"))
-    if found != [wanted for _, wanted in calls] or left != ["empty", "file.txt"]:
+    if found != [wanted for _, wanted in calls] or left != behind:
         raise RuntimeError(f"links, Samba {version}: {found}, and there is {left}")
     shutil.rmtree(root)
     print(f"links: passed, Samba {version}")

@@ -111,30 +111,36 @@ sessions, file I/O and directory operations.
 * `Remove_File`, `Remove_Directory` and `Rename` work on a link or a junction
   itself and leave what is behind it. `Rename` is for files and for links to
   files: for a directory it raises `SMB.NT_Status_Error`. (Samba 4.20 and 4.21
-  remove or rename what is behind a link all the same.)
+  remove or rename what is behind a link all the same. So do later versions if
+  the share has `wide links = yes`.)
 * **A program that copies a whole tree must look at `Is_Link`** of each
-  `Directory_Entry` and, where it is true, must not go into the directory.
-  Behind a junction there are files of another place, or the way leads round in
-  circles. Samba does not say what is a link: there `Is_Link` is false.
+  `Directory_Entry` and leave out every entry where it is true, also files. A
+  symbolic link on a Windows server cannot be opened. Behind a junction there
+  are files of another place, or the way leads round in circles. Samba does not
+  say what is a link: there `Is_Link` is false, so the program should also have
+  a limit for how deep it goes.
 * **A program that deletes a whole tree must not go through links**, or it
   deletes files of another place. So it calls `Remove_Directory` for each
-  directory first, also for the one in which it begins. That removes an empty
-  directory, and a link or a junction itself. The program goes into the
-  directory only if the call fails with the status 16#C000_0101#
-  (STATUS_DIRECTORY_NOT_EMPTY).
-  * If the call fails with 16#C000_0103# (STATUS_NOT_A_DIRECTORY), there is a
-    link on a Samba server. `Remove_File` removes it.
-  * Samba before 4.22 does not tell. There the program also deletes the files
-    behind links.
+  directory first, also for the one in which it begins (unless that is the
+  share itself, which cannot be removed). The call removes an empty directory,
+  and a link or a junction itself. The program goes into the directory only if
+  the call fails with the status 16#C000_0101# (STATUS_DIRECTORY_NOT_EMPTY).
+  When it has deleted what the directory has in it, it calls `Remove_Directory`
+  once more. If that fails with the same status, there is something that the
+  server does not list, and the program has to give up.
+  * If the first call fails with 16#C000_0103# (STATUS_NOT_A_DIRECTORY), there
+    is a link on a Samba server, or, where the program begins, perhaps a file.
+    `Remove_File` removes it.
+  * Samba before 4.22 does not tell, and later versions do not if the share has
+    `wide links = yes`. There the program also deletes the files behind links.
   * This does not help if somebody else can change the tree at the same time.
-* The connection stays open after an error that the server reports for a file, a
-  directory or a share. It also does when `List_Directory` raises
-  `SMB.Protocol_Error` because a name is not UTF-16 or the directory has more
-  than 100,000 entries (`.` and `..` included). An invalid response, a broken
-  connection and a timeout end it; `Is_Connected` tells. To connect again after
-  an error, call
-  `Disconnect` first: as long as the connection is open, `Connect` raises
-  `SMB.Invalid_State`.
+* The connection stays open after an error that the server reports for a file,
+  a directory or a share. It also does when `List_Directory` raises
+  `SMB.Protocol_Error`: for a name that is not UTF-16 or has `/` or `\` in it,
+  and for more than 100,000 entries (`.` and `..` included). An invalid
+  response, a broken connection and a timeout end it; `Is_Connected` tells. To
+  connect again after an error, call `Disconnect` first: as long as the
+  connection is open, `Connect` raises `SMB.Invalid_State`.
 * Frames are limited to 1 MiB. With a server that supports
   SMB2_GLOBAL_CAP_LARGE_MTU (Windows and Samba do), one READ or WRITE can
   carry up to 960 KiB on up to fifteen credits, as far as the server's
@@ -520,11 +526,11 @@ answers in another order, brings fewer bytes, refuses a part, says first that
 an answer will take time, grants few credits, lets the file grow or hangs up.
 It also sends answers that do not belong there.
 
-`make links-test`
-([`tests/links_integration.py`](tests/links_integration.py)) calls the
-operations that take a path in the same way. The server has symbolic links and
-junctions, a name that is not UTF-16, a listing that fails, and files that it
-does not close or has closed already. It checks every request.
+`make links-test` ([`tests/links_integration.py`](tests/links_integration.py))
+calls the operations that take a path in the same way. The server has symbolic
+links and junctions, names that are not UTF-16 or are paths, listings that
+fail, and files that it does not close or has closed already. It checks every
+request.
 
 The example takes the host, share and path as arguments, but not the
 password. It reads the `SMB_USER`, `SMB_DOMAIN` and `SMB_PASSWORD` environment

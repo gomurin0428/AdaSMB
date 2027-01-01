@@ -1338,8 +1338,8 @@ is
 
    --  A CREATE's DesiredAccess (MS-SMB2 2.2.13.1). With Delete_Access the
    --  file is only removed or renamed, whatever Mode is, and that needs
-   --  DELETE alone. Samba 4.22 and later refuse to open a symbolic link
-   --  itself for anybody who asks for more.
+   --  DELETE alone. Samba 4.22 to 4.24 do not open a symbolic link itself
+   --  for a request that also asks to read the data.
    function Access_Mask
      (Mode : SMB.Engine.Access_Kind;
       Delete_Access : Boolean) return SMB.DWord is
@@ -1367,6 +1367,9 @@ is
       Used : Natural) return Boolean
    with Pre => Packet'Length <= SMB.Maximum_Frame_Size;
 
+   --  With Delete_Access the server is asked for DELETE and not for
+   --  Access_Mode (Access_Mask). The engine keeps the file with Access_Mode
+   --  all the same, but the server will not let it be read or written.
    procedure Prepare_Create
      (Value : in out Operation;
       State : in out SMB.Engine.Engine_State;
@@ -1441,27 +1444,27 @@ is
        (if Status not in SMB.Ok | SMB.Invalid_State_Status
         then SMB.Engine.Current_Phase (State) = SMB.Engine.Disconnected)
        and then
-       (Status /= SMB.Ok
-        or (Stage_Of (Value) = Finished
-           and Stage_Of (Value)'Old = Sent
-           and Kind_Of (Value) = Kind_Of (Value)'Old
-           and Kind_Of (Value) in Create_Operation | Close_Operation
-           and (if Kind_Of (Value) = Create_Operation
-                  and then Nt_Status = SMB.Success
-                then SMB.Engine.Handle_Matches
-                  (State, Token, File_Id_Of (Value),
-                   Create_Access_Of (Value)'Old,
-                   Create_Directory_Of (Value)'Old)
-                  --  Not if the server has followed a link that the CREATE
-                  --  was to open itself (Create_Options)
-                  and then not
-                    (Create_Delete_Access_Of (Value)'Old
-                     and then
-                       SMB.Core_Protocol.Followed_Reparse_Point (Packet)))
-           and (if Kind_Of (Value) = Close_Operation
-                  and then SMB.Core_Protocol.Means_Closed (Nt_Status)
-                then not SMB.Engine.Valid_Handle
-                  (State, Close_Token_Of (Value)'Old, False, False))));
+         (Status /= SMB.Ok
+          or (Stage_Of (Value) = Finished
+              and Stage_Of (Value)'Old = Sent
+              and Kind_Of (Value) = Kind_Of (Value)'Old
+              and Kind_Of (Value) in Create_Operation | Close_Operation
+              and (if Kind_Of (Value) = Create_Operation
+                     and then Nt_Status = SMB.Success
+                   then SMB.Engine.Handle_Matches
+                     (State, Token, File_Id_Of (Value),
+                      Create_Access_Of (Value)'Old,
+                      Create_Directory_Of (Value)'Old)
+                     --  Not if the server has followed a link that the
+                     --  CREATE was to open itself (Create_Options)
+                     and then not
+                       (Create_Delete_Access_Of (Value)'Old
+                        and then
+                          SMB.Core_Protocol.Followed_Reparse_Point (Packet)))
+              and (if Kind_Of (Value) = Close_Operation
+                     and then SMB.Core_Protocol.Means_Closed (Nt_Status)
+                   then not SMB.Engine.Valid_Handle
+                     (State, Close_Token_Of (Value)'Old, False, False))));
 
    procedure Abort_Operation
      (Value : in out Operation;

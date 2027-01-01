@@ -182,6 +182,7 @@ def bad_entry(reason: str, *connection: int | str) -> str:
 
 
 NOT_UTF_16 = bad_entry("INVALID_ENCODING")
+A_PATH = ended("SMB.PROTOCOL_ERROR (a name in the SMB directory is a path)")
 NO_PLACE = "SMB.INVALID_STATE (SMB CREATE cannot start: RESOURCE_LIMIT)"
 LOST = ended("SMB.PROTOCOL_ERROR (SMB CREATE response was rejected)", 0, "disconnected")
 GONE = ended("SMB.INVALID_STATE (SMB CREATE cannot start: INVALID_STATE_STATUS)", 0,
@@ -273,6 +274,19 @@ CASES = {
 
     # Listings that fail, and a CLOSE that fails, too
     "a name that is not UTF-16": [bad_listing(), FILE_WORKS],
+    # A program that makes a path from the name would get to another place.
+    "names that are paths": [
+        *[("list names", [create("names", DIRECTORY), query(page(
+            ("good", A_FILE, 0), (name, A_FILE, 0), ("other", A_FILE, 0))), close()], A_PATH)
+          for name in ("..\\x", "../x", "C:\\x", "a/b", "\\", "x\\")],
+        ("delete-tree tree", [
+            create("tree", DIRECTORY | ITSELF), remove(DIRECTORY_NOT_EMPTY), close(),
+            create("tree", DIRECTORY), query(page(("junction\\file", A_FILE, 0))), close()],
+         A_PATH),
+        ("list names", [create("names", DIRECTORY), query(page(
+            ("...", A_FILE, 0), ("..a", A_FILE, 0), ("C:", A_FILE, 0))),
+            query(status=NO_MORE_FILES), close()], ended("... ..a C:")),
+        FILE_WORKS],
     "the longest listings": [
         long_listing(*[500] * 200, last=[query(status=NO_MORE_FILES)], ending=ended("x")),
         long_listing(*[1] * 4095, last=[query(status=NO_MORE_FILES)], ending=ended("x")),

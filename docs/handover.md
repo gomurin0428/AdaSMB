@@ -996,16 +996,24 @@ does now.
   Do not undo one of these without the other: when only the flag was accepted,
   removing a junction removed the directory behind it.
 * Such a CREATE asks for DELETE and for no other access
-  (`Core_Client.Access_Mask`). Samba 4.22 and later open a symbolic link itself
-  only then. To a request for more they answer STATUS_OBJECT_NAME_NOT_FOUND,
-  and no link could be removed or renamed. Files that the user may delete but
-  not read can now be removed and renamed, too (tried with Windows 11).
+  (`Core_Client.Access_Mask`). Samba 4.22 to 4.24 open a symbolic link itself
+  only then. To a request that also asks to read the data they answer
+  STATUS_OBJECT_NAME_NOT_FOUND, and no link could be removed or renamed. Files
+  that the user may delete but not read can now be removed and renamed, too
+  (tried with Windows 11).
 * `Directory_Entry.Is_Link` comes from the tag of the reparse point, which the
   server sends in the place of EaSize.
 * A listing that fails for a name or for its length sets only
   `Directory_Failed`. The engine stays valid, and `SMB.Client` closes the
   directory. By the contracts of `SMB.Core_Client` every other failure
   disconnects the engine, and `SMB.Client` looks only at that.
+* `List_Directory` refuses a name with `/` or `\` in it, and does not end the
+  connection. A program that puts such a name behind its directory gets to
+  another place, on the share or on its own disk. All releases up to 0.6.0 pass
+  such names on. Samba's client library did so, too
+  ([CVE-2019-10218](https://www.samba.org/samba/security/CVE-2019-10218.html)).
+  A Samba server with `mangled names = no` sends one for a Unix file that has
+  a backslash in its name. By default it sends a short name instead.
 * STATUS_FILE_CLOSED and STATUS_NETWORK_NAME_DELETED as the answer to a CLOSE
   free the file's place among the 256 (`Core_Protocol.Means_Closed`). With
   another error the file stays open, and its owner can call `Close` again. But
@@ -1017,9 +1025,13 @@ does now.
   4,096 pages, and of one more. `tests/windows_integration.py` goes through the
   design's table on a real server, over SMB 3.1.1 and 2.1. Both use
   `tests/path_client.adb`, which makes the calls given on its command line, and
-  so does `tests/samba_integration.py` for the links of a Samba server. CI has
-  Samba 4.19.5. The versions 4.20.4, 4.21.4, 4.22.3 and 4.23.6 were tried in
-  containers with Ubuntu's packages.
+  so does `tests/samba_integration.py` for the links of a Samba server.
+* CI has Samba 4.19.5, which ignores FILE_OPEN_REPARSE_POINT. So CI's Samba
+  cannot show that these requests are right. `tests/links_integration.py` only
+  says that they have not changed. Whoever changes them has to run
+  `tests/samba_integration.py` with a newer Samba. 4.20.4, 4.21.4, 4.22.3,
+  4.23.6 and 4.24.7 were tried in containers: an `ubuntu:24.04` image whose
+  package sources name a later release, such as `resolute` for 4.23.6.
 * The part for the Windows server can be tried without the CI runner, in
   Windows Sandbox, which has a real SMB server. Its network has to be on:
   without one nothing listens on port 445.
@@ -2655,10 +2667,10 @@ opens a received one. It is a stateless SPARK unit, like
   `SMB.Core_Resize` through `SMB.Core_Request`, whose `Finish` calls both since
   #194; `SMB.Core_Client` and `SMB.Core_Connection` keep copies of their own.
 * One request shape: FileNetworkOpenInformation (class 34), 56 bytes, on
-  an open handle. Every access mode the client opens with includes
-  FILE_READ_ATTRIBUTES (`Core_Client.Access_Mask`), so any handle can be
-  queried; the integration client queries through write-only and
-  read-write handles and a read-only one.
+  an open handle. Every access mode of `Open_File` includes
+  FILE_READ_ATTRIBUTES (`Core_Client.Access_Mask`), so every handle that a
+  program gets can be queried; the integration client queries through
+  write-only and read-write handles and a read-only one.
 * The response has QUERY_DIRECTORY's layout, so `Parse_Response` takes
   command 16 on QUERY_DIRECTORY's branch, and the engine accepts command 16
   where it accepts 14 and 17 (requests, interim responses, and the

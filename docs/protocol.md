@@ -176,7 +176,7 @@ persistent handle、directory leasing、encryption）を主張すると拒否し
 FileNetworkOpenInformation（class 34）をちょうど 56 byte 要求します。
 要求本文は StructureSize 41 で、OutputBufferLength は 56、InputBuffer は
 なく（InputBufferOffset と InputBufferLength は 0）、StructureSize が数える
-1 byte の Buffer はゼロです。クライアントが開くハンドルはどのアクセス
+1 byte の Buffer はゼロです。`Open_File` が開くハンドルはどのアクセス
 モードでも FILE_READ_ATTRIBUTES を含むので、読み取り専用でも書き込み専用でも
 問い合わせられます。
 
@@ -215,8 +215,8 @@ StructureSize 2 の SET_INFO 応答で、エラーは NTSTATUS として返し�
 CREATE の CreateOptions は FILE_DIRECTORY_FILE か FILE_NON_DIRECTORY_FILE です。
 `Remove_File`、`Remove_Directory`、`Rename` は FILE_OPEN_REPARSE_POINT も付けて、
 シンボリックリンクやジャンクションそのものを開きます。このときの DesiredAccess は
-DELETE だけです。Samba 4.22 以降は、ほかの権限も求める要求には、シンボリックリンク
-そのものを開きません。
+DELETE だけです。Samba の 4.22 から 4.24 までは、データの読み取りも求める要求には、
+シンボリックリンクそのものを開きません（4.25 は試していません）。
 
 CREATE 応答の flags は 0 か SMB2_CREATE_FLAG_REPARSEPOINT（1）で、それ以外は
 拒否します。1 は、パスの終わりがジャンクションなどの reparse point で、サーバーが
@@ -231,7 +231,8 @@ STATUS_STOPPED_ON_SYMLINK を返すので、クライアントは先をたどら
 リンクだとは知らせません。FILE_OPEN_REPARSE_POINT に従うのは 4.22 からです。
 そのとき、ディレクトリへのリンクはディレクトリではないので、`Remove_Directory` には
 STATUS_NOT_A_DIRECTORY を返します。4.20 と 4.21 は、消すときも名前を変えるときも、
-リンクの先を開きます。
+リンクの先を開きます。共有の設定が `wide links = yes` なら、4.22 以降も同じで、
+共有の外にあるものまで開きます。
 
 `List_Directory` の各項目の `Is_Link` は、FileAttributes に
 FILE_ATTRIBUTE_REPARSE_POINT があり、EaSize のところに入っている reparse tag の
@@ -242,6 +243,12 @@ reparse point では偽です。
 正しい UTF-16 でない名前を含むディレクトリや、100,000 項目（`.` と `..` も数えます）か
 4,096 ページを超えるディレクトリの `List_Directory` は `SMB.Protocol_Error` に
 なります。応答は正しいので、ディレクトリを閉じて、接続は保ちます。
+
+名前に `/` か `\` が含まれるときも同じです。プログラムが名前からパスを作ると、別の
+場所を指してしまうからです（Samba のクライアントライブラリでは
+[CVE-2019-10218](https://www.samba.org/samba/security/CVE-2019-10218.html) でした）。
+Unix で作られたファイルの名前には `\` がありえます。Samba は既定の設定では、それを
+短い名前に置き換えて送りますが、`mangled names = no` ならそのまま送ります。
 
 CLOSE が STATUS_FILE_CLOSED か STATUS_NETWORK_NAME_DELETED で拒否されたら、ファイルは
 もう閉じています。ほかの NTSTATUS なら、まだ開いているものとして扱います。操作に
