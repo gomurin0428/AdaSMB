@@ -287,8 +287,9 @@ connection. With the prototype that happened to Samba after about 600 requests.
   pending one.
 * `SMB.Core_Window`, new: which parts are in flight, the lowest place where an
   answer was short, empty or an error, and what comes next.
-* `SMB.Core_Client`: builds one READ or WRITE from the caller's data and takes
-  the data out of a response. Its `Transfer` with the buffer of 1 MiB goes.
+* `SMB.Core_Transfer`, new: builds one READ or WRITE from the caller's data and
+  takes the data out of a response. The `Transfer` of `SMB.Core_Client` with its
+  buffer of 1 MiB goes.
 * `SMB.Client`: the loop for `Read` and `Write`, and the guard.
 * `SMB.Transport`: `TCP_NODELAY`.
 
@@ -388,7 +389,7 @@ Each phase is one or more pull requests, each with its proofs passing.
 2. The credits, with what README, protocol.md and assurance.md say about them.
 3. The engine: requests parked and recalled.
 4. The window, `SMB.Core_Window`, and single READs and WRITEs from and into the
-   caller's data in `SMB.Core_Client`.
+   caller's data, `SMB.Core_Transfer`.
 5. `Read` and `Write` in `SMB.Client`, tested with Samba and the proxy, with
    the rest of those documents.
 6. Windows Server, and the speed measured again.

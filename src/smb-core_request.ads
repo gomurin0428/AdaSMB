@@ -8,9 +8,9 @@ with SMB.Spec.SMB2;
 
 --  The two steps that finish a request whose body is in place: writing its
 --  header from the engine's expectation, and signing it where that says so.
---  SMB.Core_Query and SMB.Core_Resize call Finish, which does both, and
---  SMB.Core_Logon, whose request is not signed, Prepare_Header alone;
---  SMB.Core_Client and SMB.Core_Connection keep copies of their own.
+--  SMB.Core_Query, SMB.Core_Resize and SMB.Core_Transfer call Finish, which
+--  does both, and SMB.Core_Logon, whose request is not signed, Prepare_Header
+--  alone; SMB.Core_Client and SMB.Core_Connection keep copies of their own.
 package SMB.Core_Request
   with SPARK_Mode
 is
@@ -91,7 +91,10 @@ is
         else Packet = Packet'Old);
 
    --  Writes the header and signs the first Used bytes, if Expected says
-   --  that the request is signed. Otherwise the signature stays zero.
+   --  that the request is signed. Otherwise the signature stays zero. No
+   --  build runs the postcondition: it would copy the packet to the stack,
+   --  and a WRITE's has up to 960 KiB.
+   pragma Assertion_Policy (Post => Ignore);
    procedure Finish
      (Packet : in out SMB.Bytes;
       Used : Natural;

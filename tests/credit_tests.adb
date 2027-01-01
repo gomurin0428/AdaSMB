@@ -506,7 +506,7 @@ package body Credit_Tests is
       --  An encrypted session with Credits on hand
       procedure Encrypted (Credits : SMB.Word) is
       begin
-         Setup_Encrypted_Share
+         Setup_SMB3_Share
            (State, SMB.Core_Negotiate.AES_128_GCM, Authenticated, Credits);
          Assert
            (SMB.Engine.Current_Credits (State) = Natural (Credits),

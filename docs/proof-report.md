@@ -4861,6 +4861,62 @@ responses to all requests, twice; answers that leave no credits; 32 requests and
 a 33rd; each other command that a connected share has, beside requests in
 flight; and encrypted sessions with each cipher.
 
+## The parts of a call (`SMB.Core_Window`, `SMB.Core_Transfer`)
+
+`SMB.Core_Window` keeps the parts of one `Read` or `Write`, and
+`SMB.Core_Transfer` turns them into requests and takes the answers. This is
+proved:
+
+* **Every part lies inside the call's data, and no two in flight overlap.**
+  Their MessageIds differ too. This is a type invariant of the window.
+* **Each request names its part.** A READ or WRITE has the offset in the file
+  that belongs to the part's place, and the part's length, and a WRITE carries
+  that part's bytes of the caller's array (against `SMB.Spec.SMB2`). Its header
+  is the one that the engine expects an answer to.
+* **An answer is taken for the part whose request it answers**, and only for a
+  request that the engine has in flight. After an interim answer the request is
+  still in flight, and the call is as before. After the final one a READ's
+  bytes in that part's place are those of the packet, and no other byte of the
+  array has changed.
+* **The next step.** The window says "wait" only while a part is in flight, and
+  "finish" only when none is. A part goes out only if the credits on hand pay
+  for it, or if nothing is in flight. The call goes on behind a short answer
+  only when all others have come, and never behind a part that the server has
+  refused.
+* **The result.** When the call is finished, an answer has brought or confirmed
+  every byte before its end. The end is short of the whole call only where the
+  server has refused a part, or where a READ that was sent alone has got
+  nothing, or, if the call does not go on (only the function `Read`), at the
+  first short answer. So a `Write` that finishes without an error has written
+  everything.
+* **Failures.** After an answer that is not accepted the connection has ended,
+  no request is pending or in flight, and the call and the array are as before.
+  If a part's request cannot begin, nothing has changed.
+
+That "sent alone" means "sent when everything before it had arrived" is proved
+of the window: every byte before such a part is there when it is sent.
+
+Two things are not proved. The engine checks an answer's signature or
+encryption, but its contract does not say that they are right; the code and the
+tests show that. And `SMB.Client` has to send what these units prepare and hand
+them what arrives.
+
+GNATprove 16.1.0 on a Mac proved both units and the three others that use what
+changed, with nothing justified and no `pragma Assume`: the 777 checks of
+`SMB.Core_Window`, `SMB.Core_Transfer`, `SMB.Core_Request`, `SMB.Core_Query`
+and `SMB.Core_Resize`.
+
+`Window_Tests` (1,851,658 checks) compares each call with what one request
+at a time would give: four parts in every order of their answers, each whole,
+short, empty or refused, and 3,000 random calls with any size of file. Each
+random call runs once more with a file that grows, and then ends early only
+where the file ended after everything before had come. `Core_Transfer_Tests`
+(81,535 checks) runs calls through the engine against a made-up
+server: four parts in every order, parts of 960 KiB, random calls with few
+credits and with interim and short answers, signed as in SMB 2.1, with AES-CMAC
+and with AES-GMAC, and encrypted, answers that must end the connection, and
+requests that are not the call's own.
+
 ## GNATprove 16.1.0
 
 The proof moves from gnatprove 14.1.1 (with GNAT 14.2.1 and gprbuild 25.0.1)

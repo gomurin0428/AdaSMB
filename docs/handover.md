@@ -140,6 +140,7 @@ of date.
 | after 0.6.0 | Several requests in flight: the design ([pipelining-design.md](pipelining-design.md)) | merged (#200) |
 | after 0.6.0 | Several requests in flight, phase 2: a response may grant no credits, and requests ask for more | merged (#201) |
 | after 0.6.0 | Several requests in flight, phase 3: the engine keeps up to 32 READs and WRITEs that wait for their answers | merged (#202) |
+| after 0.6.0 | Several requests in flight, phase 4: the parts of a call, and single READs and WRITEs from and into the caller's data | merged (#203) |
 
 * Mutation testing: [AdaMutant](https://github.com/gomurin0428/AdaMutant)
   came in with #103. The first full run over `src/*.adb` was triaged in
@@ -831,6 +832,37 @@ it is created.
   `Constraint_Error` then.
 * Tests: `tests/in_flight_tests.adb` (`test_suite in-flight`).
 
+## The parts of a call (#203)
+
+Phase 4 of [pipelining-design.md](pipelining-design.md): what `Read` and `Write`
+need to have several requests in flight. `SMB.Client` does not use it yet, so
+programs see no difference.
+
+* `SMB.Core_Window` knows the parts of one call by their places and lengths and
+  says what comes next: send a part, wait for an answer, or finish. It knows
+  nothing of files and packets and counts bytes from the start of the call's
+  data. The rules for short answers, the file's end and errors are all there.
+* An answer without data is the end of the file only if its part was sent when
+  nothing else was in flight. `Was_Alone` keeps that for each part.
+* `SMB.Core_Transfer` stands between the window, the engine and the packets.
+  `Prepare_Read` and `Prepare_Write` begin the request for the next part and
+  write its packet, a WRITE's straight from the caller's array.
+  `Take_Read_Answer` and `Take_Write_Answer` recall the request that a packet
+  answers, have the engine check it, and put a READ's bytes in their place in
+  the caller's array. Sending a request and parking it is left to `SMB.Client`.
+* `Go_On` is False only for the function `Read`, which returns what lies before
+  the first short answer.
+* `SMB.Core_Request.Finish` now computes the signature over the packet where it
+  is. It used to go through `Sign_Packet`, whose contract compares the packet
+  with a copy of it, which for a WRITE would be 960 KiB on the stack of the test
+  programs. No build runs its postcondition any more.
+* No build runs the postconditions of the two new units either. They speak of
+  every byte of a call, and would copy the caller's array.
+* Tests: `tests/window_tests.adb` (`test_suite window`) compares calls with what
+  one request at a time would give, for all orders and outcomes of four parts
+  and for random calls. `tests/core_transfer_tests.adb` (`test_suite
+  core-transfer`) runs calls through the engine against a made-up server.
+
 ## SMB 3.1.1 negotiate contexts (#120)
 
 `SMB.Core_Negotiate` (`src/smb-core_negotiate.ads`, `.adb`) is the first
@@ -1054,10 +1086,9 @@ opens a received one. It is a stateless SPARK unit, like
   locks, leases, change notification, ACLs, streams, reparse points,
   server-side copy) and durable handles. Since 2026-12-30 they come before
   the rest of Platinum. The maintainer approved the design of the first on
-  2027-01-01: [pipelining-design.md](pipelining-design.md). Its phase 2, the
-  credits, and phase 3, the engine, are merged (#201, #202). Next is phase 4:
-  `SMB.Core_Window`, and single READs and WRITEs from and into the caller's
-  data in `SMB.Core_Client`.
+  2027-01-01: [pipelining-design.md](pipelining-design.md). Its phases 2 to 4
+  are merged: the credits (#201), the engine (#202) and the parts of a call
+  (#203). Next is phase 5: `Read` and `Write` in `SMB.Client` use them.
 * SPARK Platinum ([platinum-design.md](platinum-design.md)), whose
   decisions the maintainer approved on 2026-11-18: phase 2 is merged
   (#149); phase 3 (the SMB2 messages) started with the header (#150) and

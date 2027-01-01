@@ -18,7 +18,9 @@
 --    Core_Text.UTF8_To_UTF16's postcondition does, or over a block's rounds
 --    and a message, as the hashes' do (the Crypto body's from
 --    SHA256_Compress on, Crypto's hash declarations, Core_Preauth.Update;
---    the stack check rejects recursion reachable from SMB.Client).
+--    the stack check rejects recursion reachable from SMB.Client);
+--  * postconditions that speak of every byte of a call's data or of a packet
+--    of any size (Core_Window, Core_Transfer, Core_Request.Finish).
 --
 --  It applies to every source of smb.gpr, including the trusted units that
 --  GNATprove does not prove (SMB.Client, SMB.Transport, the platform units);
