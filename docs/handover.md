@@ -142,6 +142,7 @@ of date.
 | after 0.6.0 | Several requests in flight, phase 3: the engine keeps up to 32 READs and WRITEs that wait for their answers | merged (#202) |
 | after 0.6.0 | Several requests in flight, phase 4: the parts of a call, and single READs and WRITEs from and into the caller's data | merged (#203) |
 | after 0.6.0 | Several requests in flight, phase 5: `Read` and `Write` use them, for data of any length | merged (#204) |
+| after 0.6.0 | Several requests in flight, phase 6: Windows Server with few credits, and the speed measured again | merged (#205) |
 
 * Mutation testing: [AdaMutant](https://github.com/gomurin0428/AdaMutant)
   came in with #103. The first full run over `src/*.adb` was triaged in
@@ -903,6 +904,72 @@ Phase 5 of [pipelining-design.md](pipelining-design.md).
   The integration client reads and writes up to 64 MiB in one call against Samba
   and Windows.
 
+## Several requests in flight: Windows Server and the speed (#205)
+
+Phase 6 of [pipelining-design.md](pipelining-design.md), the last one.
+
+* `tests/windows_integration.py` lets the server of the CI runner (Windows
+  Server 2025) grant a client at most 16 credits (`Smb2CreditsMax`) for two
+  more runs, one over SMB 2.1 and one encrypted over 3.1.1. A request of 960
+  KiB costs 15 credits, so only one of them can be under way then.
+* A Windows server follows a change of these limits only after a restart. That
+  was seen with Windows 11. So the integration client looks at its credits when
+  nothing is in flight. With a limit (`SMB_TEST_MAX_CREDITS`) they must pay for
+  a request of 960 KiB and stay within the limit. Without one they must be at
+  least the 128 that the client aims at. Programs cannot ask for the number:
+  `SMB.Client.Current_Credits` is in `tests/`.
+* In CI the client has 16 credits in these two runs and 551 in all others,
+  where the server has its defaults, 512 to 8,192. With Samba 4.19.5 it has
+  577. That is more than 128 because each request in flight asks for what is
+       lacking when it is sent, as if it were the only one.
+* Of the real servers only Samba is tried with SMB 3.1.1 without encryption.
+  With its default settings a Windows server chooses a cipher whenever the
+  client offers one.
+* Tried by hand with Samba 4.19.5, as with the prototype: at most 40 and 16
+  credits, requests of 64 KiB (`smb2 max read` and `smb2 max write`), and no
+  multi-credit requests (port 139).
+* The speed in MB/s, of 0.6.0 with calls of 960 KiB and of the library now with
+  calls of 8 MiB:
+
+  | Line | Session | WRITE, 0.6.0 | WRITE, now | READ, 0.6.0 | READ, now |
+  | --- | --- | --- | --- | --- | --- |
+  | none, the server in the same container | encrypted | 95 | 113 | 112 | 116 |
+  | none, the server in the same container | signed | 47 | 51 | 49 | 52 |
+  | 1 Gbit/s, round trip 0.5 ms | encrypted | 52 | 95 | 55 | 99 |
+  | 1 Gbit/s, round trip 0.5 ms | signed | 33 | 48 | 34 | 47 |
+  | 1 Gbit/s, round trip 20 ms | encrypted | 24 | 67 | 25 | 68 |
+  | 1 Gbit/s, round trip 20 ms | signed | 19 | 41 | 19 | 40 |
+  | 100 Mbit/s, round trip 10 ms | encrypted | 9 | 11 | 9 | 11 |
+  | 100 Mbit/s, round trip 10 ms | signed | 8 | 11 | 9 | 11 |
+  | Wi-Fi, from a Mac mini (M4) | encrypted | 23 | 44.5 | 16 | 25 |
+  | Wi-Fi, from a Mac mini (M4) | signed | 18 | 35 | 13 | 24 |
+
+  The server was Samba 4.19.5 in a container on a PC (Core i7-13700K). All runs
+  but those over Wi-Fi were in that container, over lines simulated between two
+  network namespaces or none at all, and GNAT Commons 27.0 had built both
+  versions there as `smb.gpr` does. Those numbers are medians of five, without
+  a line of three. Each pair ran in turn while the PC was less than 60 % busy.
+  On the Mac GNAT 16.1 had built both, and the numbers are medians of five or
+  six. The Wi-Fi went through an SSH tunnel, which carries 47 MB/s to the PC
+  and 25 MB/s from it without SMB.
+* So an encrypted transfer takes more than 80 % of what a line of 1 Gbit/s
+  carries (117 MB/s) if the round trip is short, nearly 60 % with one of 20 ms,
+  and almost all that the tunnel lets through. In a signed session AES-CMAC
+  sets the limit, about 50 MB/s on the PC.
+* A longer call gets closer to the line, because each call waits for its last
+  answers before the next one begins. An encrypted session over the line with
+  20 ms, in MB/s:
+
+  | Call | 1 MiB | 2 MiB | 4 MiB | 8 MiB | 16 MiB | 32 MiB | 64 MiB |
+  | --- | --- | --- | --- | --- | --- | --- | --- |
+  | WRITE | 26 | 41 | 56 | 74 | 85 | 90 | 95 |
+  | READ | 26 | 41 | 57 | 76 | 88 | 97 | 100 |
+
+* Runs through the tunnel can stop. Three of 30 did, each in the READs of the
+  library now, and each time the tunnel's own TCP connection was dead. The
+  library is not the cause: plain data without SMB, 64 MiB to the PC and then
+  64 MiB from it over the same connection, stopped in three of 30 runs.
+
 ## SMB 3.1.1 negotiate contexts (#120)
 
 `SMB.Core_Negotiate` (`src/smb-core_negotiate.ads`, `.adb`) is the first
@@ -1125,11 +1192,9 @@ opens a received one. It is a stateless SPARK unit, like
   (DCE/RPC), then the remaining file operations (times and attributes,
   locks, leases, change notification, ACLs, streams, reparse points,
   server-side copy) and durable handles. Since 2026-12-30 they come before
-  the rest of Platinum. The maintainer approved the design of the first on
-  2027-01-01: [pipelining-design.md](pipelining-design.md). Its phases 2 to 5
-  are merged: the credits (#201), the engine (#202), the parts of a call
-  (#203), and `Read` and `Write` (#204). Next is phase 6: Windows Server, and
-  the speed measured again.
+  the rest of Platinum. The first is done as
+  [pipelining-design.md](pipelining-design.md) planned it (#200 to #205).
+  Several shares per connection come next and need a design first.
 * SPARK Platinum ([platinum-design.md](platinum-design.md)), whose
   decisions the maintainer approved on 2026-11-18: phase 2 is merged
   (#149); phase 3 (the SMB2 messages) started with the header (#150) and

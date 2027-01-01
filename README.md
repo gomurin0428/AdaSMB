@@ -113,7 +113,7 @@ sessions, file I/O and directory operations.
 * `Read` and `Write` send up to 7.5 MiB, in at most 32 requests, before the
   first answer has come. That makes large transfers faster, most of all over a
   line with a long round trip, but only if a call has enough to send: give it
-  about 8 MiB at a time. `Write` and the procedure `Read` take data of any
+  8 MiB or more at a time. `Write` and the procedure `Read` take data of any
   length, the function `Read` at most 1 MiB.
 * A `Write` that fails may have written any part of its data, also parts that
   lie behind a missing one. To go on after an error, start again at the
@@ -532,14 +532,14 @@ is meant for a disposable Windows machine where it runs as an administrator,
 such as the CI runner, and refuses to start unless `ADASMB_WINDOWS_SERVER=1` is
 set. It adds an `adasmb_test_only` local account with a random password it
 generates and never prints, and a share. For the runs it changes which dialects
-and ciphers the server allows and lets it require NTLM signing and SMB signing
-and check for which server a logon is meant. Then it gives the machine a
-Kerberos realm and a new computer password (`ksetup`) and logs on with tickets
-that it makes itself. At the end it removes the account and the share and
-restores the settings. What `ksetup` has changed stays: the realm, the mapping
-of its users to local accounts, the workgroup's name and that password. NTLM
-logons to the machine then have to name a domain. It needs Python's
-`cryptography`.
+and ciphers the server allows and how many credits it grants, and lets it
+require NTLM signing and SMB signing and check for which server a logon is
+meant. Then it gives the machine a Kerberos realm and a new computer password
+(`ksetup`) and logs on with tickets that it makes itself. At the end it removes
+the account and the share and restores the settings. What `ksetup` has changed
+stays: the realm, the mapping of its users to local accounts, the workgroup's
+name and that password. NTLM logons to the machine then have to name a domain.
+It needs Python's `cryptography`.
 
 [`tests/windows_dc_integration.py`](tests/windows_dc_integration.py) logs on to
 a domain controller with Windows Server 2025: file operations over SMB 3.1.1
@@ -581,10 +581,11 @@ cached).
     (SMB 3.1.1 with a cipher negotiated, the same with AES-GMAC signing
     allowed, SMB 2.1, then SMB 3.1.1 with encryption required under each of
     AES-128-GCM, AES-128-CCM, AES-256-GCM and AES-256-CCM as the only cipher
-    allowed; the server is set to require NTLM signing and SMB signing in all
-    but the first), the same server checking for which server a logon is
-    meant, and with Kerberos tickets that the test makes, the comparison
-    tests, the TCP transport test, the NTLM and Kerberos client tests and
+    allowed; SMB 2.1 and encrypted 3.1.1 once more with at most 16 credits;
+    the server is set to require NTLM signing and SMB signing in all but the
+    first), the same server checking for which server a logon is meant, and
+    with Kerberos tickets that the test makes, the comparison tests, the TCP
+    transport test, the NTLM and Kerberos client tests and
     `make transfer-test`'s test of `Read` and `Write`
   * macOS (ARM64): build with warnings as errors
   * Pull requests only: the full proof into the proof cache, which must pass,

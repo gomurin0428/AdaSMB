@@ -10,10 +10,11 @@ AES-GMAC signing allowed, then with the server requiring encryption and
 allowing only one cipher, AES-128-GCM, AES-128-CCM, AES-256-GCM and
 AES-256-CCM in turn, where the client must report that cipher. Every run
 that does not allow AES-GMAC must report AES-CMAC signing. One more run is
-over SMB 2.1. For all but the first the server is set to require NTLM signing,
-as Windows servers will by default from May 2027 (KB5135557), and SMB signing,
-whatever its default is. It has to take encrypted requests, which are not signed
-as well, all the same.
+over SMB 2.1. Two more, over SMB 2.1 and encrypted over 3.1.1, are with a server
+that lets a client have at most 16 credits. For all but the first the server is
+set to require NTLM signing, as Windows servers will by default from May 2027
+(KB5135557), and SMB signing, whatever its default is. It has to take encrypted
+requests, which are not signed as well, all the same.
 
 After that the server checks for which server a logon is meant
 (SmbServerNameHardeningLevel). kerberos_client logs on with NTLM for two of the
@@ -82,7 +83,7 @@ def diagnostics() -> None:
         ["powershell", "-NoProfile", "-NonInteractive", "-Command",
          "Get-SmbServerConfiguration | Format-List EnableSMB2Protocol,"
          " EncryptData, EncryptionCiphers, RejectUnencryptedAccess,"
-         " RequireSecuritySignature;"
+         " RequireSecuritySignature, Smb2DialectMax;"
          " Get-SmbShare | Format-Table -AutoSize;"
          " Get-WinEvent -LogName Microsoft-Windows-SMBServer/Operational"
          " -MaxEvents 20 -ErrorAction SilentlyContinue | Format-List"
@@ -124,6 +125,7 @@ def run_client(password: str, encryption: str, label: str,
         SMB_TEST_ENCRYPTION=encryption,
     )
     env.pop("SMB_TEST_CIPHER", None)
+    env.pop("SMB_TEST_MAX_CREDITS", None)
     # What signs the final SESSION_SETUP response; encryption covers
     # everything after it. Windows supports both algorithms, so it signs
     # with AES-CMAC here because the client offers nothing else. With both
@@ -244,6 +246,22 @@ def configure(settings: str) -> None:
     powershell(f"Set-SmbServerConfiguration {settings} -Force")
 
 
+def credit_limits() -> tuple[int, int]:
+    low, high = powershell_output(
+        "$c = Get-SmbServerConfiguration; $c.Smb2CreditsMin; $c.Smb2CreditsMax").split()
+    return int(low), int(high)
+
+
+def limit_credits(low: int, high: int) -> None:
+    """How many credits the server lets a client have. It follows a change only after
+    a restart."""
+    configure(f"-Smb2CreditsMin {low} -Smb2CreditsMax {high}")
+    restart_server()
+    if credit_limits() != (low, high):
+        raise RuntimeError(f"the server's limits for credits are {credit_limits()}")
+    print(f"credits: {low} to {high}", flush=True)
+
+
 def cleanup(steps: list[str]) -> None:
     """Run every step, even after one fails, then report the failures."""
     failed = []
@@ -285,7 +303,9 @@ def main() -> int:
         print("windows_integration: needs an SMB server with the Smb2DialectMax setting "
               "(Windows Server 2025, Windows 11 24H2 or later) at its default", file=sys.stderr)
         return 2
-    print(f"server ciphers: {ciphers}; SMB signing required: {signing}", flush=True)
+    credits = credit_limits()
+    print(f"server ciphers: {ciphers}; SMB signing required: {signing}; "
+          f"credits: {credits[0]} to {credits[1]}", flush=True)
     ntlm_signing = powershell_output(
         f"(Get-ItemProperty '{NTLM_SETTINGS}').ServerRequireNtlmSign")
     password = new_password()
@@ -326,8 +346,16 @@ def main() -> int:
                            allow_gmac=True)
                 configure("-Smb2DialectMax SMB210")
                 run_client(password, "off", "SMB 2.1", DIALECTS="any", SIGNING="HMAC_SHA256")
-                # "None" would refuse SMB 3.1.1 too.
-                configure("-Smb2DialectMax SMB311 -EncryptData $true")
+                try:
+                    limit_credits(1, 16)
+                    run_client(password, "off", "SMB 2.1, at most 16 credits",
+                               DIALECTS="any", SIGNING="HMAC_SHA256", MAX_CREDITS="16")
+                    # "None" would refuse SMB 3.1.1 too.
+                    configure("-Smb2DialectMax SMB311 -EncryptData $true")
+                    run_client(password, "required", "SMB 3.1.1, encrypted, at most 16 credits",
+                               MAX_CREDITS="16")
+                finally:
+                    limit_credits(*credits)
                 # With one cipher allowed, the client must negotiate it.
                 for cipher in CIPHERS:
                     configure(f"-EncryptionCiphers '{cipher}'")
