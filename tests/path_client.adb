@@ -33,8 +33,11 @@ with Test_Logon;
 --  "copy-share" has "b:a" and makes b a copy of a.
 --
 --  Files that stay open: "open-file" has "1:path" or "1:a:path", to read and
---  to write the file 1. "read-file" and "fill-file" have "1:number of bytes",
+--  to write the file 1. "create-file" has the same, and makes the file if it
+--  is not there. "read-file" and "fill-file" have "1:number of bytes",
 --  "file-size" and "close-file" have "1:", and "set-size" has "1:size".
+--  "fill-file" writes only "x". "read-file" ends as what it has read, or if
+--  that is more than 64 bytes as their number, and then all must be "x".
 --
 --  Connections: "connect" and "disconnect" have "/". "use-connection" has 1 or
 --  2, which the program does not connect by itself. "abort" has another call,
@@ -46,6 +49,7 @@ with Test_Logon;
 --  is the last call: a is disconnected after the connections' finalization.
 procedure Path_Client is
    use Ada.Strings.Unbounded;
+   use type SMB.Byte;
    use type SMB.Client.Share;
    use type SMB.DWord;
 
@@ -277,14 +281,19 @@ procedure Path_Client is
      (Client : in out SMB.Client.Connection; Kind, Name, Value : String)
       return String
    is
+      Disposition : constant SMB.Client.Create_Disposition :=
+        (if Kind = "create-file" then SMB.Client.Open_Or_Create
+         else SMB.Client.Open_Existing);
+
       function Opened return SMB.Client.Handle is
         (if Place_Of (':', Value) = 0
-         then SMB.Client.Open_File (Client, Value, SMB.Client.Read_Write)
+         then SMB.Client.Open_File
+           (Client, Value, SMB.Client.Read_Write, Disposition)
          else SMB.Client.Open_File
            (Client, Share_Of (Before (':', Value)), After (':', Value),
-            SMB.Client.Read_Write));
+            SMB.Client.Read_Write, Disposition));
    begin
-      if Kind = "open-file" then
+      if Kind in "open-file" | "create-file" then
          Files.Include (Name, new SMB.Client.Handle'(Opened));
       elsif Kind = "close-file" then
          SMB.Client.Close (Client, Files (Name).all);
@@ -299,7 +308,8 @@ procedure Path_Client is
             type Bytes_Access is access SMB.Bytes;
             Data : constant Bytes_Access :=
               new SMB.Bytes'
-                (1 .. Natural'Value (Value) => Character'Pos ('x'));
+                (1 .. Natural'Value (Value) =>
+                   Character'Pos (if Kind = "fill-file" then 'x' else '-'));
             Count : Natural;
          begin
             if Kind = "fill-file" then
@@ -309,6 +319,9 @@ procedure Path_Client is
                  (Client, Files (Name).all, 0, Data.all, Count);
                return
                  (if Count <= 64 then Text_Of (Data (1 .. Count))
+                  elsif (for some Byte of Data (1 .. Count) =>
+                           Byte /= Character'Pos ('x'))
+                  then "other data"
                   else Natural'Image (Count) & " bytes");
             else
                raise Program_Error with "unknown call " & Kind;
@@ -341,8 +354,8 @@ procedure Path_Client is
          SMB.Client.Disconnect_Share (Client, Share_Of (Name));
       elsif Kind = "copy-share" then
          Shares.Include (Name, Share_Of (Value));
-      elsif Kind in "open-file" | "close-file" | "file-size" | "set-size"
-        | "fill-file" | "read-file"
+      elsif Kind in "open-file" | "create-file" | "close-file" | "file-size"
+        | "set-size" | "fill-file" | "read-file"
       then
          return With_File (Client, Kind, Name, Value);
       else

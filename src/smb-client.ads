@@ -69,7 +69,9 @@ package SMB.Client is
    end record;
    type Directory_Entry_Array is array (Natural range <>) of Directory_Entry;
 
-   --  Host is a name or a numeric address, IPv4 or IPv6.
+   --  Host is a name or a numeric address, IPv4 or IPv6. If Client is
+   --  connected already, this raises SMB.Invalid_State. After an error the
+   --  connection may still be there, so call Disconnect before this.
    procedure Connect
      (Client : in out Connection;
       Host : String;
@@ -149,15 +151,16 @@ package SMB.Client is
    --  open files on all of them together.
    --
    --  Without ending the connection, this raises SMB.NT_Status_Error if the
-   --  server refuses the share, SMB.Invalid_State for a 65th share, and
-   --  SMB.Protocol_Error for a name that cannot be right, or for a share
-   --  that AdaSMB cannot use: one of named pipes, such as IPC$, a printer,
-   --  or one that must be encrypted when the connection is not.
+   --  server refuses the share, SMB.Invalid_State for a 65th share or before
+   --  the logon, and SMB.Protocol_Error for a name that cannot be right, or
+   --  for a share that AdaSMB cannot use: one of named pipes, such as IPC$,
+   --  a printer, or one that must be encrypted when the connection is not.
    --
    --  The server can end a share while it is in use. Then every call for it
    --  or its files raises SMB.NT_Status_Error, and Last_NT_Status is
-   --  SMB.Status_Network_Name_Deleted. To go on, look at that, disconnect the
-   --  share, which sets another Last_NT_Status, and connect it again.
+   --  SMB.Status_Network_Name_Deleted. Connect_Share knows of it only after
+   --  such a call. To go on, look at that status, disconnect the share, which
+   --  sets another Last_NT_Status, and connect it again.
    function Connect_Share
      (Client : in out Connection; Name : String) return Share;
 
@@ -219,7 +222,8 @@ package SMB.Client is
       Data : SMB.Bytes);
 
    --  If the server refuses, this raises SMB.NT_Status_Error, and File stays
-   --  open unless the server says that it is closed already.
+   --  open unless the server says that it is closed already. Calls with a
+   --  file that is closed raise SMB.Invalid_State.
    procedure Close (Client : in out Connection; File : in out Handle);
 
    --  What the server reports of an open file: its FileNetworkOpenInformation

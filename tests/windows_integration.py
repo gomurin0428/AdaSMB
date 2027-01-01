@@ -20,7 +20,7 @@ Over SMB 3.1.1 and 2.1 path_client also works with junctions and symbolic
 links, and with a name that is not UTF-16. It also uses several shares on one
 connection: as many as a connection can have and one more, which the client
 refuses, some that cannot be used, such as that of a printer, and one that the
-server ends in between.
+server ends in between. Then it makes calls for a few shares in a random order.
 
 After that the server checks for which server a logon is meant
 (SmbServerNameHardeningLevel). kerberos_client logs on with NTLM for two of the
@@ -63,7 +63,8 @@ from links_integration import (
     ACCESS_DENIED, CLIENT as PATH_CLIENT, DONE, NOT_CONNECTED, NOT_UTF_16, STOPPED_ON_SYMLINK,
     ended, refused)
 from ntlm_integration import another_server
-from shares_integration import MOST_SHARES, UNUSABLE, call_server, most_shares, two_shares
+from shares_integration import (
+    MOST_SHARES, UNUSABLE, call_at_random, call_server, most_shares, two_shares)
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -269,6 +270,7 @@ def check_shares(root: pathlib.Path, password: str, dialects: str, encrypted: bo
             for folder in ("one", "two")}
     if left != {"one": ["new.txt", "other.txt"], "two": ["other.txt"]}:
         raise RuntimeError(f"{label}: the calls have left {left}")
+    call_at_random(root, environment, end_share)
     print(f"Windows SMB server, {label}: passed", flush=True)
 
 
