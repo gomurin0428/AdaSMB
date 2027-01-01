@@ -4933,6 +4933,12 @@ proved, sends what it gets from `SMB.Core_Transfer` and passes on what arrives.
   `SMB.Core_Protocol`, which only that state used. The rest of these units has
   not changed.
 
+GNATprove 16.1.0 on a Mac proved every unit whose code or contracts changed, or
+that calls what changed, with nothing justified and no `pragma Assume`: the
+5,437 checks of `SMB.Engine`, `SMB.Core_Protocol`, `SMB.Core_Wire`,
+`SMB.Core_Client`, `SMB.Core_Connection`, `SMB.Core_Logon`, `SMB.Core_Request`,
+`SMB.Core_Query`, `SMB.Core_Resize`, `SMB.Core_Window` and `SMB.Core_Transfer`.
+
 `tests/transfer_integration.py` calls `Read` and `Write` against a server in
 Python, over SMB 2.1 and 3.1.1, signed and encrypted: 97 cases, of which
 each says how many requests the client has in flight, what the server answers,
