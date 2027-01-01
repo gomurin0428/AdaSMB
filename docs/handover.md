@@ -1077,6 +1077,12 @@ cannot open files there.
   that also said what kind of share it is. So this is a contract case, and
   `Parse_Tree_Connect` a procedure of its own. Put what comes next apart, too:
   the postcondition is proved for all commands at once.
+* `Handle_Matches` and `Valid_Handle` are defined in the engine's body. So the
+  proof of `Core_Transfer` knows only what the contracts say of them, and the
+  contract of `Validate_Handle` has to say that the file has the access that
+  was asked for. And for the provers two FileIds with the same bytes are still
+  two values: a function whose definition is hidden, such as
+  `Is_Write_Fields`, needs a lemma to hold for both (`Lemma_Write_Fields`).
 * The invariants of `SMB.Engine`'s loops are not checked at run time any more,
   nor does the ghost code of `Core_Transfer.Prepare_Read` and `Prepare_Write`
   run. All of it is for the proof. At run time each step of a loop went through

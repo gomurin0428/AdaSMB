@@ -1196,8 +1196,8 @@ it on failure. `Accept_Response` preserves it except when validation failure
 invalidates the state or a successful LOGOFF resets the Engine. In particular,
 a TREE_DISCONNECT removes its share's files from the handle table but retains
 the ticket.
-The CREATE reservation contract also specifies the exact counter-exhaustion
-condition without a test-only setter.
+For a share on which files can be opened, the CREATE reservation contract also
+specifies the exact counter-exhaustion condition, without a test-only setter.
 
 These are contracts over each Engine operation, not a separate whole-history
 temporal theorem or a global ticket registry. Counter exhaustion is

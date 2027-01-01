@@ -61,9 +61,8 @@ is
    function Stage_Of (Value : Resize_Operation) return Resize_Stage is
      (Snapshot_Of (Value).Stage);
 
-   --  Prepare can start: an idle operation, no request in flight on a
-   --  connected share, and Token a live handle of this connection that may
-   --  write.
+   --  Prepare can start: an idle operation, no request in flight, and Token
+   --  a file that is open for writing on the current share.
    function Can_Prepare
      (Snapshot : Resize_Snapshot;
       State : SMB.Engine.Engine_State;

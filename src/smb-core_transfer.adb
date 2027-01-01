@@ -81,10 +81,13 @@ is
         (Has_File_Id (After, File, Kind, Request_File_Id (Packet)));
    end Lemma_Same_File;
 
-   --  What starts with the same bytes has the same fields of a WRITE.
+   --  What starts with the same bytes has the same fields of a WRITE, also
+   --  if its FileId comes from another place with the same bytes.
    procedure Lemma_Write_Fields
      (Left, Right : SMB.Bytes;
-      Request : SMB.Spec.SMB2.Write_Request)
+      Left_Id, Right_Id : File_Id_Bytes;
+      Offset : SMB.QWord;
+      Length : SMB.DWord)
    with
      Ghost,
      Pre =>
@@ -95,12 +98,18 @@ is
        and then
          (for all Index in 0 .. SMB.Spec.SMB2.Write_Fields_Size - 1 =>
             Right (Right'First + Index) = Left (Left'First + Index))
-       and then SMB.Spec.SMB2.Is_Write_Fields (Left, Request),
-     Post => SMB.Spec.SMB2.Is_Write_Fields (Right, Request);
+       and then Left_Id = Right_Id
+       and then SMB.Spec.SMB2.Is_Write_Fields
+         (Left, SMB.Spec.SMB2.Client_Write (Left_Id, Offset, Length)),
+     Post =>
+       SMB.Spec.SMB2.Is_Write_Fields
+         (Right, SMB.Spec.SMB2.Client_Write (Right_Id, Offset, Length));
 
    procedure Lemma_Write_Fields
      (Left, Right : SMB.Bytes;
-      Request : SMB.Spec.SMB2.Write_Request)
+      Left_Id, Right_Id : File_Id_Bytes;
+      Offset : SMB.QWord;
+      Length : SMB.DWord)
    is
       pragma Annotate
         (GNATprove, Unhide_Info, "Expression_Function_Body",
@@ -254,16 +263,10 @@ is
                 .. Output'First + Header_Size
                    + (SMB.Spec.SMB2.Write_Fields_Size - 1))
          with Ghost;
-         Request : constant SMB.Spec.SMB2.Write_Request :=
-           SMB.Spec.SMB2.Client_Write
-             (File_Id => File_Id,
-              Offset => Offset,
-              Length => SMB.DWord (Length))
-         with Ghost;
       begin
          Lemma_Write_Fields
            (Output (Output'First + Header_Size .. Output'Last), Fields,
-            Request);
+            File_Id, File_Id, Offset, SMB.DWord (Length));
          SMB.Core_Request.Finish
            (Output, Output'Length, Expected,
             SMB.Engine.Current_Signing_Key (State),
@@ -271,7 +274,7 @@ is
             SMB.Engine.Current_SMB3_Signing_Key (State));
          Lemma_Write_Fields
            (Fields, Output (Output'First + Header_Size .. Output'Last),
-            Request);
+            File_Id, Request_File_Id (Output), Offset, SMB.DWord (Length));
       end;
       Lemma_Same_File
         (State_At_Entry, State, Value.File, Value.Kind, File_Id, Output);

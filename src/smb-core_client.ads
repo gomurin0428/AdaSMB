@@ -792,7 +792,7 @@ is
             and then Directory_Cursor_Of (Value) =
               Directory_Cursor_Of (Value)'Old)
        --  A listing of more pages fails, and the connection goes on. Any
-       --  other failure ends it.
+       --  other failure but Invalid_State_Status ends it.
        and then
          (if Directory_Page_Count_Of (Value)'Old >=
                SMB.Core_Protocol.Maximum_Directory_Pages

@@ -881,7 +881,7 @@ is
           then Status = SMB.Counter_Exhausted)
        and then
          (if not Has_Pending_Request (State)'Old
-             and then Current_Phase (State)'Old = Share_Connected
+             and then Can_Open_Files (State)'Old
              and then Command = 5 and then Request_Signed and then Response_Signed
              and then Last_Allocated_Handle_Ticket (State)'Old = SMB.QWord'Last
           then Status = SMB.Counter_Exhausted)
@@ -1558,6 +1558,8 @@ is
           and then
             (if Status = SMB.Ok then
                Handle_Matches (State, Token, File_Id, Access_Mode, Is_Directory)
+               and then (if Need_Read then Access_Mode /= Write_Only)
+               and then (if Need_Write then Access_Mode /= Read_Only)
              else Status = SMB.Invalid_Handle_Status)
         else Status = SMB.Invalid_Length)
        and then

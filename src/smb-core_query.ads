@@ -65,8 +65,8 @@ is
      (Value : Query_Operation) return SMB.Core_Protocol.File_Information is
      (Snapshot_Of (Value).Result);
 
-   --  Prepare can start: an idle operation, no request in flight on a
-   --  connected share, and Token a live handle of this connection.
+   --  Prepare can start: an idle operation, no request in flight, and Token
+   --  a file that is open on the current share.
    function Can_Prepare
      (Snapshot : Query_Snapshot;
       State : SMB.Engine.Engine_State;
