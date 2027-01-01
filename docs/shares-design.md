@@ -1,8 +1,8 @@
 # Several shares per connection: design
 
 This is the design of using several shares of a server over one connection. It
-was written on 2027-01-01 and waits for the maintainer's approval. How far its
-[phases](#phases) are is in [handover.md](handover.md).
+was written on 2027-01-01, and the maintainer approved it on that day. How far
+its [phases](#phases) are is in [handover.md](handover.md).
 
 ## Why
 
