@@ -9,8 +9,9 @@ with SMB.Spec.SMB2;
 --  FileNetworkOpenInformation, whose response gives the file's times, sizes
 --  and attributes. An operation goes from Query_Idle to Query_Prepared and
 --  Query_Sent, and ends Query_Finished or Query_Failed, as the metadata
---  operations of SMB.Core_Client do. Any handle will do: every access mode
---  the client opens with includes FILE_READ_ATTRIBUTES.
+--  operations of SMB.Core_Client do. Every handle that SMB.Client gives to a
+--  program will do: whatever the access mode, its CREATE has asked for
+--  FILE_READ_ATTRIBUTES.
 package SMB.Core_Query
   with SPARK_Mode
 is

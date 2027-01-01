@@ -594,6 +594,7 @@ class AdversarialProxy:
             set_info_requests = 0
             tree_disconnect_requests = 0
             logoff_requests = 0
+            commands_after_mutation: list[int] = []
             first_query_had_data = False
             mutation_requests = 0
             challenge_session_id: int | None = None
@@ -675,6 +676,9 @@ class AdversarialProxy:
                                 raise RuntimeError("client continued after invalid security buffer")
                             if struct.unpack_from("<H", payload, 12)[0] == SECURITY_BUFFER_MUTATIONS[self.mode][0]:
                                 mutation_requests += 1
+                        if mutated:
+                            commands_after_mutation.append(
+                                struct.unpack_from("<H", payload, 12)[0])
                         if len(payload) >= 64 and payload[12:14] == b"\x04\x00":
                             tree_disconnect_requests += 1
                         if len(payload) >= 64 and payload[12:14] == b"\x02\x00":
@@ -981,6 +985,7 @@ class AdversarialProxy:
                             "read-reserved-fields",
                             "error-reserved-field",
                             "connection-reserved-fields",
+                            *DIRECTORY_NAME_MUTATIONS,
                         }
                         and payload[12:14] == b"\x02\x00"
                     ):
@@ -1347,27 +1352,24 @@ class AdversarialProxy:
                                 struct.pack_into("<I", payload, data_offset, 1)
                             payload[48:64] = b"\x00" * 16
                             payload[48:64] = sign(payload)
-                            to_client(payload)
                             mutated = True
+                            to_client(payload)
+                            if self.mode in DIRECTORY_NAME_MUTATIONS:
+                                continue
+                            upstream.join(timeout=11)
+                            if upstream.is_alive():
+                                raise RuntimeError(
+                                    "client did not close after malformed "
+                                    "directory response"
+                                )
                             if (
-                                self.mode in DIRECTORY_MODES
+                                not relay_error
+                                or not isinstance(relay_error[0], EOFError)
                             ):
-                                upstream.join(timeout=11)
-                                if upstream.is_alive():
-                                    raise RuntimeError(
-                                        "client did not close after malformed "
-                                        "directory response"
-                                    )
-                                if (
-                                    not relay_error
-                                    or not isinstance(relay_error[0], EOFError)
-                                ):
-                                    raise RuntimeError(
-                                        "upstream did not exit because the client "
-                                        f"closed: {relay_error!r}"
-                                    )
-                                break
-                            done.set()
+                                raise RuntimeError(
+                                    "upstream did not exit because the client "
+                                    f"closed: {relay_error!r}"
+                                )
                             break
                         elif self.mode == "malformed-signed-set-info":
                             if payload[12:14] != b"\x11\x00":
@@ -1536,7 +1538,15 @@ class AdversarialProxy:
                         f"responses={connection_responses}, logoff={logoff_requests}"
                     )
             if self.mode in DIRECTORY_MODES:
-                if not relay_error or not isinstance(relay_error[0], EOFError):
+                if self.mode in DIRECTORY_NAME_MUTATIONS:
+                    # It closes the directory, reads and closes the file that
+                    # it has had open, and ends the session.
+                    if commands_after_mutation != [6, 8, 6, 4, 2] or not completed_logoff:
+                        raise RuntimeError(
+                            "the client did not go on after the directory page: "
+                            f"{commands_after_mutation}, logoff={completed_logoff}"
+                        )
+                elif not relay_error or not isinstance(relay_error[0], EOFError):
                     raise RuntimeError(
                         "directory client connection did not close after mutation"
                     )

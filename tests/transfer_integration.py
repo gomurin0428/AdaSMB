@@ -217,22 +217,26 @@ class Server:
         try:
             self.log_on()
             while (request := self.next()) is not None:
-                if request.command in (READ, WRITE):
-                    self.transfer(request)
-                else:
-                    self.send(self.packet(request, SUCCESS, self.simple(request),
-                                          tree=0 if request.command == LOGOFF else TREE_ID))
-                    if request.command == CREATE and self.case.resets:
-                        # Port closes the connection, and the system then resets it. A
-                        # response that the client has not read by then would be lost.
-                        time.sleep(0.5)
-                        connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack(
-                            "hh" if os.name == "nt" else "ii", 1, 0))
-                        raise HangUp
+                self.handle(request)
         except HangUp:
             self.closed = time.monotonic()
         if self.rounds:
             raise RuntimeError("the client has not come to every round")
+
+    def handle(self, request: Request) -> None:
+        """A request after the logon"""
+        if request.command in (READ, WRITE):
+            self.transfer(request)
+            return
+        self.send(self.packet(request, SUCCESS, self.simple(request),
+                              tree=0 if request.command == LOGOFF else TREE_ID))
+        if request.command == CREATE and self.case.resets:
+            # Port closes the connection, and the system then resets it. A response that the
+            # client has not read by then would be lost.
+            time.sleep(0.5)
+            self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack(
+                "hh" if os.name == "nt" else "ii", 1, 0))
+            raise HangUp
 
     def log_on(self) -> None:
         logon, messages = Logon(HOST), []

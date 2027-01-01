@@ -106,6 +106,42 @@ SMB パケットを生成するだけのサンプルではなく、NTLMv2 と Ke
   同じ時刻を返します。時刻はサーバーが送る FILETIME のままで、`To_Time` で
   `Ada.Calendar.Time` に変換できます。`Set_Size` は書き込み用に開いた
   ファイルを切り詰め、または伸ばします（FileEndOfFileInformation）。
+* Windows のサーバーは、ジャンクションは自分でたどりますが、シンボリックリンクは
+  クライアントに任せます。AdaSMB はたどらず、その操作は状態コード 16#8000_002D#
+  （STATUS_STOPPED_ON_SYMLINK）の `SMB.NT_Status_Error` になります。Samba は、
+  リンクを自分でたどります。（0.6.0 までのリリースは、ジャンクションに当たると接続が
+  切れます。）
+* `Remove_File`、`Remove_Directory`、`Rename` は、リンクやジャンクションそのものに
+  働き、その先にあるものには触れません。`Rename` は、ファイルと、ファイルへのリンクの
+  ためのものです。ディレクトリに使うと `SMB.NT_Status_Error` になります。（Samba の
+  4.20 と 4.21 は、それでもリンクの先にあるものを消し、その名前を変えます。それより
+  新しい版も、共有が `wide links = yes` ならそうします。）
+* **ツリー全体をコピーするプログラムは、各 `Directory_Entry` の `Is_Link` を必ず
+  調べ**、真の項目は、ファイルも含めて飛ばしてください。Windows のサーバーにある
+  シンボリックリンクは開けません。ジャンクションの先には別の場所のファイルがあります。
+  同じところを回り続けることもあります。Samba はどれがリンクかを知らせず、`Is_Link`
+  は偽になります。そのため、入る深さにも上限を設けてください。
+* **ツリー全体を削除するプログラムは、リンクの先に入ってはいけません**。入ると、別の
+  場所のファイルを消します。そこで、どのディレクトリにも、最初に入るものも含めて、
+  まず `Remove_Directory` を呼んでください（共有そのものは消せないので、除きます）。
+  空のディレクトリと、リンクやジャンクションそのものは、それで消えます。状態コード
+  16#C000_0101#（STATUS_DIRECTORY_NOT_EMPTY）で失敗したときだけ、中に入って
+  ください。中のものを消したら、もう一度だけ `Remove_Directory` を呼びます。また同じ
+  状態コードで失敗したら、サーバーが一覧に出さないものが残っているので、そこで
+  あきらめてください。
+  * 最初の呼び出しが 16#C000_0103#（STATUS_NOT_A_DIRECTORY）で失敗したら、それは
+    Samba のサーバーにあるリンクです。最初に入るパスなら、ただのファイルかもしれません。
+    `Remove_File` で消せます。
+  * 4.22 より前の Samba では、リンクだと分かりません。それより新しい版も、共有が
+    `wide links = yes` なら同じです。プログラムは、リンクの先のファイルも消します。
+  * ほかの誰かが同時にツリーを変えられるときは、これでは防げません。
+* サーバーがファイル、ディレクトリ、share について返したエラーでは、接続は切れ
+  ません。`List_Directory` が、正しい UTF-16 でない名前、`/` や `\` を含む名前、
+  100,000 を超える項目（`.` と `..` も数えます）のために `SMB.Protocol_Error` を
+  発生させたときも同じです。不正な応答、通信の切断、タイムアウトでは接続が切れます。
+  切れたかどうかは `Is_Connected` で分かります。エラーのあとで接続し直すときは、先に
+  `Disconnect` を呼んでください。接続が残っていると、`Connect` は `SMB.Invalid_State`
+  になります。
 * フレームは 1 MiB に制限します。SMB2_GLOBAL_CAP_LARGE_MTU を持つサーバー
   （Windows も Samba も持ちます）なら、READ や WRITE 1 つで最大 960 KiB
   （クレジット 15 個）まで、サーバーの MaxReadSize や MaxWriteSize と付与済み
@@ -279,6 +315,7 @@ make prove PROOF_CACHE=dir  # 同じ。変わっていない証明ゴールの�
 make prove PROOF_REPORT=statistics  # 検査ごとの証明器・時間・ステップ数（tests/proof_steps.py で集計）
 make transport-test         # TCP 断片化、送受信 timeout、途中切断・復旧試験
 make transfer-test          # Python のサーバーを相手に、ソケット経由で Read と Write を試験
+make links-test             # 同じように、リンク、一覧、拒否される CLOSE を試験
 make integration            # 明示的にローカル Samba を起動する opt-in テスト
 make mutation               # src/*.adb 全体に対する試験のミューテーションテスト（AdaMutant が必要）
 make mutation-diff          # 同じことを origin/main から変わった行だけに行う
@@ -467,6 +504,12 @@ challenge への応答の全体を、どのサーバー宛てのログオンか�
 ファイルを大きくする、接続を切る、といった応答をします。どの要求にも対応しない
 応答も送ります。
 
+`make links-test`
+（[`tests/links_integration.py`](tests/links_integration.py)）は、同じように、パスを
+受け取る操作を呼び出します。サーバーには、シンボリックリンクとジャンクション、正しい
+UTF-16 でない名前、途中で失敗する一覧、閉じられないファイル、もう閉じているファイルが
+あります。サーバーはすべての要求を確かめます。
+
 example はホスト、share、パスを引数に取れますが、パスワードを引数に
 取りません。`SMB_USER`、`SMB_DOMAIN`、`SMB_PASSWORD` 環境変数を使います。
 `SMB_REALM` に Active Directory ドメインの DNS 名を設定すると、NTLMv2 ではなく
@@ -485,15 +528,16 @@ SMB_USER=alice SMB_PASSWORD='...' SMB_REALM=example.com \
 ください。専用の一時 Samba 設定、共有、`ada_smb_test_only` ユーザー
 （テスト専用の既知のパスワード）を作り、終了時に削除します。リモート
 ホストへ接続するテストではありません。
-`smbd`、`smbpasswd`、Python 3 が必要です。サーバーの応答を書き換えるローカルの
-プロキシを通したプロトコル試験も行います。多くは SMB 2.1 で行い、3.1.1
+`smbd`、`smbpasswd`、Python 3 とその `cryptography` が必要です。サーバーにある
+シンボリックリンクを消し、名前を変える試験も行います。サーバーの応答を書き換える
+ローカルのプロキシを通したプロトコル試験も行います。多くは SMB 2.1 で行い、3.1.1
 （`ADASMB_SMB311_ONLY=1` の実行）では、書き換えた NEGOTIATE 応答（preauth
 integrity ハッシュで露見しなければならない）と、書き換えたうえで 3.1.1 の鍵で
 署名し直した（暗号化するセッションでは、セッションの暗号鍵で開いて暗号化し直した）
-READ・WRITE 応答（Python の `cryptography` が必要）を使います。AES-GMAC が残って
-いる Samba では、`ADASMB_SMB311_ONLY=1 ADASMB_SMB_SIGNING=AES-128-GMAC` とすると、
-サーバーを AES-GMAC に限定し、それを許可したクライアントを試験します。CI の
-Samba には AES-GMAC がもうないので、CI では実行しません。
+READ・WRITE 応答を使います。AES-GMAC が残っている Samba では、
+`ADASMB_SMB311_ONLY=1 ADASMB_SMB_SIGNING=AES-128-GMAC` とすると、サーバーを
+AES-GMAC に限定し、それを許可したクライアントを試験します。CI の Samba には
+AES-GMAC がもうないので、CI では実行しません。
 
 `make integration` の最後に動く
 [`tests/samba_dc_integration.py`](tests/samba_dc_integration.py) は、Samba で
@@ -512,6 +556,8 @@ Active Directory ドメインを作り、そのドメインコントローラー
 ランダムなパスワードを持つ `adasmb_test_only` ローカルアカウントと共有を
 作り、試験のあいだ、サーバーが許す dialect と cipher や、与えるクレジットの上限を
 変え、NTLM と SMB の署名を必須にし、どのサーバー宛てのログオンかを確かめさせます。
+ジャンクション、シンボリックリンク、正しい UTF-16 でない名前も作り、各操作が
+どうなるかを確かめます。
 その後、マシンに Kerberos の realm と新しいコンピューターパスワードを設定し
 （`ksetup`）、試験が自分で作ったチケットでログオンします。
 最後にアカウントと共有を削除して設定を元に戻します。`ksetup` で変えたもの、
@@ -550,19 +596,19 @@ Alire 2.1.1 で GNAT 16.1.0・gprbuild 26.0.1・gnatprove 16.1.0 を導入しま
   動きません）
   * Linux: `make check`（`stack-check` を含む）、`make test`、各照合試験、
     `make transport-test`、`make ntlm-client-test`、`make kerberos-client-test`、
-    `make transfer-test`、使い捨ての VM 上での Samba 統合試験と、Samba の
-    ドメインコントローラーへの
-    Kerberos ログオン
+    `make transfer-test`、`make links-test`、使い捨ての VM 上での Samba 統合試験と、
+    Samba のドメインコントローラーへの Kerberos ログオン
   * Windows: 警告をエラー扱いにしたビルド、ソース・スタック検査、単体試験、
     ランナー自身の SMB サーバーに対する統合試験（cipher をネゴシエーション
     した SMB 3.1.1、同じ設定で AES-GMAC 署名を許可した場合、SMB 2.1、続いて
     AES-128-GCM・AES-128-CCM・AES-256-GCM・AES-256-CCM をそれぞれ唯一の
     cipher にして暗号化を必須にした場合。SMB 2.1 と、暗号化した SMB 3.1.1 は、
     クレジットを 16 個までに制限した場合も。最初の 1 つ以外は、サーバーを NTLM と
-    SMB の署名を必須とする設定にする）、どのサーバー宛てかを確かめるようにした
+    SMB の署名を必須とする設定にする）、同じサーバーにあるリンクの試験（SMB 3.1.1 と
+    2.1）、どのサーバー宛てかを確かめるようにした
     同じサーバーへのログオン、試験が自分で作ったチケットでの同じサーバーへの
     Kerberos ログオン、各照合試験、TCP 転送試験、NTLM と Kerberos のクライアントの
-    試験、`make transfer-test` の `Read` と `Write` の試験
+    試験、`make transfer-test` と `make links-test` の試験
   * macOS（ARM64）: 警告をエラー扱いにしたビルド
   * pull request のみ: 証明キャッシュへの全体証明（通らなければ失敗）の後、
     その pull request が変えた `src/*.adb` の行に対する、試験と証明による

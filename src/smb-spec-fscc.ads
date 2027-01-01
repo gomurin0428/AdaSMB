@@ -4,6 +4,7 @@ with SMB.Spec.Encoding;
 --  SMB2 SET_INFO request or asks for in a QUERY_INFO request, with their
 --  information classes (MS-FSCC 2.4). Each is a predicate on the bytes of
 --  the structure, its fields read at their offsets as in SMB.Spec.SMB2.
+--  At the end, what the entry of a listing says about links.
 package SMB.Spec.FSCC
   with Ghost, SPARK_Mode
 is
@@ -71,4 +72,18 @@ is
    --  asks for: 56 bytes.
    File_Network_Open_Information : constant SMB.Byte := 34;
    Network_Open_Information_Size : constant := 56;
+
+   --  2.4.22: FileIdBothDirectoryInformation, an entry of a listing. Its
+   --  EaSize field "MUST contain a reparse tag as specified in section
+   --  2.1.2.1" if FileAttributes has FILE_ATTRIBUTE_REPARSE_POINT (2.6).
+   --  The tag's Name Surrogate bit says that "the file or directory
+   --  represents another named entity in the system", as a symbolic link or
+   --  a junction does. Other reparse points, such as a directory of Azure
+   --  File Sync, are without it.
+   File_Attribute_Reparse_Point : constant SMB.DWord := 16#0000_0400#;
+   Name_Surrogate : constant SMB.DWord := 16#2000_0000#;
+
+   function Is_Link (File_Attributes, Ea_Size : SMB.DWord) return Boolean is
+     ((File_Attributes and File_Attribute_Reparse_Point) /= 0
+      and then (Ea_Size and Name_Surrogate) /= 0);
 end SMB.Spec.FSCC;

@@ -59,7 +59,9 @@ needs the server-to-client SPNEGO MIC. (A Kerberos logon offers no other
 mechanism whose choice a MIC would protect, and ignores one.) The first
 unsigned challenge cannot authenticate a connection. CREATE and CLOSE state
 updates are coupled to the matching receipt; malformed responses invalidate the
-engine and its handles. Core procedures return
+engine and its handles. A CLOSE frees the handle's place when it succeeds, and
+when the server refuses it because the file is closed already or its share has
+ended (`Core_Protocol.Means_Closed`). Core procedures return
 status values for malformed input. Inputs must meet documented **resource/array
 bounds**, not an assumption that a peer packet is well formed. The transport caps
 received allocations before invoking the core. Public CREATE/CLOSE paths use
@@ -84,17 +86,28 @@ request under way, for example because its task is aborted (`Transfer_Guard`).
 Reserved fields in NEGOTIATE, TREE_CONNECT, READ, ERROR, CLOSE, TREE_DISCONNECT
 and LOGOFF are ignored as required for SMB 2.1. Except for the unsigned NEGOTIATE
 response, their bytes remain covered by response MAC verification. No zero-value
-property is claimed for these ignored fields. Nonzero ERROR context counts and
-unsupported CLOSE flags remain rejected. An uncertain
-send/receive or malformed response aborts the Engine state without retry; the
-facade closes its transport. The adapter still owns socket I/O, forwarding the
+property is claimed for these ignored fields. The details that an ERROR can have,
+in the form of SMB 3.1.1's error contexts or not, are not looked at either.
+Unsupported CLOSE and CREATE flags remain rejected. A CREATE's flag for a
+reparse point says that the server has followed it. If the request was for the
+link itself, as all requests with DELETE access are, that counts as a malformed
+response, and nothing is removed or renamed. A server that follows the link and
+does not say so, as Samba 4.20 and 4.21 do, goes unnoticed: that it opens what
+it was asked for is trusted, as it is for every path. An uncertain send/receive
+or malformed response aborts the Engine state without retry; the facade closes
+its transport. The adapter still owns socket I/O, forwarding the
 exact returned packet slice, allocation, exception translation and public
 container lifetime. The directory coordinator owns the QUERY_DIRECTORY
 sequence, restart flag, bounded 64-KiB validated page snapshot, entry cursor,
 and page/entry limits. It validates and copies each page before parsing entries
-from the owned snapshot. `List_Directory` pumps socket frames and extracts
-owned UTF-16 names; decoding, dot-entry filtering, vector insertion, folder
-lifetime, and cleanup remain trusted facade responsibilities.
+from the owned snapshot. A listing over a limit, or with a name that is not
+UTF-16, fails without invalidating the Engine. Every other failure to prepare
+or complete a query, to take an entry, or to complete a CREATE or CLOSE leaves
+the Engine disconnected. That is proved, except for calls in the wrong order
+(`Invalid_State_Status`), and the facade relies on it. `List_Directory`
+pumps socket frames and extracts owned UTF-16 names; decoding, dot-entry
+filtering, the refusal of names with `/` or `\` in them, vector insertion,
+folder lifetime, and cleanup remain trusted facade responsibilities.
 
 `SMB.Client` disposition and rename paths now use the separate
 `SMB.Core_Client.Metadata_Operation` lifecycle for SET_INFO request construction,
@@ -367,7 +380,7 @@ implementation.
 | `SMB.Spec.SHA2` | FIPS 180-4: SHA-256's functions and constants (2.2.2, 4.1.2, 4.2.2, 5.3.3), the padded message and its blocks (5.1.1, 5.2.1), one block's hash computation (6.2.2: `Schedule_Prefix_256`, `Rounds_256`, `Compress_256`) and the digest (`Hash_Blocks_256`, `SHA256`); SHA-512's the same way (4.1.3, 4.2.3, 5.1.2, 5.2.2, 5.3.5, 6.4.2: `Compress_512`, `SHA512`); a model of a message hashed as it arrives for each (`State_256`, `Absorb_256`, `Finish_256`; `State_512`, `Absorb_512`, `Finish_512`), with `SMB.Spec.SHA2.Lemmas` proving that finishing it gives the digest of the message and that two pieces absorbed in turn are the two joined | `Crypto.SHA256`, `Crypto.SHA512` and their contexts (`SHA512_Start`, `SHA512_Update`, `SHA512_Finish` against the model in the public contract), `Core_Preauth.Update` |
 | `SMB.Spec.MD5` | RFC 1321: the padding and length (3.1, 3.2), the buffer (3.3), the auxiliary functions, T table and 64 operations (3.4: `Operation`, `Operations`, `Compress`), the digest (3.5: `Digest_Of`, `MD5`); a model of a message hashed as it arrives (`State`, `Absorb`, `Finish`), with `SMB.Spec.MD5.Lemmas` as for SHA-256 | `Crypto.MD5` and its context (`MD5_Compress`, `MD5_Start`, `MD5_Update`, `MD5_Finish`) |
 | `SMB.Spec.MD4` | RFC 1320: steps 1 to 3 as RFC 1321's (`SMB.Spec.MD5`), its three rounds of 48 operations (3.4: `Operation`, `Operations`, `Compress`), the digest (`MD4`) | `Crypto.MD4` |
-| `SMB.Spec.FSCC` | MS-FSCC 2.4.11, 2.4.14, 2.4.42.2, 2.4.34: FileDispositionInformation, FileEndOfFileInformation, FILE_RENAME_INFORMATION_TYPE_2 and FileNetworkOpenInformation's size, with their classes | `Core_Protocol.Build_Disposition`, `Build_End_Of_File`, `Build_Rename`, `Build_Query_Information`, `Rename_Information_Length`; `Core_Query.Prepare`, `Core_Resize.Prepare` |
+| `SMB.Spec.FSCC` | MS-FSCC 2.4.11, 2.4.14, 2.4.42.2, 2.4.34: FileDispositionInformation, FileEndOfFileInformation, FILE_RENAME_INFORMATION_TYPE_2 and FileNetworkOpenInformation's size, with their classes; 2.1.2.1, 2.4.22, 2.6: which entry of a listing is a link (`Is_Link`) | `Core_Protocol.Build_Disposition`, `Build_End_Of_File`, `Build_Rename`, `Build_Query_Information`, `Rename_Information_Length`, `Parse_Directory_Entry`; `Core_Query.Prepare`, `Core_Resize.Prepare` |
 
 Where each unit stands, from the survey at 0.4.0 and the phases since:
 
@@ -465,7 +478,7 @@ remain trusted.
 | `SMB.Client` | `Read`, `Write`, `Read_Data`, `Start_Transfer`, `Run_Transfer`, `Transfer_Guard`'s `Finalize` | The loop around `SMB.Core_Transfer`: it sends each request before it parks it and passes on each packet as it came; allocation, the receive deadline, exception/NTSTATUS translation, and the end of the connection when a call is left with a request under way |
 | `SMB.Client` | `Authenticate` | I/O pump for `SMB.Core_Client` authentication steps; caller/OS entropy, clock input, exception/NTSTATUS translation and transport cleanup |
 | `SMB.Client` | `Authenticate_Kerberos`, `Ask_KDC`, `Require_Progress`, `Meaning`, `Another_Realm` | I/O pump for `SMB.Core_KDC` and `SMB.Core_Logon`: a connection to the KDC for each request, under the connection's timeout; caller/OS entropy, clock input, the message for each failure, exception translation and transport cleanup |
-| `SMB.Client` | `List_Directory` | Trusted folder lifetime and cleanup, UTF-16 decoding, dot-entry filtering, vector allocation/insertion, exception translation and socket pumping around the typed directory coordinator. |
+| `SMB.Client` | `List_Directory` | Trusted folder lifetime and cleanup, UTF-16 decoding, dot-entry filtering, the refusal of names that are paths, the copy of each entry's fields, such as `Is_Link`, vector allocation/insertion, exception translation and socket pumping around the typed directory coordinator. |
 | `SMB.Client` | `Open_File`, `Close`, `Make_Directory`, `Remove_File`, `Remove_Directory` | Public wrappers over typed CREATE/CLOSE/SET_INFO flows; path validation/conversion, local object and temporary-handle lifetime, cleanup, and exception/NTSTATUS translation remain trusted. |
 | `SMB.Client` | `Connect`, `Connect_Share`, `Disconnect`, `Execute_Connection` | Trusted OS socket/entropy setup, share path encoding, exact returned packet slicing and socket pumping, exception/NTSTATUS translation, best-effort TREE_DISCONNECT/LOGOFF ordering, and transport cleanup. |
 | `SMB.Client` | `Set_Size` | Trusted SET_INFO socket orchestration around `SMB.Core_Resize`, cleanup and exception/NTSTATUS translation. What the server does to the file, such as filling an extension with zeros, is outside the proof. |

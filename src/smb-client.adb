@@ -466,9 +466,12 @@ package body SMB.Client is
          if Core_Status /= SMB.Ok then
             raise SMB.Protocol_Error with "SMB CLOSE response was rejected";
          end if;
+         --  The file is closed after some errors, too.
+         if SMB.Core_Protocol.Means_Closed (Client.Last_Status) then
+            File.Engine_Token := (others => 0);
+         end if;
          Require_Status (Client, Client.Last_Status);
       end;
-      File.Engine_Token := (others => 0);
    exception
       when others =>
          if SMB.Core_Client.Stage_Of (Operation) = SMB.Core_Client.Prepared
@@ -486,6 +489,9 @@ package body SMB.Client is
          raise;
    end Close_Internal;
 
+   --  Closes what a call has opened that then failed. If the server refuses
+   --  that, too, the connection goes on. Unless the file is closed all the
+   --  same, it then keeps its place in the engine's table.
    procedure Cleanup_Close
      (Client : in out Connection;
       File : in out Handle;
@@ -494,6 +500,8 @@ package body SMB.Client is
       begin
          Close_Internal (Client, File);
       exception
+         when SMB.NT_Status_Error =>
+            null;
          when others =>
             Clear_State (Client);
       end;
@@ -1695,6 +1703,12 @@ package body SMB.Client is
                           (Slice (Name_Buffer, 0, Name_Bytes_Used));
                      begin
                         if Name /= "." and then Name /= ".." then
+                           --  Programs make paths from these names. With
+                           --  such a one they would get somewhere else.
+                           if (for some C of Name => C in '/' | '\') then
+                              raise SMB.Protocol_Error with
+                                "a name in the SMB directory is a path";
+                           end if;
                            Item.Name :=
                              Ada.Strings.Unbounded.To_Unbounded_String (Name);
                            Item.Size := Entry_Info.Size;
@@ -1704,6 +1718,7 @@ package body SMB.Client is
                              Entry_Info.Last_Access_Time;
                            Item.Last_Write_Time := Entry_Info.Last_Write_Time;
                            Item.Change_Time := Entry_Info.Change_Time;
+                           Item.Is_Link := Entry_Info.Is_Link;
                            Entries.Append (Item);
                         end if;
                      end;
@@ -1758,8 +1773,9 @@ package body SMB.Client is
       end return;
    exception
       when E : others =>
+         --  A Protocol_Error alone does not end the connection: a name that
+         --  is not UTF-16, or too many entries.
          if SMB.Engine.Current_Phase (Client.Core.Item.all) = Disconnected
-           or else Ada.Exceptions.Exception_Identity (E) = SMB.Protocol_Error'Identity
            or else Ada.Exceptions.Exception_Identity (E) = SMB.Transport_Error'Identity
            or else Ada.Exceptions.Exception_Identity (E) = SMB.Authentication_Error'Identity
         then

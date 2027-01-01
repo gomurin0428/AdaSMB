@@ -536,6 +536,12 @@ package body Credit_Tests is
       end;
       Ended ("a logon whose grant somebody took out", SMB.Signature_Error);
 
+      --  A refusal that grants nothing is a refusal all the same.
+      Send_At (Negotiated, 1, 1, "one round", False, False);
+      SMB.Engine.Accept_Logon
+        (State, Response (1, 72, 9, Logon_Failure), Key, Preauth, Status);
+      Ended ("a refused logon without a grant");
+
       --  Reading a logon response takes no credits, so none are needed.
       Send_At (Negotiated, 1, 1, "one round", False, False);
       declare

@@ -1896,7 +1896,8 @@ records followed by normal termination; overflow returns exactly 100,001
 records and requires EOF on query 196. Accepted listings retain their witness
 and the existing file handle. Exhaustion must specifically report
 `RESOURCE_LIMIT`, disconnect, reconnect the same object, enumerate/read again,
-and reject the stale handle without damaging the recovered connection.
+and reject the stale handle without damaging the recovered connection. (Since
+0.7.0 such a listing fails without ending the connection.)
 
 Python syntax compilation and the Candidate GNAT14 `cleanup_client.adb`
 build passed. The focused `ADASMB_DIRECTORY_LIMITS_ONLY=1` integration passed all
@@ -3743,15 +3744,18 @@ cryptographic hardness. No CI or Unicode oracle rerun was performed.
 [MS-SMB2 ERROR Response](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/d4da8b67-c180-47e3-ba7a-d24214ac4aaa)
 requires the client to ignore Reserved at byte 67. The preceding
 ErrorContextCount byte is not interchangeable with it: nonzero context counts
-remain unsupported in this SMB 2.1-only parser. The correction removes only the
-Reserved-byte rejection from `Parse_Error`; structure size and ByteCount bounds
-and all existing contracts remain unchanged. Removing this check accounts for
-the two fewer run-time proof checks.
+remain unsupported in this SMB 2.1-only parser. (Since 0.7.0 that byte is not
+looked at either, because SMB 3.1.1 servers send error contexts.) The
+correction removes only the Reserved-byte rejection from `Parse_Error`;
+structure size and ByteCount bounds and all existing contracts remain
+unchanged. Removing this check accounts for the two fewer run-time proof
+checks.
 
 The `error-reserved` selector accepts all 256 Reserved values for CREATE, READ,
 QUERY_DIRECTORY and SET_INFO error bodies, using nonzero array bounds. Controls
-still reject a nonzero ErrorContextCount, wrong structure size, truncated body,
-and oversized or overflowing ByteCount; empty ErrorData is still accepted.
+still reject a nonzero ErrorContextCount (until 0.7.0), wrong structure size,
+truncated body, and oversized or overflowing ByteCount; empty ErrorData is
+still accepted.
 The same test against `91c48dd` fails at
 `SMB2.1 ERROR reserved byte was not ignored`.
 

@@ -465,6 +465,13 @@ is
    File_Open_If : constant SMB.DWord := 3;
    File_Directory_File : constant SMB.DWord := 16#0000_0001#;
    File_Non_Directory_File : constant SMB.DWord := 16#0000_0040#;
+   --  "If the file or directory being opened is a reparse point, open the
+   --  reparse point itself rather than the target that the reparse point
+   --  references."
+   File_Open_Reparse_Point : constant SMB.DWord := 16#0020_0000#;
+   --  2.2.13.1.1: DELETE, "the right to delete the file". Renaming one
+   --  takes it, too.
+   Delete_Access : constant SMB.DWord := 16#0001_0000#;
 
    type Create_Request is record
       Security_Flags : SMB.Byte;
@@ -535,7 +542,9 @@ is
    --  opened or created: FILE_DIRECTORY_FILE "MUST" go with FILE_CREATE,
    --  FILE_OPEN_IF or FILE_OPEN); FileAttributes FILE_ATTRIBUTE_DIRECTORY
    --  for a directory, else 0; ShareAccess read, write and delete;
-   --  CreateOptions FILE_DIRECTORY_FILE or FILE_NON_DIRECTORY_FILE; the
+   --  CreateOptions FILE_DIRECTORY_FILE or FILE_NON_DIRECTORY_FILE, and
+   --  with DELETE access also FILE_OPEN_REPARSE_POINT: whoever removes or
+   --  renames a link means the link, not what it leads to; the
    --  name at the start of Buffer (NameOffset 64 + 56 = 120, as 2.2.13
    --  says it "SHOULD" be); and CreateContextsOffset and
    --  CreateContextsLength 0 (MUST, with no create contexts). The
@@ -559,7 +568,9 @@ is
        Share_Access => File_Share_Read_Write_Delete,
        Create_Disposition => Disposition,
        Create_Options =>
-         (if Directory then File_Directory_File else File_Non_Directory_File),
+         (if Directory then File_Directory_File else File_Non_Directory_File)
+         or (if (Desired_Access and Delete_Access) /= 0
+             then File_Open_Reparse_Point else 0),
        Name_Offset => Header_Size + Create_Fields_Size,
        Name_Length => Name_Length,
        Create_Contexts_Offset => 0,

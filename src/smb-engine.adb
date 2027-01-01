@@ -1359,7 +1359,7 @@ is
       if State.Current /= Share_Connected
         or else not State.Receipt_Valid
         or else State.Receipt_Command /= 6
-        or else State.Receipt_Status /= SMB.Success
+        or else not SMB.Core_Protocol.Means_Closed (State.Receipt_Status)
         or else not State.Receipt_Signed
         or else State.Receipt_MIC_Valid
         or else State.Pending
@@ -1523,7 +1523,7 @@ is
       Token : Handle_Token) return Boolean is
      (State.Receipt_Valid
       and then State.Receipt_Command = 6
-      and then State.Receipt_Status = SMB.Success
+      and then SMB.Core_Protocol.Means_Closed (State.Receipt_Status)
       and then State.Receipt_Signed
       and then State.Receipt_Close_Token.Owner = Token.Owner
       and then State.Receipt_Close_Token.Epoch = Token.Epoch

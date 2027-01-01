@@ -144,6 +144,7 @@ of date.
 | after 0.6.0 | Several requests in flight, phase 5: `Read` and `Write` use them, for data of any length | merged (#204) |
 | after 0.6.0 | Several requests in flight, phase 6: Windows Server with few credits, and the speed measured again | merged (#205) |
 | after 0.6.0 | Several shares per connection: the design ([shares-design.md](shares-design.md)) | merged (#206) |
+| after 0.6.0 | Several shares per connection, phase 2: links and unusual listings no longer end the connection | this pull request (#207) |
 
 * Mutation testing: [AdaMutant](https://github.com/gomurin0428/AdaMutant)
   came in with #103. The first full run over `src/*.adb` was triaged in
@@ -156,7 +157,11 @@ of date.
   the limit of 200 minutes with 245, 343 and 223 mutants still to be tried.
   They are left to the weekly run, which has failed since 2026-11-21, because
   `actions/cache/save` does not save the proof cache that its shards need. The
-  runs of #186 and #193 left no mutant undetected.
+  runs of #186 and #193 left no mutant undetected. #207 judges the 108 that
+  those of #201 to #203 left. One showed a gap, which is closed: no test had a
+  refused logon whose answer grants no credits. Four are in a check of
+  `Core_Transfer.Take_Write_Answer` that `Parse_Response` has made before. The
+  others change no result. #204 and #205 had no mutants.
 
 ## AES-128 (#113)
 
@@ -971,6 +976,66 @@ Phase 6 of [pipelining-design.md](pipelining-design.md), the last one.
   library is not the cause: plain data without SMB, 64 MiB to the PC and then
   64 MiB from it over the same connection, stopped in three of 30 runs.
 
+## Links and listings (#207)
+
+Phase 2 of [shares-design.md](shares-design.md). In every release up to 0.6.0
+the connection ends when a Windows server answers about a junction or, over SMB
+3.1.1, a symbolic link, and when a directory has a name that is not UTF-16 or
+more than 100,000 entries. And with Samba 4.20 and later the calls that remove
+and rename work on what is behind a link. The
+[tables](shares-design.md#links-and-listings) of the design say what each call
+does now.
+
+* `Parse_Error` does not look at ErrorContextCount any more: over SMB 3.1.1
+  Windows describes a symbolic link in an error context.
+* In the response to a CREATE the flag may be 1: the server has followed a
+  junction at the end of the path (`Followed_Reparse_Point`).
+* A CREATE with DELETE access, which only `Remove_File`, `Remove_Directory` and
+  `Rename` send, asks for the link itself (`Core_Protocol.Create_Options`). If
+  the flag comes all the same, `Core_Client.Complete` ends the connection.
+  Do not undo one of these without the other: when only the flag was accepted,
+  removing a junction removed the directory behind it.
+* Such a CREATE asks for DELETE and for no other access
+  (`Core_Client.Access_Mask`). Samba 4.22 to 4.24 open a symbolic link itself
+  only then. To a request that also asks to read the data they answer
+  STATUS_OBJECT_NAME_NOT_FOUND, and no link could be removed or renamed. Files
+  that the user may delete but not read can now be removed and renamed, too
+  (tried with Windows 11).
+* `Directory_Entry.Is_Link` comes from the tag of the reparse point, which the
+  server sends in the place of EaSize.
+* A listing that fails for a name or for its length sets only
+  `Directory_Failed`. The engine stays valid, and `SMB.Client` closes the
+  directory. By the contracts of `SMB.Core_Client` every other failure
+  disconnects the engine, and `SMB.Client` looks only at that.
+* `List_Directory` refuses a name with `/` or `\` in it, and does not end the
+  connection. A program that puts such a name behind its directory gets to
+  another place, on the share or on its own disk. All releases up to 0.6.0 pass
+  such names on. Samba's client library did so, too
+  ([CVE-2019-10218](https://www.samba.org/samba/security/CVE-2019-10218.html)).
+  A Samba server with `mangled names = no` sends one for a Unix file that has
+  a backslash in its name. By default it sends a short name instead.
+* STATUS_FILE_CLOSED and STATUS_NETWORK_NAME_DELETED as the answer to a CLOSE
+  free the file's place among the 256 (`Core_Protocol.Means_Closed`). With
+  another error the file stays open, and its owner can call `Close` again. But
+  when a call fails and the server refuses its CLOSE, too, nobody has that
+  file's handle any more. It keeps its place until the connection ends.
+* Tests: `tests/links_integration.py` (`make links-test`, in CI on Linux and
+  Windows) has the server of `tests/transfer_integration.py` and knows every
+  request that should come. It also has listings of exactly 100,000 entries and
+  4,096 pages, and of one more. `tests/windows_integration.py` goes through the
+  design's table on a real server, over SMB 3.1.1 and 2.1. Both use
+  `tests/path_client.adb`, which makes the calls given on its command line, and
+  so does `tests/samba_integration.py` for the links of a Samba server.
+* CI has Samba 4.19.5, which ignores FILE_OPEN_REPARSE_POINT. So CI's Samba
+  cannot show that these requests are right. `tests/links_integration.py` only
+  says that they have not changed. Whoever changes them has to run
+  `tests/samba_integration.py` with a newer Samba. 4.20.4, 4.21.4, 4.22.3,
+  4.23.6 and 4.24.7 were tried in containers: an `ubuntu:24.04` image whose
+  package sources name a later release, such as `resolute` for 4.23.6.
+* The part for the Windows server can be tried without the CI runner, in
+  Windows Sandbox, which has a real SMB server. Its network has to be on:
+  without one nothing listens on port 445.
+
 ## SMB 3.1.1 negotiate contexts (#120)
 
 `SMB.Core_Negotiate` (`src/smb-core_negotiate.ads`, `.adb`) is the first
@@ -1196,13 +1261,11 @@ opens a received one. It is a stateless SPARK unit, like
   the rest of Platinum. The first is done as
   [pipelining-design.md](pipelining-design.md) planned it (#200 to #205).
   Several shares per connection are next, after
-  [shares-design.md](shares-design.md). Its phase 2 comes first, because it
-  also helps programs with one share: what a Windows server answers about
-  symbolic links and junctions ends the connection today, in every released
-  version. Do not correct only a part of it: if just the answers were
-  accepted, removing a junction would remove what is behind it, and a
-  listing has to say which entries are links. The maintainer decided on
-  2027-01-01 that the next release, 0.7.0, waits for all of it.
+  [shares-design.md](shares-design.md). Its phase 2 is done
+  ([links and listings](#links-and-listings-207)). Phase 3 follows: the engine
+  with its table of shares. The maintainer decided on 2027-01-01 that the next
+  release, 0.7.0, waits for all phases. Its notes must say what programs have
+  to do that copy or delete whole trees (README, `Is_Link`).
 * SPARK Platinum ([platinum-design.md](platinum-design.md)), whose
   decisions the maintainer approved on 2026-11-18: phase 2 is merged
   (#149); phase 3 (the SMB2 messages) started with the header (#150) and
@@ -2604,10 +2667,10 @@ opens a received one. It is a stateless SPARK unit, like
   `SMB.Core_Resize` through `SMB.Core_Request`, whose `Finish` calls both since
   #194; `SMB.Core_Client` and `SMB.Core_Connection` keep copies of their own.
 * One request shape: FileNetworkOpenInformation (class 34), 56 bytes, on
-  an open handle. Every access mode the client opens with includes
-  FILE_READ_ATTRIBUTES (`Core_Client.Access_Mask`), so any handle can be
-  queried; the integration client queries through write-only and
-  read-write handles and a read-only one.
+  an open handle. Every access mode of `Open_File` includes
+  FILE_READ_ATTRIBUTES (`Core_Client.Access_Mask`), so every handle that a
+  program gets can be queried; the integration client queries through
+  write-only and read-write handles and a read-only one.
 * The response has QUERY_DIRECTORY's layout, so `Parse_Response` takes
   command 16 on QUERY_DIRECTORY's branch, and the engine accepts command 16
   where it accepts 14 and 17 (requests, interim responses, and the

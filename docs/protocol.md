@@ -142,11 +142,11 @@ structure size、DataOffset（1 byte）、DataLength、要求との対応は引�
 
 * [MS-SMB2 2.2.20 READ Response](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/3e3d2f2c-0e2f-41ea-ad07-fbca6ffdfd90)
 
-ERROR 応答でも `Reserved`（1 byte）を無視します。隣接する
-`ErrorContextCount` は別のフィールドで、SMB 3.1.1 のエラーコンテキストは
-対象外のため、ゼロ以外は引き続き拒否します。エラー本文の structure size
-と ByteCount の境界、署名、要求との対応を検査したうえで、受信した
-NTSTATUS を呼び出し元へ返します。
+ERROR 応答でも `Reserved`（1 byte）を無視します。SMB 3.1.1 のサーバーは、
+シンボリックリンクなどのエラーの詳細をエラーコンテキストとして付け、その数を
+隣の `ErrorContextCount` に入れます。クライアントは詳細を使わないので、数も
+中身も見ません。エラー本文の structure size と ByteCount の境界、署名、要求との
+対応を検査したうえで、受信した NTSTATUS を呼び出し元へ返します。
 
 * [MS-SMB2 2.2.2 ERROR Response](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/d4da8b67-c180-47e3-ba7a-d24214ac4aaa)
 
@@ -176,7 +176,7 @@ persistent handle、directory leasing、encryption）を主張すると拒否し
 FileNetworkOpenInformation（class 34）をちょうど 56 byte 要求します。
 要求本文は StructureSize 41 で、OutputBufferLength は 56、InputBuffer は
 なく（InputBufferOffset と InputBufferLength は 0）、StructureSize が数える
-1 byte の Buffer はゼロです。クライアントが開くハンドルはどのアクセス
+1 byte の Buffer はゼロです。`Open_File` が開くハンドルはどのアクセス
 モードでも FILE_READ_ATTRIBUTES を含むので、読み取り専用でも書き込み専用でも
 問い合わせられます。
 
@@ -209,6 +209,59 @@ StructureSize 2 の SET_INFO 応答で、エラーは NTSTATUS として返し�
 * [MS-SMB2 2.2.39 SET_INFO Request](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/ee9614c4-be54-4a3c-98f1-769a7032a0e4)
 * [MS-SMB2 2.2.40 SET_INFO Response](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/c4318eb4-bdab-49b7-9352-abd7005c7f19)
 * [MS-FSCC FileEndOfFileInformation](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-fscc/75241cca-3167-472f-8058-a52d77c6bb17)
+
+## リンクと一覧
+
+CREATE の CreateOptions は FILE_DIRECTORY_FILE か FILE_NON_DIRECTORY_FILE です。
+`Remove_File`、`Remove_Directory`、`Rename` は FILE_OPEN_REPARSE_POINT も付けて、
+シンボリックリンクやジャンクションそのものを開きます。このときの DesiredAccess は
+DELETE だけです。Samba の 4.22 から 4.24 までは、データの読み取りも求める要求には、
+シンボリックリンクそのものを開きません（4.25 は試していません）。
+
+CREATE 応答の flags は 0 か SMB2_CREATE_FLAG_REPARSEPOINT（1）で、それ以外は
+拒否します。1 は、パスの終わりがジャンクションなどの reparse point で、サーバーが
+その先を開いたという意味です。`Open_File` と `List_Directory` では受け入れます。
+リンクそのものを頼んだ要求への応答なら、開いたものが違うので、何も消さず、名前も
+変えずに接続を破棄します。サーバーが頼みに反してリンクの先を開き、しかもそのことを
+flags で知らせなければ、クライアントには分かりません。
+
+Windows のサーバーは、ジャンクションを自分でたどります。シンボリックリンクなら
+STATUS_STOPPED_ON_SYMLINK を返すので、クライアントは先をたどらずに、NTSTATUS として
+呼び出し元へ返します。Samba は既定の設定では、共有の中を指すリンクを自分でたどり、
+リンクだとは知らせません。FILE_OPEN_REPARSE_POINT に従うのは 4.22 からです。
+そのとき、ディレクトリへのリンクはディレクトリではないので、`Remove_Directory` には
+STATUS_NOT_A_DIRECTORY を返します。4.20 と 4.21 は、消すときも名前を変えるときも、
+リンクの先を開きます。共有の設定が `wide links = yes` なら、4.22 以降も同じで、
+共有の外にあるものまで開きます。
+
+`List_Directory` の各項目の `Is_Link` は、FileAttributes に
+FILE_ATTRIBUTE_REPARSE_POINT があり、EaSize のところに入っている reparse tag の
+Name Surrogate bit が立っているとき、真になります。ジャンクションとシンボリック
+リンクがそうです。Azure File Sync のディレクトリのように、この bit のない
+reparse point では偽です。
+
+正しい UTF-16 でない名前を含むディレクトリや、100,000 項目（`.` と `..` も数えます）か
+4,096 ページを超えるディレクトリの `List_Directory` は `SMB.Protocol_Error` に
+なります。応答は正しいので、ディレクトリを閉じて、接続は保ちます。
+
+名前に `/` か `\` が含まれるときも同じです。プログラムが名前からパスを作ると、別の
+場所を指してしまうからです（Samba のクライアントライブラリでは
+[CVE-2019-10218](https://www.samba.org/samba/security/CVE-2019-10218.html) でした）。
+Unix で作られたファイルの名前には `\` がありえます。Samba は既定の設定では、それを
+短い名前に置き換えて送りますが、`mangled names = no` ならそのまま送ります。
+
+CLOSE が STATUS_FILE_CLOSED か STATUS_NETWORK_NAME_DELETED で拒否されたら、ファイルは
+もう閉じています。ほかの NTSTATUS なら、まだ開いているものとして扱います。操作に
+失敗したあとの CLOSE まで拒否されても、接続は保ち、元のエラーを返します。
+
+公式仕様:
+
+* [MS-SMB2 2.2.13 CREATE Request](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/e8fb45c1-a03d-44ca-b7ae-47385cfd7997)
+* [MS-SMB2 2.2.14 CREATE Response](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/d166aa9e-0b53-410e-b35e-3933d8131927)
+* [MS-SMB2 3.3.5.10 Receiving an SMB2 CLOSE Request](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/f2b4183a-29c2-4fc0-a5de-fe290408f68c)
+* [MS-SMB2 3.3.5.2.11 Verifying the Tree Connect](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/9a639360-87be-4d49-a1dd-4c6be0c020bd)
+* [MS-FSCC 2.1.2.1 Reparse Tags](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-fscc/c8e77b37-3909-4fe6-a4ea-2b9d423b1ee4)
+* [MS-FSCC 2.4.22 FileIdBothDirectoryInformation](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-fscc/1e144bff-c056-45aa-bd29-c13d214ee2ba)
 
 ## NTLMv2/SPNEGO
 

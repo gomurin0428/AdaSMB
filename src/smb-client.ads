@@ -30,6 +30,28 @@ package SMB.Client is
 
    --  File times are FILETIMEs, as the server sends them: 100-nanosecond
    --  intervals since 1601-01-01 UTC. To_Time converts one.
+   --
+   --  Is_Link says that the entry is a symbolic link, a junction or another
+   --  reparse point that stands for something else. Samba does not say so:
+   --  there a link looks like what it leads to, and Is_Link is False.
+   --
+   --  A program that copies a whole tree must leave out the entries with
+   --  Is_Link, also files. A symbolic link on a Windows server cannot be
+   --  opened. Behind a junction there are files of another place, or the way
+   --  leads round in circles. For Samba the program should also have a limit
+   --  for how deep it goes.
+   --
+   --  A program that deletes a whole tree must not go through links, either.
+   --  So it calls Remove_Directory for each directory first, also for the one
+   --  in which it begins. That removes an empty directory, and a link itself.
+   --  The program goes into the directory only if the call fails with
+   --  16#C000_0101# (STATUS_DIRECTORY_NOT_EMPTY). Afterwards it makes the
+   --  call once more. If that fails in the same way, there is something that
+   --  the server does not list, and the program has to give up. If the first
+   --  call fails with 16#C000_0103# (STATUS_NOT_A_DIRECTORY), there is a link
+   --  on a Samba server, and Remove_File removes it. Samba before 4.22 does
+   --  not tell, and later versions do not with "wide links = yes". There the
+   --  program also deletes files behind links.
    type Directory_Entry is record
       Name : Ada.Strings.Unbounded.Unbounded_String;
       Size : SMB.QWord := 0;
@@ -38,6 +60,7 @@ package SMB.Client is
       Last_Access_Time : SMB.QWord := 0;
       Last_Write_Time : SMB.QWord := 0;
       Change_Time : SMB.QWord := 0;
+      Is_Link : Boolean := False;
    end record;
    type Directory_Entry_Array is array (Natural range <>) of Directory_Entry;
 
@@ -147,6 +170,9 @@ package SMB.Client is
       File : Handle;
       Offset : SMB.QWord;
       Data : SMB.Bytes);
+
+   --  If the server refuses, this raises SMB.NT_Status_Error, and File stays
+   --  open unless the server says that it is closed already.
    procedure Close (Client : in out Connection; File : in out Handle);
 
    --  What the server reports of an open file: its FileNetworkOpenInformation
@@ -182,10 +208,18 @@ package SMB.Client is
    --  server sends for a time it does not keep.
    function To_Time (Value : SMB.QWord) return Ada.Calendar.Time;
 
+   --  Raises SMB.Protocol_Error, without ending the connection, if the
+   --  directory has a name that is not UTF-16 or has "/" or "\" in it, or
+   --  more than 100_000 entries, "." and ".." included.
    function List_Directory
      (Client : in out Connection;
       Path : String := "") return Directory_Entry_Array;
    procedure Make_Directory (Client : in out Connection; Path : String);
+
+   --  If Path is a link, these three work on the link itself. (Samba 4.20 and
+   --  4.21 remove or rename what is behind it all the same, and so do later
+   --  versions with "wide links = yes".) Rename is for files and for links to
+   --  files.
    procedure Remove_File (Client : in out Connection; Path : String);
    procedure Remove_Directory (Client : in out Connection; Path : String);
    procedure Rename (Client : in out Connection; Old_Path, New_Path : String);
