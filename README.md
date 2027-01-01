@@ -628,17 +628,19 @@ Run `make integration` only on a local Linux machine with root privileges. It
 creates a dedicated temporary Samba configuration with its shares and an
 `ada_smb_test_only` user (with a known, test-only password), and removes them
 at the end. It does not connect to remote hosts. It needs `smbd`, `smbcontrol`,
-`smbpasswd`, Python 3 and its `cryptography`. It removes and renames symbolic
-links of the server, too, and uses several shares on one connection, 64 at the
-most, while the server refuses some and ends one. It also runs protocol tests
-through a local proxy that alters the server's responses: most of them over SMB
-2.1, and over 3.1.1 (the `ADASMB_SMB311_ONLY=1` runs) an altered NEGOTIATE
-response, which the preauth integrity hash must expose, and altered READ and
-WRITE responses that the proxy signs again with the 3.1.1 key or, when the
-session encrypts, opens and encrypts again with its keys. With a Samba that
-still has AES-GMAC, `ADASMB_SMB311_ONLY=1 ADASMB_SMB_SIGNING=AES-128-GMAC`
-limits the server to it and tests a client that allows it. CI's Samba no longer
-has it, so CI does not run this.
+`smbstatus`, `smbpasswd`, Python 3 and its `cryptography`. It removes and
+renames symbolic links of the server, too, and uses several shares on one
+connection, 64 at the most, while the server refuses some and ends one. Then it
+makes calls for some of them in a random order, and compares how each ends with
+a model of the specification. It also runs protocol tests through a local proxy
+that alters the server's responses: most of them over SMB 2.1, and over 3.1.1
+(the `ADASMB_SMB311_ONLY=1` runs) an altered NEGOTIATE response, which the
+preauth integrity hash must expose, and altered READ and WRITE responses that
+the proxy signs again with the 3.1.1 key or, when the session encrypts, opens
+and encrypts again with its keys. With a Samba that still has AES-GMAC,
+`ADASMB_SMB311_ONLY=1 ADASMB_SMB_SIGNING=AES-128-GMAC` limits the server to it
+and tests a client that allows it. CI's Samba no longer has it, so CI does not
+run this.
 
 `make integration` ends with
 [`tests/samba_dc_integration.py`](tests/samba_dc_integration.py), which makes
@@ -660,7 +662,8 @@ changes which dialects and ciphers the server allows and how many credits it
 grants, and lets it require NTLM signing and SMB signing and check for which
 server a logon is meant. It also makes junctions, symbolic links and a name
 that is not UTF-16, and checks what each operation does with them. It uses
-several shares on one connection, while the server refuses some and ends one.
+several shares on one connection, while the server refuses some and ends one,
+also with calls in a random order.
 Then it gives the machine a Kerberos realm and a new computer password
 (`ksetup`) and logs on with tickets that it makes itself. It needs Python's
 `cryptography`. At the end it removes the account, the shares and the printer

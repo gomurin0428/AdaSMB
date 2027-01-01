@@ -28,7 +28,8 @@ from async_proxy import AsyncProxy, NEGATIVE_MODES
 from directory_limit_proxy import DirectoryLimitProxy, MODES as DIRECTORY_LIMIT_MODES
 from counting_proxy import RequestCountingProxy
 from links_integration import ACCESS_DENIED, CLIENT as PATH_CLIENT, DONE, ended, refused
-from shares_integration import MOST_SHARES, UNUSABLE, call_server, most_shares, two_shares
+from shares_integration import (
+    MOST_SHARES, UNUSABLE, call_at_random, call_server, most_shares, two_shares)
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -242,8 +243,13 @@ def shares_of(work: pathlib.Path) -> str:
 def run_share_cases(env: dict[str, str], work: pathlib.Path, encrypting: bool) -> None:
     """Several shares on one connection"""
     def end_share() -> None:
-        run(["smbcontrol", "-s", str(work / "smb.conf"), "smbd", "close-share", "adasmb_one"])
-        time.sleep(1)
+        settings = "-s", str(work / "smb.conf")
+        run(["smbcontrol", *settings, "smbd", "close-share", "adasmb_one"])
+        for _ in range(100):
+            if "adasmb_one" not in run(["smbstatus", *settings, "-S"], capture_output=True).stdout:
+                return
+            time.sleep(0.1)
+        raise RuntimeError("smbd has not ended the share adasmb_one")
 
     # The calls connect their shares themselves.
     env = {name: value for name, value in env.items() if name != "SMB_TEST_SHARE"}
@@ -259,6 +265,7 @@ def run_share_cases(env: dict[str, str], work: pathlib.Path, encrypting: bool) -
             for folder in ("one", "two")}
     if left != {"one": ["new.txt", "other.txt"], "two": ["other.txt"]}:
         raise RuntimeError(f"several shares: there is {left}")
+    call_at_random(work, env, end_share)
     print("several shares: passed")
 
 

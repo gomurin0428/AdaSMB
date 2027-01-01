@@ -48,17 +48,18 @@ jobs:
         run: make transport-test ntlm-client-test kerberos-client-test transfer-test links-test shares-test
       - name: Samba integration (SMB 2.1, proxy tests)
         # Creates a test-only account and a private smbd on 127.0.0.1:1445.
-        run: sudo env "PATH=$PATH" python3 tests/samba_integration.py
+        # Each of the six runs has its own seeds for the calls in a random order.
+        run: sudo env "PATH=$PATH" ADASMB_RANDOM_SEEDS=0-2 python3 tests/samba_integration.py
       - name: Samba integration (SMB 3.1.1 only, signing required)
-        run: sudo env "PATH=$PATH" ADASMB_SMB311_ONLY=1 python3 tests/samba_integration.py
+        run: sudo env "PATH=$PATH" ADASMB_RANDOM_SEEDS=3-5 ADASMB_SMB311_ONLY=1 python3 tests/samba_integration.py
       - name: Samba integration (SMB 3.1.1 only, cipher offered, encryption not required)
-        run: sudo env "PATH=$PATH" ADASMB_SMB311_ONLY=1 ADASMB_SMB_ENCRYPT=default python3 tests/samba_integration.py
+        run: sudo env "PATH=$PATH" ADASMB_RANDOM_SEEDS=6-8 ADASMB_SMB311_ONLY=1 ADASMB_SMB_ENCRYPT=default python3 tests/samba_integration.py
       - name: Samba integration (SMB 3.1.1 only, encryption required)
-        run: sudo env "PATH=$PATH" ADASMB_SMB311_ONLY=1 ADASMB_SMB_ENCRYPT=required python3 tests/samba_integration.py
+        run: sudo env "PATH=$PATH" ADASMB_RANDOM_SEEDS=9-11 ADASMB_SMB311_ONLY=1 ADASMB_SMB_ENCRYPT=required python3 tests/samba_integration.py
       - name: Samba integration (SMB 3.1.1 only, encryption required, AES-256-GCM only)
-        run: sudo env "PATH=$PATH" ADASMB_SMB311_ONLY=1 ADASMB_SMB_ENCRYPT=required ADASMB_SMB_CIPHER=AES-256-GCM python3 tests/samba_integration.py
+        run: sudo env "PATH=$PATH" ADASMB_RANDOM_SEEDS=12-14 ADASMB_SMB311_ONLY=1 ADASMB_SMB_ENCRYPT=required ADASMB_SMB_CIPHER=AES-256-GCM python3 tests/samba_integration.py
       - name: Samba integration (SMB 3.1.1 only, encryption required, AES-256-CCM only)
-        run: sudo env "PATH=$PATH" ADASMB_SMB311_ONLY=1 ADASMB_SMB_ENCRYPT=required ADASMB_SMB_CIPHER=AES-256-CCM python3 tests/samba_integration.py
+        run: sudo env "PATH=$PATH" ADASMB_RANDOM_SEEDS=15-17 ADASMB_SMB311_ONLY=1 ADASMB_SMB_ENCRYPT=required ADASMB_SMB_CIPHER=AES-256-CCM python3 tests/samba_integration.py
       - name: Kerberos logon to a Samba domain controller
         # Makes a throw-away domain inside namespaces of its own. The packages
         # come last because they start services on the runner itself.
@@ -211,6 +212,7 @@ jobs:
         # stays, such as the runner's new Kerberos realm and computer password.
         env:
           ADASMB_WINDOWS_SERVER: "1"
+          ADASMB_RANDOM_SEEDS: 9-17
         run: python tests/windows_integration.py
       - name: Conformance tests
         run: |

@@ -11,6 +11,10 @@ from __future__ import annotations
 
 import concurrent.futures
 import copy
+import os
+import pathlib
+import random
+import re
 import socket
 import struct
 import subprocess
@@ -29,6 +33,7 @@ from transfer_integration import (
 
 QUERY_INFO = 16
 BAD_NETWORK_NAME, SESSION_DELETED, SESSION_EXPIRED = 0xC00000CC, 0xC0000203, 0xC000035C
+NAME_NOT_FOUND, NAME_COLLISION = 0xC0000034, 0xC0000035
 BUSY = 0x80000011
 # ShareType and ShareFlags (MS-SMB2 2.2.10)
 DISK, PIPE, PRINTER = 1, 2, 3
@@ -338,6 +343,15 @@ def cases(session: Session) -> dict[str, list[tuple]]:
             works("d:", 13), works("", 12),
             # It has the first one's place, and has not ended.
             connected("f:four", 14), used_again("g:four"), works("g:", 14), end(14, 12, 13)],
+        "a default share that the server ends": [
+            connected("one", 11), connected("a:two", 12), opened("1:file", 11),
+            ("open file", at(11, create("file", FILE, NETWORK_NAME_DELETED)), LOST),
+            *[(f"connect-share {name}", [], ended(ONE_IS_THERE, NETWORK_NAME_DELETED))
+              for name in ("one", "two", "three")],
+            ("list /", at(11, create("", DIRECTORY, NETWORK_NAME_DELETED)), LOST), works("a:", 12),
+            disconnected("/", *at(11, of(1, close(NETWORK_NAME_DELETED))),
+                         tree_disconnect(11, NETWORK_NAME_DELETED)),
+            connected("one", 13), works("", 13), end(13, 12)],
         **{f"a share that ends at the call {number}, {call}": [
             connected("a:one", 11), connected("two", 12), opened("1:a:file", 11),
             (call, at(11, *steps), LOST), works("", 12), connected("b:one", 13), works("b:", 13),
@@ -803,28 +817,292 @@ def most_shares(names: list[str]) -> list[tuple[str, str]]:
         ("disconnect /", ALL_DONE)]
 
 
-def call_server(calls: list[tuple[str, str]], environment: dict[str, str], end_share=None) -> None:
+class Place:
+    """A connected share"""
+
+    def __init__(self, share: str):
+        self.share = share
+        self.uses = 0
+        self.is_gone = False  # The server has ended it,
+        self.is_known = False  # and the client knows that.
+
+
+class Use:
+    """A use of a share, without one when it has ended"""
+
+    def __init__(self, place: Place | None = None):
+        self.place = place
+
+
+class OpenFile:
+    def __init__(self, place: Place, name: str):
+        self.place, self.name = place, name
+        self.is_open = True
+
+
+class Model:
+    """What src/smb-client.ads and docs/shares-design.md say of a connection with several shares.
+    Each method from connect_share to connect makes up a call and says how it has to end, or returns
+    None if there is no such call now."""
+
+    # The shares of the server with their folders, and what happens with other names
+    FOLDERS = {"adasmb_one": "one", "adasmb_two": "two", "adasmb_1": "one", "adasmb_10": "one"}
+    REFUSED = {"adasmb_away": refused(BAD_NETWORK_NAME), "IPC$": ended(UNUSABLE)}
+    SHARES = "", "a:", "b:", "c:", "d:", "e:"  # "" is the default share.
+    NAMES = "u.txt", "v.txt", "w.txt"
+    SIZES = 1, 7, 40, 64, 65, 3_000, 70_000, 1_100_000
+
+    def __init__(self, seed: int):
+        self.random = random.Random(seed)
+        self.disk: dict[str, dict[str, int]] = {"one": {}, "two": {}}
+        self.places: list[Place] = []
+        self.uses: dict[str, Use] = {}
+        self.files: dict[str, OpenFile] = {}
+        self.connection = "connected"
+        self.pauses = 2
+
+    def place(self, share: str) -> Place | None:
+        return self.uses[share].place if share in self.uses else None
+
+    def most_often(self, these: list[str], others) -> str:
+        return self.random.choice(these if these and self.random.random() < 0.9 else list(others))
+
+    def some_share(self) -> str:
+        return self.most_often([share for share in self.SHARES if self.place(share)], self.SHARES)
+
+    def files_in(self, place: Place) -> dict[str, int]:
+        """The sizes of the files in the folder of a share"""
+        return self.disk[self.FOLDERS[place.share]]
+
+    def unsent(self, outcome: str = r"SMB\.INVALID_STATE \(.*\)") -> re.Pattern[str]:
+        """The end of a call that sends nothing. What the last NTSTATUS is then does not matter."""
+        return re.compile(rf"{outcome}, status \d+, {self.connection}")
+
+    def missing(self, place: Place | None) -> str | re.Pattern[str] | None:
+        """How each call for a share ends that is not there"""
+        if place is None:
+            return self.unsent()
+        place.is_known = place.is_gone
+        return LOST if place.is_gone else None
+
+    def close_all(self, place: Place) -> None:
+        for file in self.files.values():
+            file.is_open = file.is_open and file.place is not place
+
+    def connect_share(self):
+        share = self.random.choice(self.SHARES)
+        if share and self.place(share):
+            return None  # Nobody could end its use any more.
+        name = self.most_often(list(self.FOLDERS), self.REFUSED)
+        call = f"connect-share {share}{self.random.choice((name, name, name.upper()))}"
+        if self.place(share) or self.connection == "disconnected":
+            return call, self.unsent()
+        if name in self.REFUSED:
+            return call, self.REFUSED[name]
+        # A share that has ended without the client's knowledge is joined. The client would know of
+        # it if another share had got the TreeId, but neither Samba nor Windows has done that yet.
+        place = next((place for place in self.places
+                      if place.share == name and place.uses and not place.is_known), None)
+        if place is None:
+            place = Place(name)
+            self.places.append(place)
+        place.uses += 1
+        self.uses[share] = Use(place)
+        return call, DONE
+
+    def disconnect_share(self):
+        share = self.random.choice(self.SHARES)
+        place = self.place(share)
+        if place:
+            self.uses[share].place = None
+            place.uses -= 1
+            if not place.uses:
+                self.close_all(place)
+        return f"disconnect-share {share or '/'}", ended("done", 0, self.connection)
+
+    def copy_share(self):
+        share, other = self.random.sample(self.SHARES[1:], 2)
+        if self.place(share):
+            return None
+        self.uses[share] = self.uses.get(other, Use())
+        return f"copy-share {share}{other[0]}", self.unsent("done")
+
+    def with_path(self):
+        share = self.some_share()
+        place = self.place(share)
+        kind = self.random.choice(("list", "open", "rename", "remove-file", "make-directory",
+                                   "remove-directory"))
+        name, new = self.random.sample(self.NAMES, 2)
+        if "directory" in kind:
+            name = "folder"
+        folder = self.files_in(place) if place else {}
+        in_use = {file.name for file in self.files.values() if file.is_open
+                  and not file.place.is_gone and self.files_in(file.place) is folder}
+        if kind == "remove-file" and name in in_use or kind == "rename" and {name, new} & in_use:
+            return None  # What happens to a file that is open depends on the server.
+        path = {"list": "/", "rename": f"{name}>{new}"}.get(kind, name)
+        call = f"{kind} {share}{path}"
+        if missing := self.missing(place):
+            return call, missing
+        if kind == "list":
+            return call, ended(" ".join(item + "/" * (item == "folder") for item in sorted(folder)))
+        if kind == "make-directory":
+            if name in folder:
+                return call, refused(NAME_COLLISION)
+            folder[name] = 0
+        elif name not in folder:
+            return call, refused(NAME_NOT_FOUND)
+        elif kind == "open":
+            return call, ended("x" * min(64, folder[name]))
+        elif kind == "rename":
+            if new in folder:
+                return call, refused(NAME_COLLISION)
+            folder[new] = folder.pop(name)
+        else:
+            del folder[name]
+        return call, DONE
+
+    def open_file(self):
+        number = self.random.choice("12345")
+        if number in self.files and self.files[number].is_open:
+            return None
+        share, name = self.some_share(), self.random.choice(self.NAMES)
+        kind = self.random.choice(("open-file", "create-file"))
+        call = f"{kind} {number}:{share}{name}"
+        place = self.place(share)
+        if missing := self.missing(place):
+            return call, missing
+        folder = self.files_in(place)
+        if name not in folder:
+            if kind == "open-file":
+                return call, refused(NAME_NOT_FOUND)
+            folder[name] = 0
+        self.files[number] = OpenFile(place, name)
+        return call, DONE
+
+    def with_file(self):
+        if not self.files:
+            return None
+        number = self.most_often([number for number in self.files if self.files[number].is_open],
+                                 self.files)
+        file = self.files[number]
+        kind = self.random.choice(("read-file", "fill-file", "file-size", "set-size", "close-file"))
+        folder = self.files_in(file.place)
+        old = folder.get(file.name, 0)
+        size = self.random.randint(0, old) if kind == "set-size" else self.random.choice(self.SIZES)
+        call = f"{kind} {number}:{'' if kind in ('file-size', 'close-file') else size}"
+        missing = self.missing(file.place if file.is_open else None)
+        if kind == "close-file":
+            file.is_open = False
+        if missing:
+            return call, missing
+        if kind == "read-file":
+            count = min(size, old)
+            return call, ended("x" * count if count <= 64 else f" {count} bytes",
+                               END_OF_FILE if size > old else SUCCESS)
+        if kind == "file-size":
+            return call, ended(f" {old}")
+        if kind != "close-file":
+            folder[file.name] = size if kind == "set-size" else max(old, size)
+        return call, DONE
+
+    def pause(self):
+        """The server ends the share adasmb_one."""
+        found = [place for place in self.places
+                 if place.share == "adasmb_one" and place.uses and not place.is_gone]
+        if not found or not self.pauses:
+            return None
+        self.pauses -= 1
+        for place in found:
+            place.is_gone = True
+        return "pause /", self.unsent("done")
+
+    def disconnect(self):
+        for place in self.places:
+            self.close_all(place)
+        self.places, self.uses, self.connection = [], {}, "disconnected"
+        return "disconnect /", ALL_DONE
+
+    def connect(self):
+        if self.connection == "connected":
+            return "connect /", self.unsent()
+        self.connection = "connected"
+        return "connect /", DONE
+
+    def calls(self, count: int) -> list[tuple[str, str | re.Pattern[str]]]:
+        """At the end they remove all files."""
+        kinds = {self.connect_share: 12, self.disconnect_share: 10, self.copy_share: 3,
+                 self.with_path: 30, self.open_file: 15, self.with_file: 30, self.pause: 2,
+                 self.disconnect: 1, self.connect: 1}
+        result = []
+        while len(result) < count:
+            call = self.random.choices(list(kinds), list(kinds.values()))[0]()
+            if call:
+                result.append(call)
+            if self.connection == "disconnected" and self.random.random() < 0.2:
+                result.append(self.connect())
+        result += [self.disconnect(), self.connect()]
+        for folder, files in self.disk.items():
+            result += [(f"connect-share {folder}:adasmb_{folder}", DONE)]
+            result += [(f"open {folder}:{name}", ended("x" * min(64, files[name])))
+                       for name in files if name != "folder"]
+            result += [(f"remove-{'directory' if name == 'folder' else 'file'} {folder}:{name}",
+                        DONE) for name in files]
+            result += [(f"list {folder}:/", ended(""))]
+        return result
+
+
+def call_at_random(root: pathlib.Path, environment: dict[str, str], end_share) -> None:
+    """Makes calls in a random order for the shares of a real server, with their folders in root.
+    ADASMB_RANDOM_SEEDS has the first and the last seed, such as 9-17. Each has an order of its
+    own, and an error names it."""
+    for path in [*(root / "one").iterdir(), *(root / "two").iterdir()]:
+        path.unlink()
+    first, last = map(int, os.environ.get("ADASMB_RANDOM_SEEDS", "0-2").split("-"))
+    for seed in range(first, last + 1):
+        try:
+            call_server(Model(seed).calls(400), environment, end_share)
+        except Exception as error:
+            raise RuntimeError(f"random calls, seed {seed}: {error}") from error
+
+
+def call_server(calls: list[tuple[str, str | re.Pattern[str]]], environment: dict[str, str],
+                end_share=None) -> None:
     """Makes the calls. end_share does on the server what "pause /" stands for."""
     arguments = [part for call, _ in calls if call for part in call.split(" ", 1)]
-    with subprocess.Popen([CLIENT, *arguments], env=environment, text=True, stdin=subprocess.PIPE,
-                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as client:
-        limit = threading.Timer(120, client.kill)
-        limit.start()
-        try:
-            for call, wanted in calls:
-                found = client.stdout.readline().rstrip("\n")
-                if found != wanted:
-                    raise RuntimeError(f"{call}: {found}, not {wanted}")
-                if call.startswith("pause"):
-                    end_share()
-                    client.stdin.write("\n")
-                    client.stdin.flush()
-            rest = client.stdout.read()
-            if rest or client.wait():
-                raise RuntimeError(f"path_client ended with {client.returncode}: {rest}")
-        finally:
-            limit.cancel()
-            client.kill()
+    is_late = threading.Event()
+
+    def stop() -> None:
+        is_late.set()
+        client.kill()
+
+    try:
+        with subprocess.Popen([CLIENT, *arguments], env=environment, text=True,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT) as client:
+            limit = threading.Timer(120, stop)
+            limit.start()
+            try:
+                for number, (call, wanted) in enumerate(calls, 1):
+                    found = client.stdout.readline().rstrip("\n")
+                    if not (wanted.fullmatch(found) if isinstance(wanted, re.Pattern)
+                            else found == wanted):
+                        raise RuntimeError(f"call {number}, {call}: {found}, not {wanted}")
+                    if call.startswith("pause"):
+                        end_share()
+                        client.stdin.write("\n")
+                        client.stdin.flush()
+                rest = client.stdout.read()
+                if rest or client.wait():
+                    raise RuntimeError(f"path_client ended with {client.returncode}: {rest}")
+            finally:
+                limit.cancel()
+                client.kill()
+    except Exception as error:
+        # If the client is killed during end_share, the end of the "with" fails as well.
+        if is_late.is_set():
+            raise RuntimeError(f"path_client ran for more than 120 s: {error}") from error
+        raise
 
 
 def main() -> None:

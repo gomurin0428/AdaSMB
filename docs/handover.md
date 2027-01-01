@@ -147,7 +147,8 @@ of date.
 | after 0.6.0 | Several shares per connection, phase 2: links and unusual listings no longer end the connection | merged (#207) |
 | after 0.6.0 | Several shares per connection, phase 3: the engine keeps up to 64 shares | merged (#208) |
 | after 0.6.0 | Several shares per connection, phase 4: `Share`, `Connect_Share` and `Disconnect_Share` in `SMB.Client` | merged (#209) |
-| after 0.6.0 | Several shares per connection, phase 5: the same calls with Windows Server | this pull request (#210) |
+| after 0.6.0 | Several shares per connection, phase 5: the same calls with Windows Server | merged (#210) |
+| after 0.6.0 | Several shares per connection: calls in a random order, compared with a model | this pull request (#211) |
 
 * Mutation testing: [AdaMutant](https://github.com/gomurin0428/AdaMutant)
   came in with #103. The first full run over `src/*.adb` was triaged in
@@ -1177,6 +1178,25 @@ Phase 4 of [shares-design.md](shares-design.md), whose rules hold. The
   use can also get its number after it is in the vector, because no abort takes
   effect in between. And `Reserve_Capacity` only matters when the heap has no
   room.
+* Since #211 `tests/samba_integration.py` and `tests/windows_integration.py`
+  also make calls in a random order, 400 for each seed. `Model` in
+  `tests/shares_integration.py` chooses them and says how each has to end, from
+  `src/smb-client.ads` and [shares-design.md](shares-design.md). It has up to
+  five uses and the default share, for four shares in two folders, five files,
+  and a server that ends a share. `ADASMB_RANDOM_SEEDS=9-17` says which seeds,
+  0 to 2 by default. Three do not reach all that the model knows. So CI's six
+  runs with Samba have 0 to 17 between them, and Windows Server has 9 to 17.
+  An error names the seed, and `Model(seed).calls(400)` gives its calls.
+* With the seeds 0 to 17 this test alone finds 37 of the mistakes above. The
+  review of #211 put in one more, which no test had noticed until then: a
+  `Connect_Share` that takes a new default share in the place of one that the
+  server has ended, instead of raising `SMB.Invalid_State`. These calls find
+  it, and `tests/shares_integration.py` has that case now, too.
+* The random calls passed with 1,200 seeds in each of three settings of Samba
+  4.23.6, 1.5 million calls, and with 60 on Windows 11 over SMB 3.1.1 and 2.1.
+  A larger program of this kind, which is not in the repository, made 4.95
+  million calls with the same Samba, for two connections and up to 16 uses of
+  eight shares. All ended as its model said.
 * To find its share costs a call nothing that could be measured, neither with
   4 KiB nor with 8 MiB. The
   [engine's section](#the-table-of-shares-in-the-engine-208) has numbers.
