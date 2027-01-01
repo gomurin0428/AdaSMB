@@ -146,7 +146,8 @@ of date.
 | after 0.6.0 | Several shares per connection: the design ([shares-design.md](shares-design.md)) | merged (#206) |
 | after 0.6.0 | Several shares per connection, phase 2: links and unusual listings no longer end the connection | merged (#207) |
 | after 0.6.0 | Several shares per connection, phase 3: the engine keeps up to 64 shares | merged (#208) |
-| after 0.6.0 | Several shares per connection, phase 4: `Share`, `Connect_Share` and `Disconnect_Share` in `SMB.Client` | this pull request (#209) |
+| after 0.6.0 | Several shares per connection, phase 4: `Share`, `Connect_Share` and `Disconnect_Share` in `SMB.Client` | merged (#209) |
+| after 0.6.0 | Several shares per connection, phase 5: the same calls with Windows Server | this pull request (#210) |
 
 * Mutation testing: [AdaMutant](https://github.com/gomurin0428/AdaMutant)
   came in with #103. The first full run over `src/*.adb` was triaged in
@@ -163,7 +164,12 @@ of date.
   those of #201 to #203 left. One showed a gap, which is closed: no test had a
   refused logon whose answer grants no credits. Four are in a check of
   `Core_Transfer.Take_Write_Answer` that `Parse_Response` has made before. The
-  others change no result. #204 and #205 had no mutants.
+  others change no result. #204 and #205 had no mutants. #210 judges the 37 of
+  #207. One showed a gap, which `shares_integration.py` of #209 has closed: a
+  CREATE that the server answers with STATUS_NETWORK_NAME_DELETED must not end
+  the connection. Fifteen are in the checks of `Engine.Close_Handle`, whose
+  contract promises them. The others change no result or cannot happen. Those
+  of #208 are still to be judged.
 
 ## AES-128 (#113)
 
@@ -422,8 +428,9 @@ of it found by trying (Windows 11 Enterprise 24H2 in Windows Sandbox):
 
 To try a change without the runner: Windows Sandbox, with the tree, Python and
 its packages mapped as read-only folders, runs the script as SYSTEM (`wsb exec
--r System`) in two and a half minutes. The sandbox sees no files that are added
-to a mapped folder later; `wsb share` maps another one.
+-r System`) in four to nine minutes. The script with the shares and the printer
+of #210 passes there, too. The sandbox sees no files that are added to a mapped
+folder later; `wsb share` maps another one.
 
 ## Kerberos against a Windows domain controller (#186, #188)
 
@@ -1146,10 +1153,11 @@ Phase 4 of [shares-design.md](shares-design.md), whose rules hold. The
   Windows) goes through the rules with a made-up server, as
   `tests/links_integration.py` does, and checks the TreeId of each request.
   `tests/samba_integration.py` has two shares with files of the same names, a
-  share that the server ends, shares that cannot be had, and 64 at once. These
-  calls were also tried with Samba 4.20.4, 4.21.4, 4.22.3, 4.23.6 and 4.24.7,
-  and all ended as with CI's 4.19.5. Both use `tests/path_client.adb`, whose
-  calls can name a share.
+  share that the server ends, shares that cannot be had, and 64 at once. So has
+  `tests/windows_integration.py` since #210. The calls with Samba were also
+  tried with 4.20.4, 4.21.4, 4.22.3, 4.23.6 and 4.24.7, and all ended as with
+  CI's 4.19.5. All three use `tests/path_client.adb`, whose calls can name a
+  share.
 * `Test_Aborts` aborts a task at a chosen one of these places, without a clock.
   `tests/shares_integration.py` does so with each call at every place that it
   has with the GNAT at hand, 15 or later. Afterwards all must be as before the
@@ -1159,6 +1167,9 @@ Phase 4 of [shares-design.md](shares-design.md), whose rules hold. The
 * That script makes about 1,800 connections. Windows has 16,384 ports for
   outgoing ones and keeps each for two minutes, so do not run several at the
   same time.
+* In these calls Windows and Samba differ in one point: a share to which the
+  user has no right. Samba refuses the TREE_CONNECT. Windows connects the
+  share, and refuses each file and listing.
 * AdaMutant leaves `src/smb-client.adb` out. So 82 mistakes were put into these
   parts one by one, by a script. `tests/shares_integration.py` alone finds all
   but three, which change no result. Without `Has_Engine` in
@@ -1169,6 +1180,17 @@ Phase 4 of [shares-design.md](shares-design.md), whose rules hold. The
 * To find its share costs a call nothing that could be measured, neither with
   4 KiB nor with 8 MiB. The
   [engine's section](#the-table-of-shares-in-the-engine-208) has numbers.
+* The memory does not grow. A program made 2,000 connections one after the
+  other, encrypted, signed and over SMB 2.1 (Linux, GNAT 15.2), and 500 on
+  Windows (GNAT 14.2 and 16.1). Each used seven shares, had some calls refused
+  and left some files and shares to `Disconnect` or to the finalization. Its
+  memory and its handles stayed the same, and valgrind found no lost block of
+  the library's.
+* valgrind reports that a jump in `SMB.Engine.Mark_Negotiated` depends on a
+  value that is not initialized, once for each `Connect`. That is no mistake.
+  GCC compares three neighbouring components in one step, together with an
+  unused byte between them that cannot change the result. Without optimization
+  (`-O0`) valgrind reports nothing.
 
 ## SMB 3.1.1 negotiate contexts (#120)
 
@@ -1394,16 +1416,16 @@ opens a received one. It is a stateless SPARK unit, like
   (DCE/RPC), then the remaining file operations (times and attributes,
   locks, leases, change notification, ACLs, streams, reparse points,
   server-side copy) and durable handles. Since 2026-12-30 they come before
-  the rest of Platinum. The first is done as
-  [pipelining-design.md](pipelining-design.md) planned it (#200 to #205).
-  Several shares per connection are next, after
-  [shares-design.md](shares-design.md). Its phases 2
-  ([links and listings](#links-and-listings-207)), 3
-  ([the engine](#the-table-of-shares-in-the-engine-208)) and 4
-  ([the API](#shares-in-smbclient-209)) are done. Phase 5 follows: the same
-  calls on Windows Server. The maintainer decided on 2027-01-01 that the next
-  release, 0.7.0, waits for all phases. Its notes must say what programs have
-  to do that copy or delete whole trees (README, `Is_Link`).
+  the rest of Platinum. The first two are done as
+  [pipelining-design.md](pipelining-design.md) (#200 to #205) and
+  [shares-design.md](shares-design.md) (#206 to #210) planned them. The
+  sections about the second are
+  [links and listings](#links-and-listings-207),
+  [the engine](#the-table-of-shares-in-the-engine-208) and
+  [the API](#shares-in-smbclient-209).
+* The next release is 0.7.0, with both. The maintainer decided on 2027-01-01
+  that it waits for all phases of the second. Its notes must say what programs
+  have to do that copy or delete whole trees (README, `Is_Link`).
 * SPARK Platinum ([platinum-design.md](platinum-design.md)), whose
   decisions the maintainer approved on 2026-11-18: phase 2 is merged
   (#149); phase 3 (the SMB2 messages) started with the header (#150) and
