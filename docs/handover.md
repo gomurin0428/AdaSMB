@@ -1,6 +1,6 @@
 # Handover
 
-State of the SMB 3.1.1 work at release 0.6.0, for whoever picks it up. Fold what
+State of the SMB 3.1.1 work at release 0.7.0, for whoever picks it up. Fold what
 stays useful into the other documents, and delete this file, once it is out
 of date.
 
@@ -38,6 +38,11 @@ of date.
   `v0.6.0` with a GitHub release (#197) and on the Alire index
   (alire-project/alire-index#2579, merged on 2026-12-31). A project that has
   `smb = "~0.5.0"` has to change that line to get it.
+* On 2027-01-02 the maintainer asked for 0.7.0, on the Alire index too: several
+  requests in flight (#200 to #205) and several shares per connection (#206 to
+  #211). It is tagged `v0.7.0` with a GitHub release (#212), and submitted to
+  the index as the pull request "smb 0.7.0" in alire-project/alire-index. A
+  project that has `smb = "~0.6.0"` has to change that line to get it.
 * The work toward 0.2.0 followed [smb3-design.md](smb3-design.md); read it
   first. The maintainer approved its decisions:
   * SMB 3.1.1 only (no 3.0 or 3.0.2).
@@ -148,7 +153,8 @@ of date.
 | after 0.6.0 | Several shares per connection, phase 3: the engine keeps up to 64 shares | merged (#208) |
 | after 0.6.0 | Several shares per connection, phase 4: `Share`, `Connect_Share` and `Disconnect_Share` in `SMB.Client` | merged (#209) |
 | after 0.6.0 | Several shares per connection, phase 5: the same calls with Windows Server | merged (#210) |
-| after 0.6.0 | Several shares per connection: calls in a random order, compared with a model | this pull request (#211) |
+| after 0.6.0 | Several shares per connection: calls in a random order, compared with a model | merged (#211) |
+| after 0.6.0 | Release 0.7.0 (`alire.toml`, tag, GitHub release) | merged (#212) |
 
 * Mutation testing: [AdaMutant](https://github.com/gomurin0428/AdaMutant)
   came in with #103. The first full run over `src/*.adb` was triaged in
@@ -1422,6 +1428,9 @@ opens a received one. It is a stateless SPARK unit, like
 
 ## Next steps
 
+* Follow the pull request "smb 0.7.0" in alire-project/alire-index until
+  it is merged, answer its review if there is one, and record the merge
+  here.
 * Kerberos is done as [kerberos-design.md](kerberos-design.md) planned it.
   "Later" there lists what could follow.
 * Faster transfers came before the next feature, by the maintainer's decision
@@ -1443,9 +1452,9 @@ opens a received one. It is a stateless SPARK unit, like
   [links and listings](#links-and-listings-207),
   [the engine](#the-table-of-shares-in-the-engine-208) and
   [the API](#shares-in-smbclient-209).
-* The next release is 0.7.0, with both. The maintainer decided on 2027-01-01
-  that it waits for all phases of the second. Its notes must say what programs
-  have to do that copy or delete whole trees (README, `Is_Link`).
+* Both are in 0.7.0: the maintainer decided on 2027-01-01 that it waits for all
+  phases of the second. Its notes say what programs have to do that copy or
+  delete whole trees (README, `Is_Link`).
 * SPARK Platinum ([platinum-design.md](platinum-design.md)), whose
   decisions the maintainer approved on 2026-11-18: phase 2 is merged
   (#149); phase 3 (the SMB2 messages) started with the header (#150) and
