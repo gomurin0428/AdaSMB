@@ -40,7 +40,8 @@ of date.
   `smb = "~0.5.0"` has to change that line to get it.
 * On 2027-01-02 the maintainer asked for 0.7.0, on the Alire index too: several
   requests in flight (#200 to #205) and several shares per connection (#206 to
-  #211). It is tagged `v0.7.0` with a GitHub release (#212), and submitted to
+  #211). The review of its notes found a small mistake, which #213 repairs.
+  The release is tagged `v0.7.0` with a GitHub release (#212), and submitted to
   the index as the pull request "smb 0.7.0" in alire-project/alire-index. A
   project that has `smb = "~0.6.0"` has to change that line to get it.
 * The work toward 0.2.0 followed [smb3-design.md](smb3-design.md); read it
@@ -154,6 +155,7 @@ of date.
 | after 0.6.0 | Several shares per connection, phase 4: `Share`, `Connect_Share` and `Disconnect_Share` in `SMB.Client` | merged (#209) |
 | after 0.6.0 | Several shares per connection, phase 5: the same calls with Windows Server | merged (#210) |
 | after 0.6.0 | Several shares per connection: calls in a random order, compared with a model | merged (#211) |
+| after 0.6.0 | What a failed logon leaves behind stays until `Connect` or `Disconnect` | merged (#213) |
 | after 0.6.0 | Release 0.7.0 (`alire.toml`, tag, GitHub release) | merged (#212) |
 
 * Mutation testing: [AdaMutant](https://github.com/gomurin0428/AdaMutant)
@@ -1132,6 +1134,13 @@ Phase 4 of [shares-design.md](shares-design.md), whose rules hold. The
 * `Disconnect_Share` and `Disconnect` go on after an error and raise the first
   one when they are through (`Kept_Error`). An error that ends the connection
   takes the place of an earlier one.
+* `List_Directory`, `Rename`, `Read`, `Write`, `Query_Information` and
+  `Set_Size` clear a connection once more when they find that it has ended.
+  Before #213 that also cleared what a failed logon had left in
+  `Last_Kerberos_Error` and `Last_Unverified_Authentication_Status`, and in
+  0.6.0 nearly every call did so. Now only `Connect` and `Disconnect` do, as
+  `smb-client.ads` says. `tests/kerberos_client.adb` tries the other calls
+  after each logon that fails.
 * A call that is aborted can leave a request without its answer. `Read` and
   `Write` then end the connection (`Transfer_Guard`). After another call the
   engine stays busy and refuses every request, as before. `Is_Connected` is

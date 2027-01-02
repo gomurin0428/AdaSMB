@@ -147,6 +147,86 @@ procedure Kerberos_Client is
       Print ("entries", Natural'Image (Entries'Length));
    end List_Share;
 
+   --  A failed logon has ended the connection. Other calls are refused then,
+   --  and what the connection says about the failure stays.
+   procedure Check_Failure_Is_Kept is
+      type Call is
+        (Logon_Call, Share_Call, Open_Call, List_Call, Make_Call,
+         Remove_File_Call, Remove_Directory_Call, Rename_Call, Read_Call,
+         Read_Function_Call, Write_Call, Query_Call, Size_Call, Close_Call);
+      Kerberos_Error : constant Natural :=
+        SMB.Client.Last_Kerberos_Error (Client);
+      Status : constant SMB.DWord :=
+        SMB.Client.Last_Unverified_Authentication_Status (Client);
+      File : SMB.Client.Handle;
+      Data : SMB.Bytes (0 .. 9) := (others => 0);
+      Count : Natural;
+
+      procedure Check (Name : String) is
+      begin
+         Assert
+           (SMB.Client.Last_Kerberos_Error (Client) = Kerberos_Error
+            and then SMB.Client.Last_Unverified_Authentication_Status
+                       (Client) = Status,
+            Name & " forgot why the logon failed");
+      end Check;
+   begin
+      for Item in Call loop
+         begin
+            case Item is
+               when Logon_Call =>
+                  Test_Logon.Log_On (Client, User, Password);
+               when Share_Call =>
+                  SMB.Client.Connect_Share (Client, "share");
+               when Open_Call =>
+                  declare
+                     Opened : SMB.Client.Handle :=
+                       SMB.Client.Open_File (Client, "file");
+                  begin
+                     SMB.Client.Close (Client, Opened);
+                  end;
+               when List_Call =>
+                  List_Share;
+               when Make_Call =>
+                  SMB.Client.Make_Directory (Client, "directory");
+               when Remove_File_Call =>
+                  SMB.Client.Remove_File (Client, "file");
+               when Remove_Directory_Call =>
+                  SMB.Client.Remove_Directory (Client, "directory");
+               when Rename_Call =>
+                  SMB.Client.Rename (Client, "file", "other");
+               when Read_Call =>
+                  SMB.Client.Read (Client, File, 0, Data, Count);
+               when Read_Function_Call =>
+                  Print
+                    ("read",
+                     Natural'Image
+                       (SMB.Client.Read (Client, File, 0, 10)'Length));
+               when Write_Call =>
+                  SMB.Client.Write (Client, File, 0, Data);
+               when Query_Call =>
+                  Print
+                    ("size",
+                     SMB.QWord'Image
+                       (SMB.Client.Query_Information (Client, File).Size));
+               when Size_Call =>
+                  SMB.Client.Set_Size (Client, File, 0);
+               when Close_Call =>
+                  SMB.Client.Close (Client, File);
+            end case;
+            raise Program_Error with
+              Call'Image (Item) & " was accepted without a connection";
+         exception
+            when SMB.Invalid_State =>
+               null;
+         end;
+         Check (Call'Image (Item));
+      end loop;
+      --  This one does nothing without a connection.
+      SMB.Client.Disconnect_Share (Client);
+      Check ("DISCONNECT_SHARE");
+   end Check_Failure_Is_Kept;
+
    --  Disconnect must forget a failure, and so must Connect without it.
    procedure Connect_Again is
       procedure Check_No_Failure is
@@ -199,6 +279,9 @@ begin
       when E : SMB.Authentication_Error | SMB.Protocol_Error
          | SMB.Transport_Error | SMB.NT_Status_Error | SMB.Invalid_State =>
          Print (E);
+         if not SMB.Client.Is_Connected (Client) then
+            Check_Failure_Is_Kept;
+         end if;
    end;
    declare
       Expired : constant Boolean :=
