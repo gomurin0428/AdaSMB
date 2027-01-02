@@ -41,9 +41,9 @@ of date.
 * On 2027-01-02 the maintainer asked for 0.7.0, on the Alire index too: several
   requests in flight (#200 to #205) and several shares per connection (#206 to
   #211). The review of its notes found a small mistake, which #213 repairs.
-  The release is tagged `v0.7.0` with a GitHub release (#212), and submitted to
-  the index as the pull request "smb 0.7.0" in alire-project/alire-index. A
-  project that has `smb = "~0.6.0"` has to change that line to get it.
+  It is tagged `v0.7.0` with a GitHub release (#212) and on the Alire index
+  (alire-project/alire-index#2584, merged on 2027-01-02). A project that has
+  `smb = "~0.6.0"` has to change that line to get it.
 * The work toward 0.2.0 followed [smb3-design.md](smb3-design.md); read it
   first. The maintainer approved its decisions:
   * SMB 3.1.1 only (no 3.0 or 3.0.2).
@@ -157,6 +157,7 @@ of date.
 | after 0.6.0 | Several shares per connection: calls in a random order, compared with a model | merged (#211) |
 | after 0.6.0 | What a failed logon leaves behind stays until `Connect` or `Disconnect` | merged (#213) |
 | after 0.6.0 | Release 0.7.0 (`alire.toml`, tag, GitHub release) | merged (#212) |
+| after 0.6.0 | 0.7.0 on the Alire index | merged (alire-project/alire-index#2584) |
 
 * Mutation testing: [AdaMutant](https://github.com/gomurin0428/AdaMutant)
   came in with #103. The first full run over `src/*.adb` was triaged in
@@ -168,19 +169,22 @@ of date.
   see. The others change no result. The runs of #178, #179 and #194 reached
   the limit of 200 minutes with 245, 343 and 223 mutants still to be tried.
   They are left to the weekly run, which has failed since 2026-11-21, because
-  `actions/cache/save` does not save the proof cache that its shards need. The
-  runs of #186 and #193 left no mutant undetected. #207 judges the 108 that
-  those of #201 to #203 left. One showed a gap, which is closed: no test had a
-  refused logon whose answer grants no credits. Four are in a check of
-  `Core_Transfer.Take_Write_Answer` that `Parse_Response` has made before. The
-  others change no result. #204 and #205 had no mutants. #210 judges the 37 of
-  #207. One showed a gap, which `shares_integration.py` of #209 has closed: a
-  CREATE that the server answers with STATUS_NETWORK_NAME_DELETED must not end
-  the connection. Fifteen are in the checks of `Engine.Close_Handle`, whose
-  contract promises them. The others change no result or cannot happen. The
-  run of #208 reached the job's limit of six hours, because the proofs before
-  its first mutant took 5 h 50 min. The tests detected all 247 mutants that it
-  tried; the other 287 of its 534 were not tried.
+  `actions/cache/save` does not save the proof cache that its shards need: it
+  only warns "Maximum call stack size exceeded". For the same reason the
+  mutation job of each pull request proves almost everything again, in two to
+  three hours. The runs of #186 and #193 left no mutant undetected. #207 judges
+  the 108 that those of #201 to #203 left. One showed a gap, which is closed:
+  no test had a refused logon whose answer grants no credits. Four are in a
+  check of `Core_Transfer.Take_Write_Answer` that `Parse_Response` has made
+  before. The others change no result. #204 and #205 had no mutants. #210
+  judges the 37 of #207. One showed a gap, which `shares_integration.py` of
+  #209 has closed: a CREATE that the server answers with
+  STATUS_NETWORK_NAME_DELETED must not end the connection. Fifteen are in the
+  checks of `Engine.Close_Handle`, whose contract promises them. The others
+  change no result or cannot happen. The run of #208 reached the job's limit of
+  six hours, because the proofs before its first mutant took 5 h 50 min. The
+  tests detected all 247 mutants that it tried; the other 287 of its 534 were
+  not tried.
 
 ## AES-128 (#113)
 
@@ -1439,9 +1443,6 @@ opens a received one. It is a stateless SPARK unit, like
 
 ## Next steps
 
-* Follow the pull request "smb 0.7.0" in alire-project/alire-index until
-  it is merged, answer its review if there is one, and record the merge
-  here.
 * Kerberos is done as [kerberos-design.md](kerberos-design.md) planned it.
   "Later" there lists what could follow.
 * Faster transfers came before the next feature, by the maintainer's decision
@@ -1513,7 +1514,10 @@ opens a received one. It is a stateless SPARK unit, like
     only, one run at a time: for 0.6.0 the release commit's ended three and a
     half hours after the merge. Meanwhile the same sources were proved on the
     PC, from nothing, with the options of `make prove` and `-j18`: 11,677
-    checks in 2 h 17 min. CI's run had the same number.
+    checks in 2 h 17 min. CI's run had the same number. 0.7.0's release commit
+    changed no proved source, so its notes link the run of the last commit
+    that did: 12,761 checks. A Mac mini (M4) had proved as many, from nothing,
+    in 2 h 31 min.
   * Open the index pull request before the GitHub release, and link it in
     the notes: until it is merged, `alr with smb` still gives the previous
     release. That took from 75 minutes to almost three days. The index
