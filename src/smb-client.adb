@@ -238,9 +238,15 @@ package body SMB.Client is
       Client.Default_Share := (others => <>);
       Client.Host := Ada.Strings.Unbounded.Null_Unbounded_String;
       Client.Last_Status := SMB.Success;
+   end Clear_State;
+
+   --  Only Connect and Disconnect do this. Other calls end a connection, too,
+   --  or find out that a failed logon has ended it.
+   procedure Clear_Logon_Errors (Client : in out Connection) is
+   begin
       Client.Unverified_Authentication_Status := 0;
       Client.Kerberos_Error := 0;
-   end Clear_State;
+   end Clear_Logon_Errors;
 
    procedure Clear_State_Preserving_Status (Client : in out Connection) is
       Status : constant SMB.DWord := Client.Last_Status;
@@ -743,8 +749,7 @@ package body SMB.Client is
       Engine_Status : SMB.Core_Status;
       Operation : SMB.Core_Connection.Connection_Operation;
    begin
-      Client.Unverified_Authentication_Status := 0;
-      Client.Kerberos_Error := 0;
+      Clear_Logon_Errors (Client);
       SMB.Engine.Initialize (Client.Core.Item.all, Engine_Status);
       if Engine_Status /= SMB.Ok then
          raise SMB.Invalid_State with
@@ -2327,6 +2332,7 @@ package body SMB.Client is
          end;
       end if;
       Clear_State (Client);
+      Clear_Logon_Errors (Client);
       Raise_Kept (Client, Error);
    end Disconnect;
 

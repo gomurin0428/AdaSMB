@@ -565,8 +565,9 @@ Existing programs behave as before, with these exceptions:
 * Two messages of `SMB.Invalid_State` are new: "SMB share is not connected"
   for a call without a share, and "there is a default SMB share already" for a
   second one.
-* After a logon that has failed, calls with a path no longer clear
-  `Last_Unverified_Authentication_Status` and `Last_Kerberos_Error`.
+* After a logon that has failed, only `Connect` and `Disconnect` clear
+  `Last_Unverified_Authentication_Status` and `Last_Kerberos_Error`. Until now
+  other calls did it, too.
 * A few programs no longer compile: those with `use` clauses for `SMB.Client`
   and for a package that has something else called `Share`, or a
   `Disconnect_Share` for a `Connection`. They need a prefix. A type derived
