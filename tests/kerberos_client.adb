@@ -151,9 +151,9 @@ procedure Kerberos_Client is
    --  and what the connection says about the failure stays.
    procedure Check_Failure_Is_Kept is
       type Call is
-        (Share_Call, Open_Call, List_Call, Make_Call, Remove_File_Call,
-         Remove_Directory_Call, Rename_Call, Read_Call, Write_Call,
-         Query_Call, Size_Call, Close_Call);
+        (Logon_Call, Share_Call, Open_Call, List_Call, Make_Call,
+         Remove_File_Call, Remove_Directory_Call, Rename_Call, Read_Call,
+         Read_Function_Call, Write_Call, Query_Call, Size_Call, Close_Call);
       Kerberos_Error : constant Natural :=
         SMB.Client.Last_Kerberos_Error (Client);
       Status : constant SMB.DWord :=
@@ -161,10 +161,21 @@ procedure Kerberos_Client is
       File : SMB.Client.Handle;
       Data : SMB.Bytes (0 .. 9) := (others => 0);
       Count : Natural;
+
+      procedure Check (Name : String) is
+      begin
+         Assert
+           (SMB.Client.Last_Kerberos_Error (Client) = Kerberos_Error
+            and then SMB.Client.Last_Unverified_Authentication_Status
+                       (Client) = Status,
+            Name & " forgot why the logon failed");
+      end Check;
    begin
       for Item in Call loop
          begin
             case Item is
+               when Logon_Call =>
+                  Test_Logon.Log_On (Client, User, Password);
                when Share_Call =>
                   SMB.Client.Connect_Share (Client, "share");
                when Open_Call =>
@@ -186,6 +197,11 @@ procedure Kerberos_Client is
                   SMB.Client.Rename (Client, "file", "other");
                when Read_Call =>
                   SMB.Client.Read (Client, File, 0, Data, Count);
+               when Read_Function_Call =>
+                  Print
+                    ("read",
+                     Natural'Image
+                       (SMB.Client.Read (Client, File, 0, 10)'Length));
                when Write_Call =>
                   SMB.Client.Write (Client, File, 0, Data);
                when Query_Call =>
@@ -204,12 +220,11 @@ procedure Kerberos_Client is
             when SMB.Invalid_State =>
                null;
          end;
-         Assert
-           (SMB.Client.Last_Kerberos_Error (Client) = Kerberos_Error
-            and then SMB.Client.Last_Unverified_Authentication_Status
-                       (Client) = Status,
-            Call'Image (Item) & " forgot why the logon failed");
+         Check (Call'Image (Item));
       end loop;
+      --  This one does nothing without a connection.
+      SMB.Client.Disconnect_Share (Client);
+      Check ("DISCONNECT_SHARE");
    end Check_Failure_Is_Kept;
 
    --  Disconnect must forget a failure, and so must Connect without it.

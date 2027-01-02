@@ -1127,12 +1127,13 @@ Phase 4 of [shares-design.md](shares-design.md), whose rules hold. The
 * `Disconnect_Share` and `Disconnect` go on after an error and raise the first
   one when they are through (`Kept_Error`). An error that ends the connection
   takes the place of an earlier one.
-* A call on a connection that has ended clears it once more. Up to 0.6.0 that
-  also cleared what a failed logon had left in `Last_Kerberos_Error` and
-  `Last_Unverified_Authentication_Status`, and after #209 four calls still did
-  it, `List_Directory` among them. Since #213 only `Connect` and `Disconnect`
-  do, as `smb-client.ads` says. `tests/kerberos_client.adb` tries every other
-  call after each logon that fails.
+* `List_Directory`, `Rename`, `Read`, `Write`, `Query_Information` and
+  `Set_Size` clear a connection once more when they find that it has ended.
+  Before #213 that also cleared what a failed logon had left in
+  `Last_Kerberos_Error` and `Last_Unverified_Authentication_Status`, and in
+  0.6.0 nearly every call did so. Now only `Connect` and `Disconnect` do, as
+  `smb-client.ads` says. `tests/kerberos_client.adb` tries the other calls
+  after each logon that fails.
 * A call that is aborted can leave a request without its answer. `Read` and
   `Write` then end the connection (`Transfer_Guard`). After another call the
   engine stays busy and refuses every request, as before. `Is_Connected` is
