@@ -1,6 +1,6 @@
 name = "smb"
 description = "Pure Ada SMB 3.1.1/2.1 client library with a SPARK-proved protocol core"
-version = "0.6.0"
+version = "0.7.0"
 long-description = """
 AdaSMB is a synchronous SMB client library written in Ada. It speaks SMB
 3.1.1 (dialect 0x0311) by default and SMB 2.1 (0x0210) only when the caller
@@ -9,8 +9,9 @@ Active Directory domain, with Kerberos (AES only). It supports file
 open/read/write/close, a file's information (size, attributes, times),
 setting a file's size, directory listing with each entry's size,
 attributes and times, mkdir, delete and rename, on up to 64 shares per
-connection. With servers that support multi-credit requests
-(SMB2_GLOBAL_CAP_LARGE_MTU), a READ or WRITE can carry up to 960 KiB.
+connection. Several READs or WRITEs can be on their way at once. With servers
+that support multi-credit requests (SMB2_GLOBAL_CAP_LARGE_MTU), each of them
+can carry up to 960 KiB.
 
 SMB 3.1.1 sessions are protected by the SHA-512 preauth integrity hash and
 signed with AES-128-CMAC under SP 800-108 derived keys; AES-128-GMAC is
@@ -39,8 +40,9 @@ trusted. This is not a proof of cryptographic strength or of full SMB
 conformance.
 
 Not supported: SMB1, SMB 3.0 and 3.0.2, compression, compound requests,
-multichannel, guest/anonymous fallback and concurrent requests. The project
-is experimental.
+multichannel, guest/anonymous fallback, DFS, the listing of a server's shares,
+and several tasks on one connection at the same time. The project is
+experimental.
 """
 authors = ["Go Komura"]
 maintainers = ["Go Komura <contact@comcomponent.com>"]
