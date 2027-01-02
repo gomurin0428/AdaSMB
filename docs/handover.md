@@ -177,8 +177,10 @@ of date.
   #207. One showed a gap, which `shares_integration.py` of #209 has closed: a
   CREATE that the server answers with STATUS_NETWORK_NAME_DELETED must not end
   the connection. Fifteen are in the checks of `Engine.Close_Handle`, whose
-  contract promises them. The others change no result or cannot happen. Those
-  of #208 are still to be judged.
+  contract promises them. The others change no result or cannot happen. The
+  run of #208 reached the job's limit of six hours, because the proofs before
+  its first mutant took 5 h 50 min. The tests detected all 247 mutants that it
+  tried; the other 287 of its 534 were not tried.
 
 ## AES-128 (#113)
 
